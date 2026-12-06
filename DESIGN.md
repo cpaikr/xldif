@@ -179,8 +179,7 @@ means other and addition; neither is used for status, success, or error.
 ## Typography
 
 **Body Font:** Malgun Gothic (with Apple SD Gothic Neo, system-ui)
-**Mono Font:** ui-monospace (with Consolas), for formulas, values in the
-note, and keycaps
+**Mono Font:** ui-monospace (with Consolas), for formulas and keycaps
 
 **Character:** The workbook's own system face, chosen because the file is
 offline and must render Korean and English text the way Excel shows it. No
@@ -205,13 +204,15 @@ or a changed column header; unchanged content is never bold.
 
 A full-height column: top bar, optional warning strip, file-name strip, the
 two panes, the docked details note, and the sheet-tab strip. Only the panes
-scroll; headers and row numbers stay sticky inside each pane. The details note
-splits into two halves that line up with the two panes. Gutters are 16px,
+scroll; headers and row numbers stay sticky inside each pane. Two-sided rows
+of the details note split into halves that line up with the two panes.
+Gutters are 16px,
 control gaps 6px, tally and legend gaps 14px.
 
 Below 900px the bar stacks (title, tally, legend, controls) and keycaps hide.
-Below 600px the panes stack vertically, each captioned Base or Other, and
-the tally stays on one scrolling line. Grid behavior beyond this belongs to
+Below 600px the panes stack vertically, each captioned Base or Other, as do
+the two halves of a details-note row, and the tally stays on one scrolling
+line. Grid behavior beyond this belongs to
 [PLAN.md, "HTML report"](PLAN.md#html-report).
 
 ## Elevation & Depth
@@ -262,9 +263,15 @@ joins the panes above. Sheets with nothing to show render their count muted.
 
 ### Details note
 Docked under the panes, paper with a line-strong top edge, max 38% of the
-viewport. Each change heads with a kind chip and its location; its properties
-run as two aligned halves, base left and other right, with character-level
-differences marked in the side's wash and ink.
+viewport. Each change opens with one heading line: kind chip, status,
+location (once when both sides agree), the row and column labels that say
+what the cell is, and the delta. Two texts that share enough read as one
+line in the body face: what the base had struck through in its wash and ink,
+what the other has after it in its own. Anything else (numbers, unrelated
+texts) runs as two halves aligned to the panes, base left and other right.
+Formulas are the only monospace text. Below that, the selected cell adds
+only what the heading and value do not already say: its address, formula,
+or shown text such as `(1,234)` for -1234.
 
 ### Warning strip
 Ochre band under the bar, capped at 7.5 lines and scrollable; used only for

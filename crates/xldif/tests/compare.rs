@@ -566,10 +566,11 @@ fn the_report_holds_what_the_details_show_for_each_side() {
 
 #[test]
 fn the_report_marks_the_changed_parts_of_long_texts() {
-    // The details panel colours a changed value whole unless the report's
-    // data says which parts differ. The script that draws the marks has no
-    // test here; this pins the ranges it is given, which index the text its
-    // `val` shows: a text value as it is, a formula after its `=`.
+    // The details panel shows a changed value's two sides apart, coloured
+    // whole, unless the report's data reads the two texts as one. The
+    // script that draws that has no test here; this pins the parts it is
+    // given (0 both, 1 only the base, 2 only the other), which index the
+    // text its `val` shows: a text value as it is, a formula after its `=`.
     let book = |note: &str, rate: &str, total: &str| {
         let rows = [["Note", note], ["Rate", rate], ["Total", total]];
         let rows: Vec<&[&str]> = rows.iter().map(|r| &r[..]).collect();
@@ -588,11 +589,11 @@ fn the_report_marks_the_changed_parts_of_long_texts() {
         data["sheets"][0]["marks"][i.unwrap().to_string()].clone()
     };
     // The added sentence, with the space before it; nothing in the base.
-    assert_eq!(at("B1"), serde_json::json!({"base": [], "other": [[18, 37]]}));
+    assert_eq!(at("B1"), serde_json::json!([[0, 0, 18], [2, 18, 37]]));
     // `low` and `high` share nothing: coloured whole, as before.
     assert_eq!(at("B2"), serde_json::Value::Null);
     // `=B10+B11` → `=B10+B12`: the second reference.
-    assert_eq!(at("B3"), serde_json::json!({"base": [[5, 8]], "other": [[5, 8]]}));
+    assert_eq!(at("B3"), serde_json::json!([[0, 0, 5], [1, 5, 8], [2, 5, 8]]));
 }
 
 #[test]
