@@ -465,8 +465,8 @@ struct Data<'a> {
 #[derive(serde::Serialize)]
 struct SheetData<'a> {
     changes: &'a [Change],
-    /// The parts to mark in a change's two texts, where they share enough
-    /// for that to help: keyed by the change's index for its value or
+    /// A change's two texts read as one, where they share enough for
+    /// that to help: keyed by the change's index for its value or
     /// formula, and by `index.property` for one of its properties.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     marks: BTreeMap<String, Marks>,
@@ -587,25 +587,37 @@ td.hot,th.hot{outline:2px solid var(--ink)!important;outline-offset:-2px}
 body.only.fmt .grid tbody tr:not(.ctx),body.only:not(.fmt) .grid tbody tr:not(.ctx0){display:none}
 .sheet .warn,.lone{margin:10px 16px;color:var(--muted)}
 .sheet .warn{color:#6e4c00}
-#info{display:none;flex:none;max-height:38vh;overflow:auto;padding:4px 0 12px;background:var(--paper);border-top:1px solid #a9a69d}
+#info{display:none;flex:none;max-height:38vh;overflow:auto;padding:0 0 10px;background:var(--paper);border-top:1px solid #a9a69d}
 body.info #info{display:block}
 #info>*{margin-left:16px;margin-right:16px}
-#info h3{display:flex;align-items:baseline;gap:8px;margin-top:10px;margin-bottom:4px;font-size:13px;font-weight:700}
-#info h3 .at{font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+#info>h3{margin-top:10px;margin-bottom:4px;font-size:13px;font-weight:700}
 #info .empty{color:var(--muted)}
-#info .pr{display:grid;grid-template-columns:1fr 1fr;margin:0;font-size:12px}
-#info .pr>div{display:flex;gap:10px;min-width:0;padding:3px 16px;border-bottom:1px solid var(--rule)}
-#info .pr>div+div{border-left:1px solid var(--line)}
-#info .pr small{flex:none;width:130px;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#info .pr.diff .b code{color:var(--del-ink)}#info .pr.diff .o code{color:var(--ins-ink)}
+#info .ch{padding:8px 0 6px}
+#info .ch+.ch{border-top:1px solid var(--rule)}
+#info .ch h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin:0 0 6px;font-size:13px;font-weight:400;line-height:1.5}
+#info .ch h3 .st{color:var(--muted)}
+#info .ch h3 .at{font-weight:700;font-variant-numeric:tabular-nums}
+#info .ch h3 .lb{min-width:0;overflow-wrap:anywhere}
+#info .ch h3 .d{font-weight:700;font-variant-numeric:tabular-nums}
+#info small{flex:none;width:76px;padding-top:1px;color:var(--muted);font-size:11px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#info .ch h3 .d small{width:auto;margin-right:6px}
+#info .one,#info .mt{display:flex;gap:8px;min-width:0;padding:2px 0}
+#info .one{font-size:13px;line-height:1.65}
+#info .pr{display:grid;grid-template-columns:1fr 1fr;margin:0 -16px;font-size:13px;line-height:1.6}
+#info .pr>div{display:flex;gap:8px;min-width:0;padding:2px 16px}
+#info .pr>div+div{border-left:1px solid var(--rule)}
+#info .cx{padding:6px 0 4px;border-top:1px solid var(--rule)}
+#info .cx:first-child{border-top:0}
+#info .tx{min-width:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#info .pr.diff .b>.tx,#info .pr.diff .b>code{color:var(--del-ink)}#info .pr.diff .o>.tx,#info .pr.diff .o>code{color:var(--ins-ink)}
 #info del,#info ins{text-decoration:none;border-radius:2px;padding:0 1px}
 #info del{background:var(--del);color:var(--del-ink)}#info ins{background:var(--ins);color:var(--ins-ink)}
+#info .one del{text-decoration:line-through;text-decoration-thickness:1px}
 #info .k,table.cl .k{display:inline-block;margin-right:2px;padding:0 6px;border:1px solid var(--line);border-radius:4px;font-size:11px;font-weight:400;color:var(--muted);line-height:1.6}
 #info .k-value{border-color:#a9a69d;color:var(--ink)}#info .k-formula{border-color:#c9bfe6;color:var(--fx)}
 table.cl{border-collapse:collapse;width:calc(100% - 32px);margin-top:4px;margin-bottom:4px;font-size:12px}
 table.cl th,table.cl td{border-bottom:1px solid var(--rule);padding:3px 6px;text-align:left;vertical-align:top}
 table.cl th{width:130px;color:var(--muted);font-weight:400}
-table.cl td.d{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
 table.cl tr[data-n]{cursor:pointer}
 table.cl tr[data-n]:hover td{background:#f6f5f1}
 code{font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
@@ -620,8 +632,8 @@ code{font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:b
 #toc a b .sb{color:var(--del-ink)}#toc a b .so{color:var(--ins-ink)}
 body.fmt #toc a.clean b,body:not(.fmt) #toc a.clean0 b{color:var(--muted);font-weight:400}
 #toc .wb{flex:none;align-self:center;margin:0 0 0 12px;color:var(--muted);white-space:nowrap}
-@media (max-width:900px){.bar{grid-template-columns:1fr;grid-template-areas:"title" "tally" "legend" "ctl";gap:4px}.ctl,.legend{justify-content:flex-start}.legend{flex-wrap:wrap;gap:2px 12px}.ctl kbd{display:none}#info .pr small{width:84px}}
-@media (max-width:600px){.panes{flex-direction:column}.pane+.pane{border-left:0;border-top:2px solid var(--line)}.names div{flex:none;padding:4px 10px}.names{flex-direction:column}.names div+div{border-left:0}.tally{flex-wrap:nowrap;overflow-x:auto;gap:0 10px}.pane::before{display:block;position:sticky;left:0;padding:2px 10px;background:var(--ground);font-size:11px;font-weight:700}.pane.b::before{content:"Base";color:var(--del-ink)}.pane.o::before{content:"Other";color:var(--ins-ink)}}
+@media (max-width:900px){.bar{grid-template-columns:1fr;grid-template-areas:"title" "tally" "legend" "ctl";gap:4px}.ctl,.legend{justify-content:flex-start}.legend{flex-wrap:wrap;gap:2px 12px}.ctl kbd{display:none}#info small{width:64px}}
+@media (max-width:600px){.panes{flex-direction:column}.pane+.pane{border-left:0;border-top:2px solid var(--line)}.names div{flex:none;padding:4px 10px}.names{flex-direction:column}.names div+div{border-left:0}.tally{flex-wrap:nowrap;overflow-x:auto;gap:0 10px}.pane::before{display:block;position:sticky;left:0;padding:2px 10px;background:var(--ground);font-size:11px;font-weight:700}.pane.b::before{content:"Base";color:var(--del-ink)}.pane.o::before{content:"Other";color:var(--ins-ink)}#info .pr{grid-template-columns:1fr}#info .pr>div+div{border-left:0}#info .pr>div::before{flex:none;font-size:11px;font-weight:700;padding-top:1px}#info .pr .b::before{content:"Base";color:var(--del-ink)}#info .pr .o::before{content:"Other";color:var(--ins-ink)}}
 "#;
 
 const SCRIPT: &str = r#"
@@ -638,34 +650,51 @@ const SCRIPT: &str = r#"
   function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
   function val(l){ if(!l) return ''; if(l.formula!==undefined) return '='+l.formula; if(l.value!==undefined) return typeof l.value==='string'?l.value:String(l.value); return l.text||''; }
   function where(l){ if(!l) return '–'; return l.range||l.cell||(l.row!==undefined?'row '+l.row:'')||(l.column?'column '+l.column:'')||''; }
-  // `text` with each [start,end) of `runs` wrapped in `tag`.
-  function mark(text,runs,tag){
-    var h='', at=0;
-    runs.forEach(function(r){ h+=esc(text.slice(at,r[0]))+'<'+tag+'>'+esc(text.slice(r[0],r[1]))+'</'+tag+'>'; at=r[1]; });
-    return h+esc(text.slice(at));
+  // Where a change is on each side, once when the two agree.
+  function span(c){ var b=where(c.base), o=where(c.other); return b===o?b:b+' → '+o; }
+  // Text in the note: a formula as code, anything else in the body face
+  // (Korean set in a monospace face falls back and spaces out).
+  function wrap(html,code){ return code?'<code>'+html+'</code>':'<span class="tx">'+html+'</span>'; }
+  function blank(t){ return t===''||t==null?'–':String(t); }
+  // The two texts as one (`parts` from the comparison: 0 both have it,
+  // 1 only the base, 2 only the other): removed parts struck through,
+  // added parts after them.
+  function merged(b,o,parts){
+    return parts.map(function(p){ return p[0]===2?'<ins>'+esc(o.slice(p[1],p[2]))+'</ins>':p[0]===1?'<del>'+esc(b.slice(p[1],p[2]))+'</del>':esc(b.slice(p[1],p[2])); }).join('');
   }
-  // One row of the details: the base workbook's on the left, under its
-  // grid, and the other's on the right. A pair that differs is coloured
-  // whole, unless `marks` says which parts of the two texts differ.
-  function pair(name,b,o,diff,marks){
-    function half(side,text,tag){ return '<div class="'+side+'"><small title="'+esc(name)+'">'+esc(name)+'</small><code>'+(marks?mark(text,marks[side==='b'?'base':'other'],tag):esc(text===''||text==null?'–':text))+'</code></div>'; }
-    return '<div class="pr'+(diff&&!marks?' diff':'')+'">'+half('b',b,'del')+half('o',o,'ins')+'</div>';
+  // One property of a change. Texts that share enough read as one merged
+  // line; otherwise the base's sits on the left, under its grid, and the
+  // other's on the right, each coloured whole when `diff`. `name` is left
+  // out where the change's chip already says it.
+  function pair(name,b,o,diff,parts,code){
+    var label=name?'<small title="'+esc(name)+'">'+esc(name)+'</small>':'';
+    if(parts) return '<div class="one">'+label+wrap(merged(String(b),String(o),parts),code)+'</div>';
+    function half(side,text){ return '<div class="'+side+'">'+(side==='b'?label:'')+wrap(esc(blank(text)),code)+'</div>'; }
+    return '<div class="pr'+(diff?' diff':'')+'">'+half('b',b)+half('o',o)+'</div>';
   }
+  // A delta with thousands separators, unless that would round it to 0
+  // (floating-point noise such as 5.55e-17 is still a change).
+  function amount(n){ var t=n.toLocaleString('en-US',{maximumFractionDigits:15}); return Number(t.replace(/,/g,''))===0&&n!==0?String(n):t; }
+  function meta(name,html){ return '<div class="mt"><small>'+esc(name)+'</small>'+html+'</div>'; }
+  function isFormula(c){ return !!((c.base&&c.base.formula!==undefined)||(c.other&&c.other.formula!==undefined)); }
+  // A change: one heading line (kind, status, where, the row and column
+  // labels that say what the cell is, the delta), then what changed.
   function describe(c,marks,i){
-    var h='<h3><span class="k k-'+esc(c.kind)+'">'+esc(c.kind)+'</span><span class="st">'+esc(c.status)+'</span><span class="at">'+esc(where(c.base))+' → '+esc(where(c.other))+'</span></h3>', rest='';
-    if(c.labels){ var lb=[c.labels.row,c.labels.column].filter(Boolean).join(' | '); if(lb) rest+='<tr><th>label</th><td>'+esc(lb)+'</td></tr>'; }
+    var lb=c.labels?[c.labels.row,c.labels.column].filter(Boolean).join(' / '):'';
+    var h='<div class="ch"><h3><span class="k k-'+esc(c.kind)+'">'+esc(c.kind)+'</span><span class="st">'+esc(c.status)+'</span><span class="at">'+esc(span(c))+'</span>'+(lb?'<span class="lb" title="Row and column labels">'+esc(lb)+'</span>':'')+(c.delta!==undefined?'<span class="d"><small>delta</small>'+esc((c.delta>0?'+':'')+amount(c.delta))+'</span>':'')+'</h3>';
     if(c.kind==='value'||c.kind==='formula'){
-      h+=pair(c.kind,val(c.base),val(c.other),true,marks[i]);
-      if(c.delta!==undefined) rest+='<tr><th>delta</th><td class="d">'+esc((c.delta>0?'+':'')+c.delta)+'</td></tr>';
-      if(c.expected) rest+='<tr><th>expected</th><td><code>='+esc(c.expected)+'</code></td></tr>';
+      h+=pair('',val(c.base),val(c.other),true,marks[i],isFormula(c));
+      if(c.expected) h+=meta('expected','<code>='+esc(c.expected)+'</code>');
     }
     (c.properties||[]).forEach(function(p,k){ h+=pair(p.name,p.base,p.other,true,marks[i+'.'+k]); });
-    if(!(c.properties||[]).length && c.kind!=='value' && c.kind!=='formula'){ var t=(c.other&&c.other.text)||(c.base&&c.base.text); if(t) rest+='<tr><th>content</th><td><code>'+esc(t)+'</code></td></tr>'; }
-    return h+(rest?'<table class="cl">'+rest+'</table>':'');
+    if(!(c.properties||[]).length && c.kind!=='value' && c.kind!=='formula'){ var t=(c.other&&c.other.text)||(c.base&&c.base.text); if(t) h+=meta('content',wrap(esc(t))); }
+    return h+'</div>';
   }
-  // The selected cell as each grid has it: its address, its formula, and
-  // the text it shows.
-  function cell(stop){
+  // The selected cell as each grid has it, where that adds to the changes
+  // `cs` described above it: its address when no heading names it, its
+  // formula when no change shows one, and the text it shows when that is
+  // not the changed value (an amount's `(1,234)` for its -1234).
+  function cell(stop,cs){
     if(!stop||stop.row<0||stop.col<1) return '';
     var view=sheets[current].view, sides={b:null,o:null};
     (view.rows[stop.row]||[]).forEach(function(tr){
@@ -674,19 +703,24 @@ const SCRIPT: &str = r#"
       var head=tr.closest('table').tHead.rows[0].children[stop.col];
       sides[tr.closest('.pane').classList.contains('b')?'b':'o']={at:head.textContent+tr.firstChild.textContent,formula:td.tip?td.formula:td.title,text:td.textContent};
     });
-    function get(side,key){ return sides[side]?sides[side][key]:'–'; }
+    function get(side,key){ return sides[side]?blank(sides[side][key]):'–'; }
     if(!sides.b&&!sides.o) return '';
-    var h=pair('cell',get('b','at'),get('o','at'));
-    if((sides.b&&sides.b.formula)||(sides.o&&sides.o.formula)) h+=pair('formula',get('b','formula'),get('o','formula'));
-    return h+pair('shown',get('b','text'),get('o','text'));
+    var h='', vf=cs.filter(function(c){ return c.kind==='value'||c.kind==='formula'; });
+    if(!cs.some(function(c){ return where(c.base)===get('b','at')&&where(c.other)===get('o','at'); })) h+=pair('cell',get('b','at'),get('o','at'));
+    // A value change on a formula cell (its result moved) has no formula,
+    // and a change folded over a range has its first cell's.
+    if(((sides.b&&sides.b.formula)||(sides.o&&sides.o.formula))&&!vf.some(function(c){ return isFormula(c)&&blank(val(c.base))===get('b','formula')&&blank(val(c.other))===get('o','formula'); })) h+=pair('formula',get('b','formula'),get('o','formula'),false,null,true);
+    var tb=get('b','text'), to=get('o','text');
+    if((tb!=='–'||to!=='–')&&!vf.some(function(c){ return blank(val(c.base))===tb&&blank(val(c.other))===to; })) h+=pair('shown',tb,to);
+    return h?'<div class="cx">'+h+'</div>':'';
   }
   function show(ids,s,stop){
     var sheet=data.sheets[s]; if(!sheet) return;
-    var more=ids.length-50, marks=sheet.marks||{};
-    info.innerHTML=cell(stop)+(ids.slice(0,50).map(function(i){return describe(sheet.changes[i],marks,i)}).join('') || '<p class="empty">No changes here.</p>')+(more>0?'<p>… and '+more+' more changes here.</p>':'');
+    var more=ids.length-50, marks=sheet.marks||{}, cs=ids.slice(0,50);
+    info.innerHTML=(cs.map(function(i){return describe(sheet.changes[i],marks,i)}).join('') || '<p class="empty">No changes here.</p>')+cell(stop,cs.map(function(i){return sheet.changes[i]}))+(more>0?'<p>… and '+more+' more changes here.</p>':'');
     if(!body.classList.contains('info')) document.getElementById('infobtn').click();
   }
-  function line(c,i){ return '<tr data-n="'+i+'"><td><span class="k">'+esc(c.kind)+'</span>'+esc(c.status)+'</td><td>'+esc(where(c.base))+' → '+esc(where(c.other))+'</td></tr>'; }
+  function line(c,i){ return '<tr data-n="'+i+'"><td><span class="k">'+esc(c.kind)+'</span>'+esc(c.status)+'</td><td>'+esc(span(c))+'</td></tr>'; }
   function objects(s){
     // Every change the grid does not mark (objects, formatting on rows with
     // no values, changes too large to mark) is listed here.
@@ -986,7 +1020,7 @@ pub fn render_html(
 mod tests {
     use super::{Slot, slots, text_marks};
     use crate::diff::{Axis, Change, Kind, Property, Status};
-    use crate::textdiff::Marker;
+    use crate::textdiff::{Marker, Part};
 
     #[test]
     fn a_changed_property_is_marked_under_its_own_key() {
@@ -1016,7 +1050,10 @@ mod tests {
         let marks = text_marks(&changes, &mut Marker::new());
         // The script looks a property's marks up as `change.property`.
         assert_eq!(marks.keys().collect::<Vec<_>>(), ["1.1"]);
-        assert_eq!((&marks["1.1"].base, &marks["1.1"].other), (&vec![(24, 28)], &vec![(24, 30)]));
+        assert_eq!(
+            marks["1.1"].0,
+            [(Part::Same, 0, 24), (Part::Removed, 24, 28), (Part::Added, 24, 30), (Part::Same, 28, 32)]
+        );
     }
 
     fn axis(pairs: &[(u32, u32)], moves: &[(u32, u32)], lone_base: &[u32], lone_other: &[u32]) -> Axis {

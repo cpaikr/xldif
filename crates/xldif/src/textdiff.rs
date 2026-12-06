@@ -22,13 +22,37 @@ const REPORT_TABLE: usize = 400_000_000;
 /// in a sentence that mentions it) would otherwise count as shared.
 const MIN_SHARED: usize = 3;
 
-/// The changed parts of two texts, in order: `[start, end)` ranges in UTF-16
-/// code units, which is how the report's script indexes a string.
-#[derive(Debug, Default, PartialEq, Eq, Serialize)]
-pub struct Marks {
-    pub base: Vec<(u32, u32)>,
-    pub other: Vec<(u32, u32)>,
+/// What one stretch of two texts read as one is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// Both texts have it.
+    Same,
+    /// Only the base has it.
+    Removed,
+    /// Only the other has it.
+    Added,
 }
+
+/// A part is 0, 1, or 2 in the report's data: one report can carry
+/// thousands of them.
+impl Serialize for Part {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(match self {
+            Self::Same => 0,
+            Self::Removed => 1,
+            Self::Added => 2,
+        })
+    }
+}
+
+/// Two texts read as one, in order: what both have, written once, and at
+/// each change what the base had followed by what the other has. Each
+/// part is a `[start, end)` range in UTF-16 code units (how the report's
+/// script indexes a string) of the base's text, or of the other's for
+/// [`Part::Added`].
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Marks(pub Vec<(Part, u32, u32)>);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
@@ -144,25 +168,75 @@ fn slide(tokens: &[Token<'_>], kept: &mut [bool]) {
     }
 }
 
-/// The changed tokens as ranges. Whitespace both texts have, between two
-/// changed tokens, is marked with them: a rewritten phrase reads as one
-/// mark, not one per word.
-fn ranges(tokens: &[Token<'_>], kept: &[bool]) -> Vec<(u32, u32)> {
-    let changed = |i: usize| {
-        !kept[i]
-            || (tokens[i].class == Class::Space && i > 0 && !kept[i - 1] && kept.get(i + 1).is_some_and(|next| !next))
-    };
-    let mut out: Vec<(u32, u32)> = Vec::new();
-    for (i, token) in tokens.iter().enumerate() {
-        if !changed(i) {
-            continue;
-        }
-        match out.last_mut() {
-            Some(last) if last.1 == token.span.0 => last.1 = token.span.1,
-            _ => out.push(token.span),
+/// The texts read as one (see [`Marks`]). The tokens each text keeps pair
+/// up in order and have the same text. Whitespace both keep, between two
+/// changes, joins them: a rewritten phrase reads as one change, not one
+/// per word.
+fn merge(base: &[Token<'_>], keep_base: &[bool], other: &[Token<'_>], keep_other: &[bool]) -> Marks {
+    enum Step {
+        Same(usize, usize),
+        Removed(usize),
+        Added(usize),
+    }
+    let (mut steps, mut i, mut j) = (Vec::new(), 0, 0);
+    loop {
+        if i < base.len() && !keep_base[i] {
+            steps.push(Step::Removed(i));
+            i += 1;
+        } else if j < other.len() && !keep_other[j] {
+            steps.push(Step::Added(j));
+            j += 1;
+        } else if i < base.len() && j < other.len() {
+            steps.push(Step::Same(i, j));
+            i += 1;
+            j += 1;
+        } else {
+            break;
         }
     }
-    out
+    let change = |at: usize| steps.get(at).is_some_and(|step| !matches!(step, Step::Same(..)));
+    // A kept space between two changes, as the base and the other have it.
+    let joins = |at: usize| match steps[at] {
+        Step::Same(i, _) => base[i].class == Class::Space && at > 0 && change(at - 1) && change(at + 1),
+        _ => false,
+    };
+    let mut parts = Vec::new();
+    let mut at = 0;
+    while at < steps.len() {
+        if let Step::Same(i, _) = steps[at]
+            && !joins(at)
+        {
+            extend(&mut parts, Part::Same, base[i].span);
+            at += 1;
+            continue;
+        }
+        // A change: what the base had, then what the other has.
+        let end = (at..steps.len()).find(|&n| matches!(steps[n], Step::Same(..)) && !joins(n)).unwrap_or(steps.len());
+        let mut added = Vec::new();
+        for step in &steps[at..end] {
+            match *step {
+                Step::Removed(i) => extend(&mut parts, Part::Removed, base[i].span),
+                Step::Added(j) => added.push(other[j].span),
+                Step::Same(i, j) => {
+                    extend(&mut parts, Part::Removed, base[i].span);
+                    added.push(other[j].span);
+                }
+            }
+        }
+        for span in added {
+            extend(&mut parts, Part::Added, span);
+        }
+        at = end;
+    }
+    Marks(parts)
+}
+
+/// Adds `span` to the last part when it is the same kind and continues it.
+fn extend(parts: &mut Vec<(Part, u32, u32)>, part: Part, (start, end): (u32, u32)) {
+    match parts.last_mut() {
+        Some((last, _, at)) if *last == part && *at == start => *at = end,
+        _ => parts.push((part, start, end)),
+    }
 }
 
 /// The parts of `base` and `other` that differ, or `None` when marking
@@ -195,7 +269,7 @@ fn marks_within(base: &str, other: &str, left: &mut usize) -> Option<Marks> {
     if fewer == 0 || words(&a, Some(&keep_a)) * 2 < fewer || shared < MIN_SHARED {
         return None;
     }
-    Some(Marks { base: ranges(&a, &keep_a), other: ranges(&b, &keep_b) })
+    Some(merge(&a, &keep_a, &b, &keep_b))
 }
 
 /// Marks the texts of one report, within [`REPORT_TABLE`].
@@ -216,10 +290,15 @@ impl Marker {
 
 #[cfg(test)]
 mod tests {
-    use super::{Marker, Marks};
+    use super::{Marker, Marks, Part};
 
     fn marks(base: &str, other: &str) -> Option<Marks> {
         Marker::new().marks(base, other)
+    }
+
+    /// The ranges of one kind of part.
+    fn parts(m: &Marks, part: Part) -> Vec<(u32, u32)> {
+        m.0.iter().filter(|p| p.0 == part).map(|p| (p.1, p.2)).collect()
     }
 
     /// The marked parts of each text, as text.
@@ -228,7 +307,7 @@ mod tests {
             let units: Vec<u16> = text.encode_utf16().collect();
             runs.iter().map(|(s, e)| String::from_utf16(&units[*s as usize..*e as usize]).unwrap()).collect()
         };
-        marks(base, other).map(|m| (cut(base, &m.base), cut(other, &m.other)))
+        marks(base, other).map(|m| (cut(base, &parts(&m, Part::Removed)), cut(other, &parts(&m, Part::Added))))
     }
 
     fn texts(base: &[&str], other: &[&str]) -> (Vec<String>, Vec<String>) {
@@ -273,8 +352,39 @@ mod tests {
     fn ranges_count_utf16_units() {
         // Hangul is three bytes and one unit; the emoji is four bytes and two units.
         let m = marks("전환권 😀 평가 완료", "전환권 😀 재평가 완료").unwrap();
-        assert_eq!(m, Marks { base: vec![(7, 9)], other: vec![(7, 10)] });
+        assert_eq!((parts(&m, Part::Removed), parts(&m, Part::Added)), (vec![(7, 9)], vec![(7, 10)]));
         assert_eq!(marked("가 나 😀 다", "가 나 😃 다"), Some(texts(&["😀"], &["😃"])));
+    }
+
+    /// The base's text from the parts it has, and the other's from its.
+    fn spell(base: &str, other: &str, m: &Marks, side: Part) -> String {
+        let (base, other): (Vec<u16>, Vec<u16>) = (base.encode_utf16().collect(), other.encode_utf16().collect());
+        let units: Vec<u16> =
+            m.0.iter()
+                .filter(|p| p.0 == Part::Same || p.0 == side)
+                .flat_map(|&(part, start, end)| {
+                    let text = if part == Part::Added { &other } else { &base };
+                    text[start as usize..end as usize].to_vec()
+                })
+                .collect();
+        String::from_utf16(&units).unwrap()
+    }
+
+    #[test]
+    fn the_parts_spell_both_texts_and_join_rewritten_phrases() {
+        // The space before `회수액` is kept by both, and between two
+        // changes only on the other's side.
+        let base = "가: 가 검토 금액 (A), 나: 나 검토 회수액";
+        let other = "가: 가 투자주식 검토 금액 (A), 나: 나 CGU 자산검토 회수액. 둘 다 같은 기준";
+        for (base, other) in [(base, other), ("Paid in cash by the buyer", "Paid by bank transfer by the buyer")] {
+            let m = marks(base, other).unwrap();
+            assert_eq!(spell(base, other, &m, Part::Removed), base);
+            assert_eq!(spell(base, other, &m, Part::Added), other);
+            // Each change is what the base had, then what the other has.
+            let kinds: Vec<Part> = m.0.iter().map(|p| p.0).collect();
+            assert!(kinds.windows(2).all(|w| w != [Part::Added, Part::Removed] && w[0] != w[1]), "{kinds:?}");
+        }
+        assert_eq!(marked(base, other), Some(texts(&["검토 "], &["투자주식 ", "CGU 자산검토 ", ". 둘 다 같은 기준"])));
     }
 
     #[test]
@@ -300,9 +410,9 @@ mod tests {
             ("alpha beta gamma delta one two three four five six", "alpha beta gamma delta one 2 three four 5 six");
         let mut marker = Marker { left: 60 };
         // 7 × 7 tokens between the shared ends: within the bound once.
-        assert_eq!(marker.marks(base, other).unwrap().base, [(27, 30), (42, 46)]);
+        assert_eq!(parts(&marker.marks(base, other).unwrap(), Part::Removed), [(27, 30), (42, 46)]);
         assert_eq!(marker.left, 11);
-        assert_eq!(marker.marks(base, other).unwrap().base, [(27, 46)]);
+        assert_eq!(parts(&marker.marks(base, other).unwrap(), Part::Removed), [(27, 46)]);
         assert_eq!(marker.left, 11);
     }
 
@@ -312,9 +422,10 @@ mod tests {
         let middle = |salt: &str| (0..1500).map(|i| word(i, salt)).collect::<String>();
         let (base, other) = (format!("start {}end", middle("a")), format!("start {}end", middle("b")));
         let m = marks(&format!("{base} {base}"), &format!("{base} {other}")).unwrap();
-        assert_eq!((m.base.len(), m.other.len()), (1, 1));
+        let (removed, added) = (parts(&m, Part::Removed), parts(&m, Part::Added));
+        assert_eq!((removed.len(), added.len()), (1, 1));
         let first = u32::try_from(base.len() + 1 + "start ".len()).unwrap();
-        assert_eq!(m.base[0].0, first);
-        assert_eq!(m.other[0].0, first);
+        assert_eq!(removed[0].0, first);
+        assert_eq!(added[0].0, first);
     }
 }

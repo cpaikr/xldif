@@ -419,7 +419,7 @@
       "name": "Details note row",
       "kind": "card",
       "refersTo": "kind-chip",
-      "description": "Docked note: kind chip and location, then two aligned halves with marked differences.",
+      "description": "Docked note: one heading line (kind, location, labels, delta), then a merged line for related texts or two pane-aligned halves.",
       "html": "<div class=\"ds-note\"><h3><span class=\"ds-k\">value</span><span class=\"ds-at\">D3 → D3</span></h3><div class=\"ds-pr\"><div><small>value</small><code><del>910</del>,000</code></div><div><small>value</small><code><ins>905,4</ins>00</code></div></div></div>",
       "css": ".ds-note{background:#fff;border-top:1px solid #a9a69d;padding:4px 0 12px;font:13px/1.5 'Malgun Gothic',system-ui,sans-serif;color:#22252b}.ds-note h3{display:flex;gap:8px;align-items:baseline;margin:10px 16px 4px;font-size:13px}.ds-k{padding:0 6px;border:1px solid #d9d7d0;border-radius:4px;font-size:11px;font-weight:400;color:#5f636b;line-height:1.6}.ds-at{font-weight:400;color:#5f636b;font-variant-numeric:tabular-nums}.ds-pr{display:grid;grid-template-columns:1fr 1fr;font-size:12px}.ds-pr>div{display:flex;gap:10px;padding:3px 16px;border-bottom:1px solid #e6e4de}.ds-pr>div+div{border-left:1px solid #d9d7d0}.ds-pr small{width:84px;color:#5f636b;font-size:12px}.ds-pr code{font:12px ui-monospace,Consolas,monospace}.ds-pr del,.ds-pr ins{text-decoration:none;border-radius:2px;padding:0 1px}.ds-pr del{background:#fbe4e1;color:#a8261d}.ds-pr ins{background:#dcefe2;color:#1c6a3d}"
     }
