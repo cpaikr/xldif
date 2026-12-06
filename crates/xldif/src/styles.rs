@@ -262,6 +262,55 @@ impl Styles {
     }
 }
 
+/// The English name of built-in cell style `id` (ECMA-376 Part 1, 18.8.7);
+/// `level` is the outline level of the row and column level styles (1 and
+/// 2), counted from 0. Excel writes built-in styles under the name its own
+/// language gives them (`표준` for `Normal`) with the same `builtinId`, as
+/// observed in Excel-saved workbooks.
+fn builtin_style_name(id: u32, level: Option<&str>) -> Option<String> {
+    const ACCENTS: [&str; 4] = ["", "20% - ", "40% - ", "60% - "];
+    let named = match id {
+        0 => "Normal",
+        1 | 2 => {
+            let level = level.and_then(|l| l.parse::<u32>().ok()).unwrap_or(0) + 1;
+            return Some(format!("{}Level_{level}", if id == 1 { "Row" } else { "Col" }));
+        }
+        3 => "Comma",
+        4 => "Currency",
+        5 => "Percent",
+        6 => "Comma [0]",
+        7 => "Currency [0]",
+        8 => "Hyperlink",
+        9 => "Followed Hyperlink",
+        10 => "Note",
+        11 => "Warning Text",
+        12 => "Emphasis 1",
+        13 => "Emphasis 2",
+        14 => "Emphasis 3",
+        15 => "Title",
+        16 => "Heading 1",
+        17 => "Heading 2",
+        18 => "Heading 3",
+        19 => "Heading 4",
+        20 => "Input",
+        21 => "Output",
+        22 => "Calculation",
+        23 => "Check Cell",
+        24 => "Linked Cell",
+        25 => "Total",
+        26 => "Good",
+        27 => "Bad",
+        28 => "Neutral",
+        29..=52 => {
+            let n = id - 29;
+            return Some(format!("{}Accent{}", ACCENTS[(n % 4) as usize], n / 4 + 1));
+        }
+        53 => "Explanatory Text",
+        _ => return None,
+    };
+    Some(named.to_owned())
+}
+
 /// Built-in number formats (ECMA-376 Part 1, 18.8.30) that are the same in
 /// every locale. Ids 5–8 and 23–44 vary by locale and are named
 /// `builtin:<id>`, so format comparison never depends on a locale; display
@@ -532,7 +581,15 @@ pub fn parse_styles(text: &str, part: &str, budget: &mut usize) -> Result<Styles
                 "cellStyle" => {
                     take()?;
                     if let Some(xf) = e.attr("xfId").and_then(|v| v.parse().ok()) {
-                        styles.style_names.push((xf, e.attr("name").unwrap_or_default().to_owned()));
+                        // A built-in style is named in the language of the
+                        // Excel that saved it (Normal, 표준), so it is known
+                        // by its builtinId instead.
+                        let name = e
+                            .attr("builtinId")
+                            .and_then(|id| id.parse().ok())
+                            .and_then(|id| builtin_style_name(id, e.attr("iLevel")))
+                            .unwrap_or_else(|| e.attr("name").unwrap_or_default().to_owned());
+                        styles.style_names.push((xf, name));
                     }
                 }
                 "fonts" | "fills" | "borders" | "cellStyleXfs" | "cellXfs" | "dxfs" => {
@@ -614,6 +671,21 @@ mod tests {
         assert_eq!(styles.format(2).number_format, "mm-dd-yy");
         // An index past the table falls back to the first format.
         assert_eq!(styles.format(99), plain);
+    }
+
+    #[test]
+    fn built_in_styles_are_known_by_id_whatever_their_language() {
+        let korean = STYLES
+            .replace(r#"name="Normal" xfId="0" builtinId="0""#, r#"name="표준" xfId="0" builtinId="0""#)
+            .replace(r#"name="Comma [0]""#, r#"name="쉼표 [0]""#);
+        let styles = parse_styles(&korean, "styles.xml", &mut 1000).unwrap();
+        assert_eq!((styles.format(0).style.as_str(), styles.format(1).style.as_str()), ("Normal", "Comma [0]"));
+        assert_eq!(super::builtin_style_name(31, None).as_deref(), Some("40% - Accent1"));
+        assert_eq!(super::builtin_style_name(52, None).as_deref(), Some("60% - Accent6"));
+        assert_eq!(super::builtin_style_name(1, Some("2")).as_deref(), Some("RowLevel_3"));
+        // A custom style keeps the name it was given.
+        let custom = STYLES.replace(r#"name="Comma [0]" xfId="1" builtinId="6""#, r#"name="합계" xfId="1""#);
+        assert_eq!(parse_styles(&custom, "styles.xml", &mut 1000).unwrap().format(1).style, "합계");
     }
 
     #[test]
