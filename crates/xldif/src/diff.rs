@@ -391,6 +391,20 @@ pub struct Change {
     pub properties: Vec<Property>,
 }
 
+impl Change {
+    /// Formatting only: a cell format, or a row or column whose size or
+    /// style changed and whose hidden state did not (hiding rows hides
+    /// content, so that stays a change of its own).
+    pub fn is_formatting(&self) -> bool {
+        match (self.kind, self.status) {
+            (Kind::Format, _) => true,
+            // Row and column changes with status `changed` are layout ones.
+            (Kind::Row | Kind::Column, Status::Changed) => self.properties.iter().all(|p| p.name != "hidden"),
+            _ => false,
+        }
+    }
+}
+
 /// `[base start, other start, length]`.
 pub type Run = [u32; 3];
 
@@ -466,9 +480,11 @@ pub struct Summary {
     pub columns_only_base: usize,
     pub columns_only_other: usize,
     pub columns_moved: usize,
-    /// Rows whose height, hidden state, or row style changed.
+    /// Rows whose height, hidden state, or row style changed (only the
+    /// hidden state when formatting is not compared).
     pub rows_changed: usize,
-    /// Columns whose width, hidden state, or column style changed.
+    /// Columns whose width, hidden state, or column style changed (only the
+    /// hidden state when formatting is not compared).
     pub columns_changed: usize,
     pub value: usize,
     /// Value changes between two constants: what a person typed, changed,
@@ -817,9 +833,14 @@ fn moved_sheets(pairs: &[(usize, usize, bool)]) -> HashSet<usize> {
     pairs.iter().enumerate().filter(|(k, _)| !keep.contains(k)).map(|(_, p)| p.0).collect()
 }
 
-/// What to list from a comparison; the summary always counts everything.
+/// What to list from a comparison; the summary counts everything except
+/// what `without_formatting` leaves out.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
+    /// Leave formatting out as if it were not compared: changes that
+    /// [`Change::is_formatting`] are dropped from the listing and the
+    /// summary, and a sheet whose only changes they were is the same.
+    pub without_formatting: bool,
     /// Only the sheet with this name on either side.
     pub sheet: Option<String>,
     /// Only these kinds; empty means all.
@@ -836,6 +857,9 @@ pub struct Listing {
     pub base: Side,
     pub other: Side,
     pub summary: Summary,
+    /// Whether formatting was compared; when false, `summary.format` is 0
+    /// and no row or column changes only by its size or style.
+    pub formats_compared: bool,
     /// Changes listed below.
     pub listed: usize,
     /// Changes left out by the filter or limit, by sheet name and kind.
@@ -847,7 +871,33 @@ pub struct Listing {
 }
 
 impl Comparison {
+    /// The comparison as if formatting had not been compared.
+    fn without_formatting(mut self) -> Self {
+        for sheet in &mut self.sheets {
+            sheet.changes.retain(|c| !c.is_formatting());
+            if sheet.status == Status::Changed && sheet.changes.is_empty() && !sheet.renamed && !sheet.moved {
+                sheet.status = Status::Same;
+            }
+        }
+        // Formatting never touches values, formulas, or workbook objects, so
+        // the counts only the sheets give are taken again and the rest kept.
+        let old = &self.summary;
+        self.summary = Summary {
+            formulas_adjusted: old.formulas_adjusted,
+            value_input: old.value_input,
+            value_computed: old.value_computed,
+            objects: old.objects,
+            ..summarize(&self.sheets)
+        };
+        self
+    }
+
     pub fn list(self, filter: &Filter) -> Listing {
+        let this = if filter.without_formatting { self.without_formatting() } else { self };
+        this.list_all(filter)
+    }
+
+    fn list_all(self, filter: &Filter) -> Listing {
         let mut listed = 0;
         let mut omitted: std::collections::BTreeMap<String, std::collections::BTreeMap<&'static str, usize>> =
             std::collections::BTreeMap::new();
@@ -881,7 +931,16 @@ impl Comparison {
                 *omitted.entry("(workbook)".to_owned()).or_default().entry(change.kind.as_str()).or_default() += 1;
             }
         }
-        Listing { base: self.base, other: self.other, summary: self.summary, listed, omitted, sheets, objects }
+        Listing {
+            base: self.base,
+            other: self.other,
+            summary: self.summary,
+            formats_compared: !filter.without_formatting,
+            listed,
+            omitted,
+            sheets,
+            objects,
+        }
     }
 }
 

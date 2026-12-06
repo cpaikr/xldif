@@ -24,7 +24,7 @@ CLI. See [PLAN.md](PLAN.md).
   formula counts), defined names, calculation settings, the date system, and
   the files external links name. It prints no cell contents.
 - `xldif compare BASE OTHER [--sheet NAME] [--kind value,formula,format,...]
-  [--limit N] [--all] [--tolerance X] [--align content|position]` reports
+  [--formats] [--limit N] [--all] [--tolerance X] [--align content|position]` reports
   what changed. Rows and columns pair by their labels and values, so an
   inserted row is one `row` change; each change has a stable id, base and
   other locations, a numeric delta (also for numbers stored as text), and
@@ -33,9 +33,13 @@ CLI. See [PLAN.md](PLAN.md).
   an inserted row is not a change, while a rewrite shows both formulas and
   the one Excel would have kept (`expected`). A reference to another
   workbook (`[1]Prices!A1`) is compared by the file its number names.
-  `--format html -o FILE`
+  Formatting (cell formats, row heights, column widths, and row and column
+  styles) is compared only with `--formats` or `--kind format`; hidden rows
+  and columns are always compared. `--format html -o FILE`
   writes the side-by-side report instead (it never replaces a compared
-  workbook, and replaces another file only with `--force`).
+  workbook, and replaces another file only with `--force`). The report
+  always holds formatting behind a "formats" toggle (`F`), on at first
+  only with `--formats`.
 - `xldif cells BOOK --sheet NAME [--range A1:F40] [--limit N]` lists cells
   with a value or formula: address, type, stored value, formula text, the
   text the cell shows when its number format changes it (`display`), and

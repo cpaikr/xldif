@@ -190,37 +190,50 @@ fn render_sheet(
             }
         }
     }
-    let marked_rows: [std::collections::HashSet<u32>; 2] =
-        [0, 1].map(|side| on_cell[side].keys().map(|k| k.0).collect());
-    // Content in an inserted, deleted, or moved column is a change for every
-    // row that has some.
-    let changed_cols: [std::collections::HashSet<u32>; 2] = [0, 1].map(|side| {
-        cols.iter()
-            .filter(|c| c.status != Status::Same)
-            .filter_map(|c| if side == 0 { c.base } else { c.other })
-            .chain(on_col[side].keys().copied())
+    // Which rows have a change, counting formatting or not: the report
+    // shows formatting behind a toggle, and "changes only" keeps the rows
+    // near a change shown either way.
+    let formatting: Vec<bool> = s.changes.iter().map(Change::is_formatting).collect();
+    let rows_changed = |with_formatting: bool| -> Vec<bool> {
+        let counts = |ids: &Vec<usize>| ids.iter().any(|&i| with_formatting || !formatting[i]);
+        let marked_rows: [std::collections::HashSet<u32>; 2] =
+            [0, 1].map(|side| on_cell[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| k.0).collect());
+        let on_row: [std::collections::HashSet<u32>; 2] =
+            [0, 1].map(|side| on_row[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| *k).collect());
+        // Content in an inserted, deleted, or moved column is a change for
+        // every row that has some.
+        let changed_cols: [std::collections::HashSet<u32>; 2] = [0, 1].map(|side| {
+            cols.iter()
+                .filter(|c| c.status != Status::Same)
+                .filter_map(|c| if side == 0 { c.base } else { c.other })
+                .chain(on_col[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| *k))
+                .collect()
+        });
+        let touches_changed_col = |sheet: &Sheet, side: usize, r: Option<u32>| {
+            r.and_then(|r| cell_row(sheet, r))
+                .is_some_and(|cells| cells.iter().any(|c| c.has_content() && changed_cols[side].contains(&c.col)))
+        };
+        rows.iter()
+            .map(|r| {
+                r.status != Status::Same
+                    || r.base.is_some_and(|b| on_row[0].contains(&b) || marked_rows[0].contains(&b))
+                    || r.other.is_some_and(|o| on_row[1].contains(&o) || marked_rows[1].contains(&o))
+                    || touches_changed_col(base, 0, r.base)
+                    || touches_changed_col(other, 1, r.other)
+            })
             .collect()
-    });
-    let touches_changed_col = |sheet: &Sheet, side: usize, r: Option<u32>| {
-        r.and_then(|r| cell_row(sheet, r))
-            .is_some_and(|cells| cells.iter().any(|c| c.has_content() && changed_cols[side].contains(&c.col)))
     };
-    let row_changed: Vec<bool> = rows
-        .iter()
-        .map(|r| {
-            r.status != Status::Same
-                || r.base.is_some_and(|b| on_row[0].contains_key(&b) || marked_rows[0].contains(&b))
-                || r.other.is_some_and(|o| on_row[1].contains_key(&o) || marked_rows[1].contains(&o))
-                || touches_changed_col(base, 0, r.base)
-                || touches_changed_col(other, 1, r.other)
-        })
-        .collect();
-    let near: Vec<bool> = (0..rows.len())
-        .map(|i| {
-            (i.saturating_sub(CONTEXT_ROWS)..=(i + CONTEXT_ROWS).min(rows.len().saturating_sub(1)))
-                .any(|j| row_changed[j])
-        })
-        .collect();
+    let near_to = |changed: &[bool]| -> Vec<bool> {
+        (0..rows.len())
+            .map(|i| {
+                (i.saturating_sub(CONTEXT_ROWS)..=(i + CONTEXT_ROWS).min(rows.len().saturating_sub(1)))
+                    .any(|j| changed[j])
+            })
+            .collect()
+    };
+    let row_changed = rows_changed(true);
+    let near = near_to(&row_changed);
+    let near_plain = near_to(&rows_changed(false));
     // Each sheet's content sits in a `<template>`, which a browser parses
     // but does not lay out; the script moves it into the page when the
     // sheet is opened.
@@ -266,6 +279,9 @@ fn render_sheet(
     if trimmed {
         out.push_str("<p class=\"warn\">This sheet is large; only changed rows and their neighbours are shown.</p>");
     }
+    if !formatting.is_empty() && formatting.iter().all(|f| *f) {
+        out.push_str("<p class=\"lone nf\">This sheet's changes are all formatting; turn on formats to see them.</p>");
+    }
     let col_class = |c: &Slot| match c.status {
         Status::OnlyBase => " cb",
         Status::OnlyOther => " co",
@@ -289,7 +305,8 @@ fn render_sheet(
         for c in &cols {
             let n = if side == 0 { c.base } else { c.other };
             let ids = n.and_then(|n| on_col[side].get(&n));
-            let _ = write!(out, "<th class=\"ch{}\"", col_class(c));
+            let only_formatting = ids.is_some_and(|ids| ids.iter().all(|&i| formatting[i]));
+            let _ = write!(out, "<th class=\"ch{}{}\"", col_class(c), if only_formatting { " fo" } else { "" });
             if let Some(ids) = ids {
                 let _ = write!(out, " data-c=\"{}\"", join_ids(ids));
             }
@@ -308,7 +325,7 @@ fn render_sheet(
                 // grids stay aligned; it carries their changes.
                 let number = |slot: &Slot| if side == 0 { slot.base } else { slot.other };
                 let span = cols.len().max(1);
-                let _ = write!(out, "<tr class=\"r{status} chg ctx fold\" data-i=\"{i}\"");
+                let _ = write!(out, "<tr class=\"r{status} chg ctx ctx0 fold\" data-i=\"{i}\"");
                 if let (Some(first), Some(last)) = (number(r), number(&rows[i + hidden - 1])) {
                     // The hidden rows' own numbers: a moved row's number can
                     // lie between them.
@@ -335,12 +352,24 @@ fn render_sheet(
                 continue;
             }
             let n = if side == 0 { r.base } else { r.other };
-            let flags = format!("{}{}", if row_changed[i] { " chg" } else { "" }, if near[i] { " ctx" } else { "" });
+            let flags = format!(
+                "{}{}{}",
+                if row_changed[i] { " chg" } else { "" },
+                if near[i] { " ctx" } else { "" },
+                if near_plain[i] { " ctx0" } else { "" }
+            );
             let _ = write!(out, "<tr class=\"r{status}{flags}\" data-i=\"{i}\"");
-            if let Some(ids) = n.and_then(|n| on_row[side].get(&n)) {
+            let row_ids = n.and_then(|n| on_row[side].get(&n));
+            if let Some(ids) = row_ids {
                 let _ = write!(out, " data-c=\"{}\"", join_ids(ids));
             }
-            let _ = write!(out, "><th class=\"rn\">{}</th>", n.map(|n| n.to_string()).unwrap_or_default());
+            let only_formatting = row_ids.is_some_and(|ids| ids.iter().all(|&i| formatting[i]));
+            let _ = write!(
+                out,
+                "><th class=\"rn{}\">{}</th>",
+                if only_formatting { " fo" } else { "" },
+                n.map(|n| n.to_string()).unwrap_or_default()
+            );
             for c in &cols {
                 let col = if side == 0 { c.base } else { c.other };
                 let (Some(row), Some(col)) = (n, col) else {
@@ -357,6 +386,9 @@ fn render_sheet(
                     kinds.dedup();
                     for k in kinds {
                         let _ = write!(class, " k{k}");
+                    }
+                    if ids.iter().all(|&i| formatting[i]) {
+                        class.push_str(" fo");
                     }
                 }
                 if cell.is_some_and(|c| matches!(c.value, Value::Number(_))) {
@@ -398,6 +430,10 @@ struct SheetData<'a> {
     /// formula, and by `index.property` for one of its properties.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     marks: BTreeMap<String, Marks>,
+    /// The indices of the changes that are formatting, which the formats
+    /// toggle hides.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    fmt: Vec<usize>,
 }
 
 /// One side of a value or formula change as the details panel shows it,
@@ -458,7 +494,12 @@ body.notoc #toc{display:none}
 #toc a:hover{background:var(--paper)}
 #toc a.on{background:var(--paper);box-shadow:inset 3px 0 var(--accent)}
 #toc a b{font-weight:600;color:var(--accent)}
-#toc a.clean b{color:var(--muted);font-weight:400}
+body.fmt #toc a.clean b,body:not(.fmt) #toc a.clean0 b{color:var(--muted);font-weight:400}
+#toc b i{font-style:normal}
+body.fmt .nf,body:not(.fmt) .wf{display:none!important}
+body:not(.fmt) td.km{outline:none}
+body:not(.fmt) .grid .fo{cursor:auto}
+body:not(.fmt) .grid thead th.fo{color:var(--muted);font-weight:500}
 .work{flex:1;min-width:0;display:flex;flex-direction:column}
 .names{flex:none;display:flex;background:var(--paper);border-bottom:1px solid var(--line)}
 .names div{flex:1 1 0;min-width:0;padding:6px 12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -489,7 +530,7 @@ td.ko{box-shadow:inset 3px 0 #0e7490}
 td[data-c],th[data-c],tr.fold[data-c]{cursor:pointer}
 .grid thead th[data-c]{color:var(--ink);font-weight:700}
 td.hot,th.hot{outline:2px solid var(--accent)!important;outline-offset:-2px}
-body.only .grid tbody tr:not(.ctx){display:none}
+body.only.fmt .grid tbody tr:not(.ctx),body.only:not(.fmt) .grid tbody tr:not(.ctx0){display:none}
 .warn,.lone{margin:8px 12px;color:#8a5a00}
 #info{display:none;flex:none;max-height:38vh;overflow:auto;padding:6px 0 10px;background:var(--paper);border-top:2px solid var(--accent)}
 body.info #info{display:block}
@@ -519,6 +560,11 @@ const SCRIPT: &str = r#"
   var info=document.getElementById('info'), counter=document.getElementById('at');
   var sheets=[].slice.call(document.querySelectorAll('section.sheet')), links=[].slice.call(document.querySelectorAll('#toc a'));
   var current=0, stops=[], at=-1;
+  // Formatting changes show only while the formats toggle is on.
+  var fmtOn=body.classList.contains('fmt');
+  var fmt=data.sheets.map(function(x){ var set={}; (x.fmt||[]).forEach(function(i){ set[i]=1; }); return set; });
+  function shown(s,i){ return fmtOn||!(fmt[s]&&fmt[s][i]); }
+  function near(){ return fmtOn?'ctx':'ctx0'; }
   if(window.innerWidth<900) body.classList.add('notoc');
   function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
   function val(l){ if(!l) return ''; if(l.formula!==undefined) return '='+l.formula; if(l.value!==undefined) return typeof l.value==='string'?l.value:String(l.value); return l.text||''; }
@@ -575,8 +621,8 @@ const SCRIPT: &str = r#"
   function objects(s){
     // Every change the grid does not mark (objects, formatting on rows with
     // no values, changes too large to mark) is listed here.
-    var sheet=data.sheets[s], sec=sheets[s], all=sec&&sec.querySelector('[data-nogrid]'), rest=[], marked=sec?sec.view.marked:{};
-    (sheet?sheet.changes:[]).forEach(function(c,i){ if(all||!marked[i]) rest.push(i); });
+    var sheet=data.sheets[s], sec=sheets[s], all=sec&&sec.querySelector('[data-nogrid]'), rest=[], marked=sec?load(sec,s).marked:{};
+    (sheet?sheet.changes:[]).forEach(function(c,i){ if((all||!marked[i])&&shown(s,i)) rest.push(i); });
     var h='';
     if(rest.length) h+='<h3>'+(all?'Changes on this sheet':'Changes not marked in the grid')+'</h3><table class="cl">'+rest.map(function(i){return line(sheet.changes[i],i)}).join('')+'</table>';
     if(data.objects.length) h+='<h3>Workbook</h3><table class="cl">'+data.objects.map(function(c){
@@ -592,13 +638,19 @@ const SCRIPT: &str = r#"
   //   base side (a removed comment) still gets a stop.
   // - index: 'row:col' → its stop; rows: row → its <tr> in each pane;
   //   heads: each pane's header row; marked: the changes the grid marks.
-  function load(sec){
-    if(sec.view) return sec.view;
+  // Only the changes shown count, so a sheet has one view with formatting
+  // and one without; `sec.view` is the one in use.
+  function load(sec,s){
+    sec.views=sec.views||{};
+    var mode=fmtOn?'fmt':'plain';
+    if(sec.views[mode]) return sec.view=sec.views[mode];
     var t=sec.firstElementChild;
     if(t&&t.tagName==='TEMPLATE'){ sec.appendChild(t.content); sec.removeChild(t); }
-    var view=sec.view={stops:[],index:{},rows:{},heads:[],marked:{}}, seen={};
+    var view=sec.view=sec.views[mode]={stops:[],index:{},rows:{},heads:[],marked:{}}, seen={};
     function add(el,owner,row,col){
-      owner.getAttribute('data-c').split(' ').forEach(function(i){ view.marked[i]=1; });
+      var ids=owner.getAttribute('data-c').split(' ').filter(function(i){ return shown(s,Number(i)); });
+      if(!ids.length) return;
+      ids.forEach(function(i){ view.marked[i]=1; });
       var k=row+':'+col; if(seen[k]) return; seen[k]=1; view.stops.push({el:el,row:row,col:col});
     }
     ['.pane.o','.pane.b'].forEach(function(p){
@@ -622,7 +674,7 @@ const SCRIPT: &str = r#"
     sheets.forEach(function(x,i){x.classList.toggle('on',i===s)});
     links.forEach(function(a,i){a.classList.toggle('on',i===s)});
     var sec=sheets[s];
-    stops=sec?load(sec).stops:[];
+    stops=sec?load(sec,s).stops:[];
     hot(null);
     at=-1; counter.textContent=stops.length?stops.length+' changes':'no cell changes';
     info.innerHTML=objects(s)||'';
@@ -643,13 +695,13 @@ const SCRIPT: &str = r#"
     var view=sheets[current].view;
     (stop.row<0?view.heads:view.rows[stop.row]||[]).forEach(function(tr){ var c=tr.children[stop.col]; if(c){ c.classList.add('hot'); lit.push(c); } });
   }
-  function ids(el){ return (el.getAttribute('data-c')||(el.parentNode&&el.parentNode.getAttribute('data-c'))||'').split(' ').filter(Boolean).map(Number); }
+  function ids(el){ return (el.getAttribute('data-c')||(el.parentNode&&el.parentNode.getAttribute('data-c'))||'').split(' ').filter(Boolean).map(Number).filter(function(i){ return shown(current,i); }); }
   function select(k){
     if(!stops.length) return;
     at=(k+stops.length)%stops.length;
     var stop=stops[at], el=stop.el, pane=el.closest('.pane');
     var tr=el.closest('tr');
-    if(stop.row>=0&&body.classList.contains('only')&&!tr.classList.contains('ctx')) document.getElementById('only').click();
+    if(stop.row>=0&&body.classList.contains('only')&&!tr.classList.contains(near())) document.getElementById('only').click();
     var r=el.getBoundingClientRect(), p=pane.getBoundingClientRect();
     if(stop.row>=0) pane.scrollTop+=r.top-p.top-pane.clientHeight/3;
     if(r.left<p.left||r.right>p.right) pane.scrollLeft+=r.left-p.left-pane.clientWidth/3;
@@ -666,6 +718,16 @@ const SCRIPT: &str = r#"
   toggle(document.getElementById('tocbtn'),'notoc',true);
   toggle(document.getElementById('infobtn'),'info',false);
   document.getElementById('only').onchange=function(e){ body.classList.toggle('only',e.target.checked); };
+  var fmtbtn=document.getElementById('fmtbtn');
+  fmtbtn.setAttribute('aria-pressed',String(fmtOn));
+  fmtbtn.onclick=function(){
+    fmtOn=body.classList.toggle('fmt'); fmtbtn.setAttribute('aria-pressed',String(fmtOn));
+    // Keep the selected place when the other view has a stop there too.
+    var was=at>=0?stops[at]:null;
+    open(current);
+    var k=was?sheets[current].view.index[was.row+':'+was.col]:undefined;
+    if(k!==undefined) select(k);
+  };
   links.forEach(function(a,i){ a.onclick=function(e){e.preventDefault(); open(i);}; });
   document.addEventListener('click',function(e){
     var el=e.target.closest('td[data-c], th[data-c], tr[data-c] th.rn');
@@ -673,7 +735,7 @@ const SCRIPT: &str = r#"
     if(el&&el.closest('section.sheet')){
       var tr=el.parentNode, row=tr.parentNode.tagName==='THEAD'?-1:Number(tr.getAttribute('data-i'));
       var k=sheets[current].view.index[row+':'+[].indexOf.call(tr.children,el)];
-      if(k!==undefined) select(k); else show(ids(el),current);
+      if(k!==undefined) select(k); else if(ids(el).length) show(ids(el),current);
       return;
     }
     var row=e.target.closest('#info tr[data-n]');
@@ -692,8 +754,9 @@ const SCRIPT: &str = r#"
     if(e.key==='n'||e.key==='j') select(at+1);
     else if(e.key==='p'||e.key==='k') select(at-1);
     else if(e.key==='i') document.getElementById('infobtn').click();
+    else if(e.key==='f') fmtbtn.click();
   });
-  var first=links.findIndex(function(a){return !a.classList.contains('clean')});
+  var first=links.findIndex(function(a){return !a.classList.contains(fmtOn?'clean':'clean0')});
   open(first<0?0:first);
 })();
 "#;
@@ -704,32 +767,58 @@ const SCRIPT: &str = r#"
 ///
 /// `warnings` are the comparison's, shown under the header: a reader of the
 /// report has no envelope to find them in.
-pub fn render_html(cmp: &Listing, base: &Workbook, other: &Workbook, warnings: &[crate::model::Warning]) -> String {
+///
+/// Formatting changes ([`Change::is_formatting`]) sit behind a toggle;
+/// `show_formats` is its first state. `cmp` should be listed with
+/// formatting, or the toggle has nothing to show.
+pub fn render_html(
+    cmp: &Listing,
+    base: &Workbook,
+    other: &Workbook,
+    warnings: &[crate::model::Warning],
+    show_formats: bool,
+) -> String {
     let mut out = String::with_capacity(1 << 16);
     let title = format!("{} ↔ {}", cmp.base.file, cmp.other.file);
     let _ = write!(
         out,
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>xldif — {}</title><style>{STYLE}</style></head><body class=\"only\">",
-        esc(&title)
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>xldif — {}</title><style>{STYLE}</style></head><body class=\"only{}\">",
+        esc(&title),
+        if show_formats { " fmt" } else { "" }
     );
     let s = &cmp.summary;
     let _ = write!(out, "<div class=\"bar\"><h1>{}</h1><div class=\"chips\">", esc(&title));
+    // A sheet whose only changes are formatting is the same without them.
+    // One whose other changes the listing left out is not.
+    let only_formatting = |sheet: &SheetComparison| {
+        let name = sheet.other.as_ref().or(sheet.base.as_ref());
+        sheet.status == Status::Changed
+            && !sheet.renamed
+            && !sheet.moved
+            && sheet.changes.iter().all(Change::is_formatting)
+            && name.is_none_or(|n| !cmp.omitted.contains_key(n))
+    };
+    let plain_changed = s.sheets_changed - cmp.sheets.iter().filter(|x| only_formatting(x)).count();
+    let both = |n: usize, label: &str, class: &str| {
+        if n > 0 { format!("<span class=\"{class}\">{n} {label}</span>") } else { String::new() }
+    };
+    out.push_str(&both(s.sheets_changed, "sheets changed", "wf"));
+    out.push_str(&both(plain_changed, "sheets changed", "nf"));
     let chips = [
-        (s.sheets_changed, "sheets changed"),
         (s.rows_only_other, "rows added"),
         (s.rows_only_base, "rows removed"),
         (s.rows_moved, "rows moved"),
         (s.columns_only_other + s.columns_only_base, "columns added or removed"),
         (s.value, "values"),
         (s.formula, "formulas"),
-        (s.format, "formats"),
         (s.objects, "objects"),
     ];
     for (n, label) in chips.iter().filter(|(n, _)| *n > 0) {
         let _ = write!(out, "<span>{n} {label}</span>");
     }
-    out.push_str("</div><div class=\"ctl\"><button id=\"prev\" title=\"previous change (p or k)\"><kbd>P</kbd>◀ prev</button><span id=\"at\"></span><button id=\"next\" title=\"next change (n or j)\">next ▶<kbd>N</kbd></button><label><input type=\"checkbox\" id=\"only\" checked> changes only</label><button id=\"tocbtn\">sheets</button><button id=\"infobtn\" title=\"show or hide details (i)\">details<kbd>I</kbd></button></div>");
-    out.push_str("<div class=\"legend\"><span><i style=\"background:var(--del)\"></i>base / removed</span><span><i style=\"background:var(--ins)\"></i>other / added</span><span><i style=\"background:var(--mov)\"></i>moved</span><span><i style=\"box-shadow:inset 0 0 0 2px var(--fx)\"></i>formula</span><span><i style=\"outline:1px dashed #b45309\"></i>format</span></div></div>");
+    out.push_str(&both(s.format, "formats", "wf"));
+    out.push_str("</div><div class=\"ctl\"><button id=\"prev\" title=\"previous change (p or k)\"><kbd>P</kbd>◀ prev</button><span id=\"at\"></span><button id=\"next\" title=\"next change (n or j)\">next ▶<kbd>N</kbd></button><label><input type=\"checkbox\" id=\"only\" checked> changes only</label><button id=\"fmtbtn\" title=\"show or hide formatting changes (f)\">formats<kbd>F</kbd></button><button id=\"tocbtn\">sheets</button><button id=\"infobtn\" title=\"show or hide details (i)\">details<kbd>I</kbd></button></div>");
+    out.push_str("<div class=\"legend\"><span><i style=\"background:var(--del)\"></i>base / removed</span><span><i style=\"background:var(--ins)\"></i>other / added</span><span><i style=\"background:var(--mov)\"></i>moved</span><span><i style=\"box-shadow:inset 0 0 0 2px var(--fx)\"></i>formula</span><span class=\"wf\"><i style=\"outline:1px dashed #b45309\"></i>format</span></div></div>");
 
     if !warnings.is_empty() {
         out.push_str("<div class=\"warn\">");
@@ -749,9 +838,18 @@ pub fn render_html(cmp: &Listing, base: &Workbook, other: &Workbook, warnings: &
         let count = match sheet.status {
             Status::OnlyBase => "removed".to_owned(),
             Status::OnlyOther => "added".to_owned(),
-            _ => sheet.changes.len().to_string(),
+            _ => format!(
+                "<i class=\"wf\">{}</i><i class=\"nf\">{}</i>",
+                sheet.changes.len(),
+                sheet.changes.iter().filter(|c| !c.is_formatting()).count()
+            ),
         };
-        let clean = if sheet.status == Status::Same { " class=\"clean\"" } else { "" };
+        // `clean`: no changes with formatting shown; `clean0`: none without.
+        let clean = match (sheet.status == Status::Same, sheet.status == Status::Same || only_formatting(sheet)) {
+            (true, _) => " class=\"clean clean0\"",
+            (false, true) => " class=\"clean0\"",
+            (false, false) => "",
+        };
         let _ = write!(out, "<a href=\"#\"{clean}><span>{}</span><b>{count}</b></a>", esc(&name));
     }
     if !cmp.objects.is_empty() {
@@ -783,7 +881,11 @@ pub fn render_html(cmp: &Listing, base: &Workbook, other: &Workbook, warnings: &
         sheets: cmp
             .sheets
             .iter()
-            .map(|s| SheetData { changes: &s.changes, marks: text_marks(&s.changes, &mut marker) })
+            .map(|s| SheetData {
+                changes: &s.changes,
+                marks: text_marks(&s.changes, &mut marker),
+                fmt: s.changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
+            })
             .collect(),
         objects: &cmp.objects,
     };

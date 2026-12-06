@@ -18,7 +18,13 @@ Start broad, then narrow:
 4. `xldif compare BASE OTHER --format html -o REPORT.html` when a person will
    review the result. The report shows every change regardless of `--limit`
    and never replaces a compared workbook; `--force` replaces another
-   existing file.
+   existing file. Formatting sits behind a "formats" toggle in the report,
+   off unless `--formats` was given.
+
+Formatting is not compared unless asked: `formatsCompared` is false, and
+cell formats and row and column size or style changes are left out of the
+listing and the summary. Add `--formats` (or `--kind format`) when the user
+asks about formatting. Hidden rows and columns are always reported.
 
 `.xls`, `.xlsb`, and password-protected workbooks work where Excel is
 installed (Windows): xldif reads a copy Excel saves as `.xlsx`, which takes
@@ -57,8 +63,8 @@ two serial numbers: date cells are then compared by `date`, and their
 |---|---|
 | `value` | a stored value changed on a cell present in both (`delta` for numbers, also numbers written as text) |
 | `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it |
-| `format` | number format, font, fill, borders, alignment, protection, or named style; `properties` lists each one; neighbouring cells with the same change fold into a range |
-| `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (height/width, hidden, row/column style) |
+| `format` | with `--formats`: number format, font, fill, borders, alignment, protection, or named style; `properties` lists each one; neighbouring cells with the same change fold into a range |
+| `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
 | `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, carried through the alignment before comparing |
 | `sheet` | visibility; added, removed, renamed, and moved sheets are sheet statuses |
 | `name`, `theme` | workbook-level, under `objects` |
@@ -87,7 +93,9 @@ are not changes.
   workbook no longer links to that file at all.
 - Moved rows are not changes in content; mention them only when order
   matters.
-- Format-only changes are rarely material; summarize them unless asked.
+- Format-only changes are rarely material; when `--formats` was asked for,
+  summarize them unless the user wants detail. Column widths that differ by
+  a fraction of a character usually come from saving on another PC.
 
 ## When the result looks wrong
 

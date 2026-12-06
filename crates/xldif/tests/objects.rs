@@ -2,7 +2,7 @@
 // The test variant is a set of independent switches.
 #![allow(clippy::struct_excessive_bools)]
 
-use xldif::diff::{Change, CompareOptions, Comparison, Kind, Status, compare};
+use xldif::diff::{Change, CompareOptions, Comparison, Filter, Kind, Status, compare};
 use xldif::read_bytes;
 use xldif_fixtures::rust_xlsxwriter::{
     Color, ConditionalFormatCell, ConditionalFormatCellRule, DataValidation, Format, Note, Workbook,
@@ -106,6 +106,51 @@ fn a_format_change_names_its_properties() {
     assert_eq!(f[0].other.as_ref().unwrap().cell().as_deref(), Some("B6"));
     assert_eq!(f[0].properties.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["font.bold"]);
     assert_eq!(c.summary.format, 1);
+}
+
+#[test]
+fn a_listing_without_formatting_drops_it_from_the_counts_and_sheets() {
+    let formatting = Variant { bold_total: true, widen_column: true, ..Variant::default() };
+    let c = run(Variant::default(), formatting);
+    assert!(c.sheets[0].changes.iter().all(Change::is_formatting) && c.sheets[0].changes.len() == 2);
+    let plain = c.clone().list(&Filter { without_formatting: true, all: true, ..Filter::default() });
+    assert!(!plain.formats_compared);
+    assert_eq!(plain.sheets[0].status, Status::Same, "{:?}", plain.sheets[0].changes);
+    assert!(plain.sheets[0].changes.is_empty() && plain.omitted.is_empty());
+    assert_eq!((plain.summary.format, plain.summary.columns_changed, plain.summary.sheets_changed), (0, 0, 0));
+    assert!(c.list(&Filter::default()).formats_compared);
+
+    // Hiding a row hides content, so it stays a change; so does the rest.
+    let hidden = run(Variant::default(), Variant { hide_row: true, edit_note: true, ..formatting });
+    let plain = hidden.list(&Filter { without_formatting: true, ..Filter::default() });
+    let kinds: Vec<Kind> = plain.sheets[0].changes.iter().map(|x| x.kind).collect();
+    assert_eq!(kinds, [Kind::Row, Kind::Comment], "{:?}", plain.sheets[0].changes);
+    assert_eq!((plain.summary.rows_changed, plain.summary.objects), (1, 1));
+}
+
+#[test]
+fn the_report_hides_formatting_until_asked() {
+    let report = |other: Variant, show: bool| {
+        let (b, o) = (read_bytes(book(Variant::default())).unwrap(), read_bytes(book(other)).unwrap());
+        let c = compare("base.xlsx", &b, "other.xlsx", &o, CompareOptions::default());
+        xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], show)
+    };
+    let formatting = Variant { bold_total: true, widen_column: true, ..Variant::default() };
+    let html = report(formatting, false);
+    assert!(html.contains("<body class=\"only\">"));
+    // The sheet is clean without formatting; its cell and column are marked
+    // as formatting only, and no row is near a change.
+    assert!(html.contains("<a href=\"#\" class=\"clean0\"><span>BS</span>"), "sheet list");
+    assert!(html.contains("<i class=\"wf\">2</i><i class=\"nf\">0</i>"));
+    assert!(html.contains("km fo") && html.contains("class=\"ch fo\""));
+    assert!(html.contains(" ctx\"") && !html.contains(" ctx0"), "rows near formatting only");
+    assert!(html.contains("changes are all formatting"));
+    assert!(report(formatting, true).contains("<body class=\"only fmt\">"));
+
+    // A note edited too: that row stays near a change either way.
+    let html = report(Variant { edit_note: true, ..formatting }, false);
+    assert!(html.contains(" ctx ctx0") && !html.contains("changes are all formatting"));
+    assert!(html.contains("<a href=\"#\"><span>BS</span>"));
 }
 
 #[test]

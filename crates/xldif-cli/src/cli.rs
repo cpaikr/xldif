@@ -107,15 +107,17 @@ pub enum Command {
     /// content when renamed); rows and columns pair by labels and values, so
     /// an inserted row is one `row` change. Values are compared on paired
     /// rows and columns; formulas are compared after Excel's adjustment for
-    /// inserted and deleted rows; formats, row and column layout, merges,
-    /// comments, validation, conditional formats, hyperlinks, sheet
-    /// visibility, defined names, the theme, and the files external links
-    /// name are compared too.
+    /// inserted and deleted rows; hidden rows and columns, merges, comments,
+    /// validation, conditional formats, hyperlinks, sheet visibility, defined
+    /// names, the theme, and the files external links name are compared too.
+    /// Formatting (cell formats, row heights, column widths, and row and
+    /// column styles) is compared only with --formats.
     #[command(after_help = "Examples:
   xldif compare v1.xlsx v2.xlsx
   xldif compare v1.xlsx v2.xlsx --sheet BS --kind value --format text
   xldif compare v1.xlsx v2.xlsx --limit 0 --tolerance 0.005
   xldif compare v1.xlsx v2.xlsx --format html -o report.html
+  xldif compare v1.xlsx v2.xlsx --formats --kind format --format text
 
 Reading the result:
   summary counts every change; `listed` and `omitted` say what the filters and
@@ -133,7 +135,10 @@ Reading the result:
   ([1]Prices!A1) is compared by the file its number names, not by the number;
   an externalLink change (id externalLink:<base number>:<other number>) names
   a file linked on one side only, or the two files one number names.
-  alignment.rows/cols are runs [base start, other start, length].")]
+  alignment.rows/cols are runs [base start, other start, length].
+  formatsCompared says whether formatting was compared (--formats, or
+  --kind format). An HTML report always holds formatting behind a toggle,
+  shown at first only with --formats.")]
     Compare {
         /// The earlier workbook (left side).
         base: PathBuf,
@@ -145,6 +150,10 @@ Reading the result:
         /// Only these kinds of change.
         #[arg(long, value_enum, value_delimiter = ',')]
         kind: Vec<Kind>,
+        /// Also compare formatting: cell formats, row heights, column
+        /// widths, and row and column styles. Implied by --kind format.
+        #[arg(long)]
+        formats: bool,
         /// The most changes to list; 0 lists every change.
         #[arg(long, default_value_t = 500)]
         limit: usize,

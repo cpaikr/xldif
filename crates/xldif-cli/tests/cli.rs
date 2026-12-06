@@ -458,6 +458,48 @@ fn formatted_book(amount: f64, date: f64) -> Vec<u8> {
 }
 
 #[test]
+fn formatting_is_compared_only_when_asked() {
+    use xldif_fixtures::rust_xlsxwriter::{Format, Workbook};
+    let book = |bold: bool| {
+        let mut book = Workbook::new();
+        let sheet = book.add_worksheet().set_name("S").unwrap();
+        sheet.write_string(0, 0, "Total").unwrap();
+        let format = if bold { Format::new().set_bold() } else { Format::new() };
+        sheet.write_number_with_format(0, 1, 600.0, &format).unwrap();
+        book.save_to_buffer().unwrap()
+    };
+    let work = Work::new();
+    let (base, other) = (work.file("plain.xlsx", &book(false)), work.file("bold.xlsx", &book(true)));
+    let skipped = ok(&xldif(["compare", s(&base), s(&other)]), "compare");
+    assert_eq!(skipped["result"]["formatsCompared"], false);
+    assert_eq!(skipped["result"]["summary"]["format"], 0);
+    assert_eq!(skipped["result"]["summary"]["sheetsChanged"], 0);
+    let text = xldif(["compare", s(&base), s(&other), "--format", "text"]);
+    assert!(text.stdout.contains("formatting not compared (add --formats)"));
+    for asked in [&["--formats"][..], &["--kind", "format"][..]] {
+        let mut args = vec!["compare", s(&base), s(&other)];
+        args.extend_from_slice(asked);
+        let out = Command::new(env!("CARGO_BIN_EXE_xldif")).args(&args).output().unwrap();
+        let env: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(env["result"]["formatsCompared"], true, "{asked:?}");
+        assert_eq!(env["result"]["summary"]["format"], 1, "{asked:?}");
+    }
+
+    // The report always holds formatting, behind a toggle that starts off
+    // unless --formats asks for it.
+    let report = work.0.join("report.html");
+    ok(&xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]), "compare");
+    let html = std::fs::read_to_string(&report).unwrap();
+    assert!(html.contains("<body class=\"only\">") && html.contains("id=\"fmtbtn\""));
+    assert!(html.contains("\"fmt\":[0]") && html.contains("font.bold"), "formatting is in the report");
+    ok(
+        &xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--force", "--formats"]),
+        "compare",
+    );
+    assert!(std::fs::read_to_string(&report).unwrap().contains("<body class=\"only fmt\">"));
+}
+
+#[test]
 fn cells_and_changes_carry_display_text_and_iso_dates() {
     let work = Work::new();
     let base = work.file("base.xlsx", &formatted_book(1234.5, 45_292.0));

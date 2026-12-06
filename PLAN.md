@@ -184,9 +184,14 @@ Commands:
   defined names, calculation settings, date system, the files external
   links name, and reader warnings.
 - `xldif compare BASE OTHER [--format json|text|html] [-o FILE] [--sheet NAME]
-  [--kind KIND,...] [--limit N (default 500)] [--all] [--tolerance X]
-  [--align content|position] [--force]`
+  [--kind KIND,...] [--formats] [--limit N (default 500)] [--all]
+  [--tolerance X] [--align content|position] [--force]`
   - HTML requires `-o`. With `-o`, stdout carries a summary envelope.
+  - Formatting is compared only with `--formats` or `--kind format`;
+    `formatsCompared`, beside `summary`, says which. Without it, `format`
+    changes and `row`/`column` changes that are only a size or style are
+    dropped from the listing and the summary, and a sheet whose only
+    changes they were is `same`.
   - `--all` also lists sheets that are the same.
   - It never overwrites either input, even with `--force`.
 
@@ -414,10 +419,18 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     it are treated as Excel treats a deleted row.
   - Cached values are compared separately, as values.
 - **Formatting:**
+  - Compared only when asked (`--formats`, or `--kind format`), decided
+    2026-12-06: formatting changes outnumbered the content changes a
+    reviewer reads, and are rarely what they are looking for. Hidden rows
+    and columns hide content, so they are always compared. The HTML report
+    always holds formatting behind a toggle, off unless `--formats` was
+    given.
   - Compare each written cell's resolved properties: number format, font
     (name, size, bold, italic, underline, strike, colour), fill (pattern and
     colours), each border edge (style and colour), alignment, protection,
-    and the named style.
+    and the named style. A built-in style is named by its `builtinId`
+    (`Normal`), since Excel names it in its own language (`표준`); seen in
+    Excel-saved workbooks, 2026-12-06.
   - Row and column styles, heights, widths, and hidden flags are compared as
     `row` and `column` records. They are not expanded to every unwritten
     cell.
@@ -456,7 +469,8 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
   `dsd compare` from dsdai's public fixture.
   - A top bar with summary chips, and the comparison's warnings under it.
   - Previous and next change buttons (`N`/`P`/`J`/`K`).
-  - A "changes only" toggle, and a details toggle (`I`).
+  - A "changes only" toggle, a formats toggle (`F`), and a details toggle
+    (`I`).
   - A sheet list with a change count per sheet.
   - Two panes side by side, scrolling together, each named after its file.
 - **Grid:**
