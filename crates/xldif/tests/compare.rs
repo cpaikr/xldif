@@ -529,9 +529,9 @@ fn the_report_draws_a_small_changed_sheet_whole() {
     let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], true);
     assert_eq!(drawn_rows(&html), 2 * 4);
     // Every column has the same width, whatever its text, in both grids.
-    let columns = "<colgroup><col style=\"width:48px\"><col span=\"2\" style=\"width:92px\"></colgroup>";
+    let columns = "<colgroup><col style=\"width:60px\"><col span=\"2\" style=\"width:92px\"></colgroup>";
     assert_eq!(html.matches(columns).count(), 2);
-    assert_eq!(html.matches("<table class=\"grid\" style=\"width:232px\">").count(), 2);
+    assert_eq!(html.matches("<table class=\"grid\" style=\"width:244px\">").count(), 2);
     // Each sheet waits in a template until it is opened.
     assert_eq!(html.matches("<section class=\"sheet\" data-s=\"0\"><template>").count(), 1);
 }
@@ -539,9 +539,10 @@ fn the_report_draws_a_small_changed_sheet_whole() {
 #[test]
 fn the_report_holds_what_the_details_show_for_each_side() {
     // The details panel reads the selected cell from the two grids: the
-    // column letter and row number from the headers, the formula from the
-    // cell's title, and the shown text from the cell. The script that does
-    // it has no test here; this pins what each grid gives it.
+    // column letter and row number from the headers (the row number also
+    // carries its review mark), the formula from the cell's title, and the
+    // shown text from the cell. The script that does it has no test here;
+    // this pins what each grid gives it.
     let book = |total: &str| {
         let last = ["Total", total];
         let rows: Vec<&[&str]> = vec![&["Cash", "100"], &["Debt", "200"], &last];
@@ -556,7 +557,7 @@ fn the_report_holds_what_the_details_show_for_each_side() {
     for (pane, formula) in [(base, "=B1+B2"), (other, "=SUM(B1:B2)")] {
         assert!(pane.contains("<th class=\"ch\">A</th><th class=\"ch\">B</th>"), "column letters");
         let cell = format!(
-            "<th class=\"rn\">3</th><td class=\"\">Total</td><td class=\"kf num\" data-c=\"0\" data-a=\"B3\" title=\"{formula}\">300</td>"
+            "<th class=\"rn tk tx\">3</th><td class=\"\">Total</td><td class=\"kf num\" data-c=\"0\" data-a=\"B3\" title=\"{formula}\">300</td>"
         );
         assert!(pane.contains(&cell), "{formula} is not in its own pane");
     }

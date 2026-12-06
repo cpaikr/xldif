@@ -30,6 +30,9 @@ const MAX_GRID_CELLS: usize = 250_000;
 /// Every column's width in pixels: wide enough for a formatted amount.
 /// Columns as wide as their longest text left few of them on screen.
 const COL_WIDTH: usize = 92;
+/// The row-number column's width: a six-digit row number and its review
+/// mark side by side.
+const ROW_NUMBER_WIDTH: usize = 60;
 /// A run of more than this many rows that are all only in the base, or all
 /// only in the other workbook, is folded to its ends.
 const FOLD_OVER: usize = 20;
@@ -169,6 +172,9 @@ fn render_sheet(
     let mut on_cell: [HashMap<(u32, u32), Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
     let mut on_row: [HashMap<u32, Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
     let mut on_col: [HashMap<u32, Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
+    // Which change ids touch a cell in each row, by side: a row's review
+    // mark takes its colour from them.
+    let mut in_row: [HashMap<u32, Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
     for (i, c) in s.changes.iter().enumerate() {
         for (side, loc) in [(0, c.base.as_ref()), (1, c.other.as_ref())] {
             match c.kind {
@@ -185,6 +191,7 @@ fn render_sheet(
                 _ => {
                     for p in touched(loc) {
                         on_cell[side].entry(p).or_default().push(i);
+                        in_row[side].entry(p.0).or_default().push(i);
                     }
                 }
             }
@@ -290,12 +297,12 @@ fn render_sheet(
     };
     // Both grids have the same widths, so they stay aligned when scrolled
     // together.
-    let total = 48 + COL_WIDTH * cols.len();
+    let total = ROW_NUMBER_WIDTH + COL_WIDTH * cols.len();
     out.push_str("<div class=\"panes\">");
     for (side, sheet) in [(0usize, base), (1usize, other)] {
         let _ = write!(
             out,
-            "<div class=\"pane {}\"><table class=\"grid\" style=\"width:{total}px\"><colgroup><col style=\"width:48px\">",
+            "<div class=\"pane {}\"><table class=\"grid\" style=\"width:{total}px\"><colgroup><col style=\"width:{ROW_NUMBER_WIDTH}px\">",
             if side == 0 { "b" } else { "o" }
         );
         if !cols.is_empty() {
@@ -366,8 +373,13 @@ fn render_sheet(
             let only_formatting = row_ids.is_some_and(|ids| ids.iter().all(|&i| formatting[i]));
             let _ = write!(
                 out,
-                "><th class=\"rn{}\">{}</th>",
+                "><th class=\"rn{}{}\">{}</th>",
                 if only_formatting { " fo" } else { "" },
+                if n.is_some() {
+                    row_mark(s, &formatting, r.status, [row_ids, n.and_then(|n| in_row[side].get(&n))])
+                } else {
+                    ""
+                },
                 n.map(|n| n.to_string()).unwrap_or_default()
             );
             for c in &cols {
@@ -409,6 +421,34 @@ fn render_sheet(
         out.push_str("</tbody></table></div>");
     }
     out.push_str("</div></template></section>");
+}
+
+/// The review mark in a row's number cell: ` tk` plus its colour class.
+/// An inserted, deleted, or moved row takes its status colour; another row
+/// takes the kind of the changes on it (value before formula before other
+/// kinds), and a row whose changes are all formatting gets a mark that
+/// shows only with formats on. A row with no change has no mark.
+fn row_mark(s: &SheetComparison, formatting: &[bool], status: Status, ids: [Option<&Vec<usize>>; 2]) -> &'static str {
+    match status {
+        Status::OnlyBase => return " tk tb",
+        Status::OnlyOther => return " tk to",
+        Status::Moved => return " tk tm",
+        _ => {}
+    }
+    let ids: Vec<usize> = ids.into_iter().flatten().flatten().copied().collect();
+    if ids.is_empty() {
+        return "";
+    }
+    let kinds: Vec<Kind> = ids.iter().filter(|&&i| !formatting[i]).map(|&i| s.changes[i].kind).collect();
+    if kinds.is_empty() {
+        " tk tf"
+    } else if kinds.contains(&Kind::Value) {
+        " tk tv"
+    } else if kinds.contains(&Kind::Formula) {
+        " tk tx"
+    } else {
+        " tk tj"
+    }
 }
 
 fn cell_row(sheet: &Sheet, row: u32) -> Option<&[Cell]> {
@@ -467,44 +507,49 @@ fn text_marks(changes: &[Change], marker: &mut Marker) -> BTreeMap<String, Marks
 }
 
 const STYLE: &str = r#"
-:root{--bg:#eceef1;--paper:#fff;--ink:#1d2129;--muted:#6b7280;--line:#d3d7dd;--th:#e9ebee;
---del:#ffd5d8;--del-ink:#9b1c1c;--ins:#d3f2db;--ins-ink:#1e6b33;--mov:#fff1b8;--accent:#2f5fd0;--fx:#7c3aed}
+:root{
+--ground:#f3f2ee;--paper:#fff;--ink:#22252b;--muted:#5f636b;--line:#d9d7d0;--rule:#e6e4de;--hd:#eeede8;--void:#ebe9e3;
+--del:#fbe4e1;--del-ink:#a8261d;--ins:#dcefe2;--ins-ink:#1c6a3d;--mov:#f8ecc9;--mov-ink:#80560a;
+--fx:#8b2fa8;--fmt:#3b6584;--obj:#1d6c73;
+--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.6 6.9 4.7 9.7 10.6 2.3' fill='none' stroke='%23000' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg);color:var(--ink);font:13px/1.5 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",system-ui,sans-serif}
-.bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:6px 12px;background:var(--paper);border-bottom:1px solid var(--line)}
-.bar h1{font-size:15px;margin:0}
-.chips span{display:inline-block;margin-right:6px;padding:1px 8px;border-radius:10px;background:var(--bg);font-size:12px}
-.warn{flex:none;max-height:7.5em;overflow:auto;padding:4px 12px;background:#fff7e0;border-bottom:1px solid var(--line);font-size:12px}
+body{margin:0;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);color:var(--ink);font:13px/1.5 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",system-ui,sans-serif;accent-color:var(--ink)}
+::selection{background:#d8d4c8;color:var(--ink)}
+*{scrollbar-color:#c4c1b8 transparent}
+:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.bar{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title ctl" "tally legend";align-items:center;gap:2px 24px;padding:10px 16px 8px;background:var(--paper);border-bottom:1px solid var(--line)}
+.bar h1{grid-area:title;display:flex;align-items:baseline;gap:8px;min-width:0;margin:0;font-size:16px;font-weight:700;line-height:1.3}
+.bar h1 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar h1 .vs{flex:none;font-size:12px;font-weight:400;color:var(--muted)}
+.tally{grid-area:tally;display:flex;flex-wrap:wrap;gap:0 14px;margin:0;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.tally span{white-space:nowrap}
+.ctl{grid-area:ctl;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px}
+.nav{display:flex;align-items:center;gap:6px;margin-right:10px}
+.ctl button,.ctl .check{display:inline-flex;align-items:center;gap:6px;height:28px;font:inherit;font-size:12px;padding:0 10px;border:1px solid var(--line);border-radius:5px;background:var(--paper);color:var(--ink);cursor:pointer;transition:background-color .15s ease-out,border-color .15s ease-out}
+.ctl button:hover,.ctl .check:hover{border-color:#a9a69d;background:#faf9f6}
+.ctl button:active{background:var(--hd)}
+.ctl button[aria-pressed=true]{background:var(--hd);border-color:#a9a69d;box-shadow:inset 0 1px 2px rgba(34,37,43,.12)}
+.ctl button.primary{font-weight:700;border-color:var(--ink);box-shadow:0 1px 0 var(--ink)}
+.ctl .check input{margin:0}
+kbd{display:inline-block;min-width:1.6em;padding:0 4px;border:1px solid #c9c6bd;border-bottom-width:2px;border-radius:3px;background:var(--ground);font:600 10px/1.5 ui-monospace,Consolas,monospace;text-align:center;color:var(--muted)}
+#at{min-width:76px;text-align:center;font-variant-numeric:tabular-nums;color:var(--muted)}
+.legend{grid-area:legend;display:flex;justify-content:flex-end;gap:14px;font-size:11px;color:var(--muted)}
+.legend span::before{content:"";display:inline-block;width:12px;height:12px;margin-right:5px;vertical-align:-2px;border-radius:2px;background:var(--paper);box-shadow:inset 0 0 0 1px var(--line)}
+.legend .lb::before{background:var(--del);box-shadow:inset 0 0 0 1px var(--del-ink)}.legend .lo::before{background:var(--ins);box-shadow:inset 0 0 0 1px var(--ins-ink)}.legend .lm::before{background:var(--mov);box-shadow:inset 0 0 0 1px var(--mov-ink)}.legend .lf::before{box-shadow:inset 0 0 0 2px var(--fx)}.legend .lt::before{box-shadow:none;outline:1px dashed var(--fmt);outline-offset:-2px}.legend .lj::before{box-shadow:inset 0 0 0 1px var(--obj)}
+body>.warn{flex:none;max-height:7.5em;overflow:auto;margin:0;padding:6px 16px;background:#fbf3dc;border-bottom:1px solid #ecdcae;color:#5c4206;font-size:12px}
 .warn p{margin:0}
-.warn b{margin-right:6px;color:#92400e}
-.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
-.ctl button,.ctl label{font:inherit;font-size:12px;padding:3px 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);cursor:pointer}
-.ctl button:hover,.ctl label:hover{border-color:var(--accent)}
-.ctl button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
-kbd{display:inline-block;min-width:1.5em;margin:0 1px;padding:0 4px;border:1px solid #b9bfc8;border-bottom-width:2px;border-radius:4px;background:#f6f7f9;font:600 11px/1.5 ui-monospace,Consolas,monospace;text-align:center}
-.ctl button kbd{margin-left:6px}.ctl button kbd:first-child{margin:0 6px 0 0}
-#at{min-width:72px;text-align:center;font-variant-numeric:tabular-nums;color:var(--muted)}
-.legend{display:flex;gap:10px;font-size:11px;color:var(--muted)}
-.legend i{display:inline-block;width:10px;height:10px;margin-right:3px;vertical-align:-1px;border-radius:2px}
-.main{flex:1;min-height:0;display:flex}
-#toc{flex:none;width:220px;overflow:auto;padding:8px 6px;border-right:1px solid var(--line);font-size:12px}
-body.notoc #toc{display:none}
-#toc a{display:flex;justify-content:space-between;gap:6px;padding:3px 8px;border-radius:5px;color:var(--ink);text-decoration:none;cursor:pointer}
-#toc a:hover{background:var(--paper)}
-#toc a.on{background:var(--paper);box-shadow:inset 3px 0 var(--accent)}
-#toc a b{font-weight:600;color:var(--accent)}
-body.fmt #toc a.clean b,body:not(.fmt) #toc a.clean0 b{color:var(--muted);font-weight:400}
-#toc b i{font-style:normal}
+.warn b{margin-right:8px;font-weight:700;color:#6e4c00}
 body.fmt .nf,body:not(.fmt) .wf{display:none!important}
 body:not(.fmt) td.km{outline:none}
 body:not(.fmt) .grid .fo{cursor:auto}
-body:not(.fmt) .grid thead th.fo{color:var(--muted);font-weight:500}
-.work{flex:1;min-width:0;display:flex;flex-direction:column}
-.names{flex:none;display:flex;background:var(--paper);border-bottom:1px solid var(--line)}
-.names div{flex:1 1 0;min-width:0;padding:6px 12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body:not(.fmt) .grid thead th.fo{color:var(--muted);font-weight:400}
+body:not(.fmt) th.tf::before,body:not(.fmt) thead th.fo::after{display:none}
+.work{flex:1;min-height:0;display:flex;flex-direction:column}
+.names{flex:none;display:flex;background:var(--ground);border-bottom:1px solid var(--line)}
+.names div{flex:1 1 0;min-width:0;padding:5px 12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .names div+div{border-left:1px solid var(--line)}
-.names small{margin-right:8px;font-size:11px}
+.names small{margin-right:8px;font-size:11px;font-weight:700}
 .names .b small{color:var(--del-ink)}.names .o small{color:var(--ins-ink)}
 .sheet{display:none;flex:1;min-height:0}
 .sheet.on{display:flex;flex-direction:column}
@@ -512,46 +557,71 @@ body:not(.fmt) .grid thead th.fo{color:var(--muted);font-weight:500}
 .pane{flex:1 1 0;min-width:0;overflow:auto;background:var(--paper)}
 .pane+.pane{border-left:1px solid var(--line)}
 table.grid{border-collapse:separate;border-spacing:0;font-size:12px;table-layout:fixed}
-.grid col:first-child{width:48px}
-.grid th,.grid td{height:22px;padding:0 6px;border-right:1px solid #e3e6ea;border-bottom:1px solid #e3e6ea;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.grid thead th{position:sticky;top:0;z-index:2;background:var(--th);font-weight:500;color:var(--muted);text-align:center}
-.grid th.rn{position:sticky;left:0;z-index:1;min-width:44px;background:var(--th);color:var(--muted);font-weight:400;text-align:right}
+.grid th,.grid td{height:22px;padding:0 6px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid thead th{position:sticky;top:0;z-index:2;background:var(--hd);border-color:var(--line);font-weight:400;color:var(--muted);text-align:center}
+.grid th.rn{position:sticky;left:0;z-index:1;background:var(--hd);border-color:var(--line);color:var(--muted);font-weight:400;text-align:right;font-variant-numeric:tabular-nums}
 .grid thead th.rn{z-index:3}
 .grid td.num{text-align:right;font-variant-numeric:tabular-nums}
+.grid th.tk::before,.grid thead th[data-c]::after{content:"";position:absolute;width:11px;height:11px;-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat;background:var(--ink)}
+.grid th.tk::before{left:4px;top:5px}
+.grid thead th[data-c]::after{right:4px;top:5px}
+.pane.b th.tv::before{background:var(--del-ink)}.pane.o th.tv::before{background:var(--ins-ink)}
+th.tb::before,thead th.cb::after{background:var(--del-ink)!important}th.to::before,thead th.co::after{background:var(--ins-ink)!important}th.tm::before,thead th.cm::after{background:var(--mov-ink)!important}
+th.tx::before{background:var(--fx)!important}th.tf::before{background:var(--fmt)!important}th.tj::before{background:var(--obj)!important}
+.grid th.tk{color:var(--ink)}
+body:not(.fmt) .grid th.tf{color:var(--muted)}
 .grid tr.rb td{background:var(--del)}.grid tr.ro td{background:var(--ins)}.grid tr.rm td{background:var(--mov)}
 .grid tr.fold td{color:var(--muted);font-style:italic}
-.grid tr td.void{background:repeating-linear-gradient(135deg,#f6f7f9 0 6px,#eceef1 6px 12px)}
+.grid tr td.void{background:var(--void)}
 .grid .cb{background:var(--del)}.grid .co{background:var(--ins)}.grid .cm{background:var(--mov)}
-.pane.b td.kv{background:var(--del);color:var(--del-ink);font-weight:600}
-.pane.o td.kv{background:var(--ins);color:var(--ins-ink);font-weight:600}
+.pane.b td.kv{background:var(--del);color:var(--del-ink);font-weight:700}
+.pane.o td.kv{background:var(--ins);color:var(--ins-ink);font-weight:700}
 td.kf{box-shadow:inset 0 0 0 2px var(--fx)}
-td.km{outline:1px dashed #b45309;outline-offset:-3px}
-td.ko{box-shadow:inset 3px 0 #0e7490}
+td.km{outline:1px dashed var(--fmt);outline-offset:-3px}
+td.ko{box-shadow:inset 0 0 0 1px var(--obj)}
 td[data-c],th[data-c],tr.fold[data-c]{cursor:pointer}
 .grid thead th[data-c]{color:var(--ink);font-weight:700}
-td.hot,th.hot{outline:2px solid var(--accent)!important;outline-offset:-2px}
+.grid thead th.cb{color:var(--del-ink)}.grid thead th.co{color:var(--ins-ink)}.grid thead th.cm{color:var(--mov-ink)}
+.grid td[data-c]:hover{filter:brightness(.97)}
+td.hot,th.hot{outline:2px solid var(--ink)!important;outline-offset:-2px}
 body.only.fmt .grid tbody tr:not(.ctx),body.only:not(.fmt) .grid tbody tr:not(.ctx0){display:none}
-.warn,.lone{margin:8px 12px;color:#8a5a00}
-#info{display:none;flex:none;max-height:38vh;overflow:auto;padding:6px 0 10px;background:var(--paper);border-top:2px solid var(--accent)}
+.sheet .warn,.lone{margin:10px 16px;color:var(--muted)}
+.sheet .warn{color:#6e4c00}
+#info{display:none;flex:none;max-height:38vh;overflow:auto;padding:4px 0 12px;background:var(--paper);border-top:1px solid #a9a69d}
 body.info #info{display:block}
-#info>*{margin-left:14px;margin-right:14px}
-#info h3{margin-top:6px;margin-bottom:4px;font-size:13px}
+#info>*{margin-left:16px;margin-right:16px}
+#info h3{display:flex;align-items:baseline;gap:8px;margin-top:10px;margin-bottom:4px;font-size:13px;font-weight:700}
+#info h3 .at{font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+#info .empty{color:var(--muted)}
 #info .pr{display:grid;grid-template-columns:1fr 1fr;margin:0;font-size:12px}
-#info .pr>div{display:flex;gap:8px;min-width:0;padding:2px 14px;border-bottom:1px solid #e5e7eb}
+#info .pr>div{display:flex;gap:10px;min-width:0;padding:3px 16px;border-bottom:1px solid var(--rule)}
 #info .pr>div+div{border-left:1px solid var(--line)}
 #info .pr small{flex:none;width:130px;color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #info .pr.diff .b code{color:var(--del-ink)}#info .pr.diff .o code{color:var(--ins-ink)}
-#info del,#info ins{text-decoration:none;border-radius:2px}
+#info del,#info ins{text-decoration:none;border-radius:2px;padding:0 1px}
 #info del{background:var(--del);color:var(--del-ink)}#info ins{background:var(--ins);color:var(--ins-ink)}
-#info .k{display:inline-block;margin-right:6px;padding:0 6px;border-radius:8px;background:var(--bg);font-size:11px}
-table.cl{border-collapse:collapse;width:calc(100% - 28px);margin-top:4px;margin-bottom:4px;font-size:12px}
-table.cl th,table.cl td{border-bottom:1px solid #e5e7eb;padding:2px 6px;text-align:left;vertical-align:top}
-table.cl th{width:130px;color:var(--muted);font-weight:500}
-table.cl td.d{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+#info .k,table.cl .k{display:inline-block;margin-right:2px;padding:0 6px;border:1px solid var(--line);border-radius:4px;font-size:11px;font-weight:400;color:var(--muted);line-height:1.6}
+#info .k-value{border-color:#a9a69d;color:var(--ink)}#info .k-formula{border-color:#c9bfe6;color:var(--fx)}
+table.cl{border-collapse:collapse;width:calc(100% - 32px);margin-top:4px;margin-bottom:4px;font-size:12px}
+table.cl th,table.cl td{border-bottom:1px solid var(--rule);padding:3px 6px;text-align:left;vertical-align:top}
+table.cl th{width:130px;color:var(--muted);font-weight:400}
+table.cl td.d{text-align:right;font-variant-numeric:tabular-nums;font-weight:700}
 table.cl tr[data-n]{cursor:pointer}
-table.cl tr[data-n]:hover td{background:#f3f6fd}
+table.cl tr[data-n]:hover td{background:#f6f5f1}
 code{font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
-@media (max-width:900px){.chips,.legend{display:none}#toc{width:150px}}
+#toc{flex:none;display:flex;align-items:stretch;gap:0;overflow-x:auto;padding:0 8px;background:var(--hd);border-top:1px solid var(--line);font-size:12px}
+#toc a{flex:none;display:flex;align-items:center;gap:8px;max-width:260px;padding:5px 14px 6px;border-right:1px solid var(--line);color:var(--ink);text-decoration:none;cursor:pointer;transition:background-color .15s ease-out}
+#toc a:first-child{border-left:1px solid var(--line)}
+#toc a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#toc a:hover{background:#f7f6f2}
+#toc a.on{margin-top:-1px;background:var(--paper);font-weight:700;border-top:1px solid var(--paper)}
+#toc a b{font-weight:700;font-variant-numeric:tabular-nums}
+#toc a b i{font-style:normal}
+#toc a b .sb{color:var(--del-ink)}#toc a b .so{color:var(--ins-ink)}
+body.fmt #toc a.clean b,body:not(.fmt) #toc a.clean0 b{color:var(--muted);font-weight:400}
+#toc .wb{flex:none;align-self:center;margin:0 0 0 12px;color:var(--muted);white-space:nowrap}
+@media (max-width:900px){.bar{grid-template-columns:1fr;grid-template-areas:"title" "tally" "legend" "ctl";gap:4px}.ctl,.legend{justify-content:flex-start}.legend{flex-wrap:wrap;gap:2px 12px}.ctl kbd{display:none}#info .pr small{width:84px}}
+@media (max-width:600px){.panes{flex-direction:column}.pane+.pane{border-left:0;border-top:2px solid var(--line)}.names div{flex:none;padding:4px 10px}.names{flex-direction:column}.names div+div{border-left:0}.tally{flex-wrap:nowrap;overflow-x:auto;gap:0 10px}.pane::before{display:block;position:sticky;left:0;padding:2px 10px;background:var(--ground);font-size:11px;font-weight:700}.pane.b::before{content:"Base";color:var(--del-ink)}.pane.o::before{content:"Other";color:var(--ins-ink)}}
 "#;
 
 const SCRIPT: &str = r#"
@@ -565,7 +635,6 @@ const SCRIPT: &str = r#"
   var fmt=data.sheets.map(function(x){ var set={}; (x.fmt||[]).forEach(function(i){ set[i]=1; }); return set; });
   function shown(s,i){ return fmtOn||!(fmt[s]&&fmt[s][i]); }
   function near(){ return fmtOn?'ctx':'ctx0'; }
-  if(window.innerWidth<900) body.classList.add('notoc');
   function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
   function val(l){ if(!l) return ''; if(l.formula!==undefined) return '='+l.formula; if(l.value!==undefined) return typeof l.value==='string'?l.value:String(l.value); return l.text||''; }
   function where(l){ if(!l) return '–'; return l.range||l.cell||(l.row!==undefined?'row '+l.row:'')||(l.column?'column '+l.column:'')||''; }
@@ -583,7 +652,7 @@ const SCRIPT: &str = r#"
     return '<div class="pr'+(diff&&!marks?' diff':'')+'">'+half('b',b,'del')+half('o',o,'ins')+'</div>';
   }
   function describe(c,marks,i){
-    var h='<h3><span class="k">'+esc(c.kind)+'</span>'+esc(c.status)+' · '+esc(where(c.base))+' → '+esc(where(c.other))+'</h3>', rest='';
+    var h='<h3><span class="k k-'+esc(c.kind)+'">'+esc(c.kind)+'</span><span class="st">'+esc(c.status)+'</span><span class="at">'+esc(where(c.base))+' → '+esc(where(c.other))+'</span></h3>', rest='';
     if(c.labels){ var lb=[c.labels.row,c.labels.column].filter(Boolean).join(' | '); if(lb) rest+='<tr><th>label</th><td>'+esc(lb)+'</td></tr>'; }
     if(c.kind==='value'||c.kind==='formula'){
       h+=pair(c.kind,val(c.base),val(c.other),true,marks[i]);
@@ -614,7 +683,7 @@ const SCRIPT: &str = r#"
   function show(ids,s,stop){
     var sheet=data.sheets[s]; if(!sheet) return;
     var more=ids.length-50, marks=sheet.marks||{};
-    info.innerHTML=cell(stop)+(ids.slice(0,50).map(function(i){return describe(sheet.changes[i],marks,i)}).join('') || '<p>No changes here.</p>')+(more>0?'<p>… and '+more+' more changes here.</p>':'');
+    info.innerHTML=cell(stop)+(ids.slice(0,50).map(function(i){return describe(sheet.changes[i],marks,i)}).join('') || '<p class="empty">No changes here.</p>')+(more>0?'<p>… and '+more+' more changes here.</p>':'');
     if(!body.classList.contains('info')) document.getElementById('infobtn').click();
   }
   function line(c,i){ return '<tr data-n="'+i+'"><td><span class="k">'+esc(c.kind)+'</span>'+esc(c.status)+'</td><td>'+esc(where(c.base))+' → '+esc(where(c.other))+'</td></tr>'; }
@@ -672,11 +741,13 @@ const SCRIPT: &str = r#"
   function open(s){
     current=s;
     sheets.forEach(function(x,i){x.classList.toggle('on',i===s)});
-    links.forEach(function(a,i){a.classList.toggle('on',i===s)});
+    links.forEach(function(a,i){ a.classList.toggle('on',i===s); if(i===s) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); });
+    // With many sheets the tab strip scrolls; keep the open sheet's tab in view.
+    if(links[s]) links[s].scrollIntoView({block:'nearest',inline:'nearest'});
     var sec=sheets[s];
     stops=sec?load(sec,s).stops:[];
     hot(null);
-    at=-1; counter.textContent=stops.length?stops.length+' changes':'no cell changes';
+    at=-1; counter.textContent=stops.length?stops.length+(stops.length===1?' mark':' marks'):'No marks in the grid';
     info.innerHTML=objects(s)||'';
     var o=sec&&sec.querySelector('.pane.o'), b=sec&&sec.querySelector('.pane.b');
     if(o&&b&&!o.linked){ o.linked=true; follow(o,b); follow(b,o); }
@@ -706,7 +777,7 @@ const SCRIPT: &str = r#"
     if(stop.row>=0) pane.scrollTop+=r.top-p.top-pane.clientHeight/3;
     if(r.left<p.left||r.right>p.right) pane.scrollLeft+=r.left-p.left-pane.clientWidth/3;
     hot(stop);
-    counter.textContent=(at+1)+' / '+stops.length;
+    counter.textContent=(at+1)+' of '+stops.length;
     show(ids(el),current,stop);
   }
   document.getElementById('next').onclick=function(){select(at+1)};
@@ -715,7 +786,6 @@ const SCRIPT: &str = r#"
     button.onclick=function(){ var on=body.classList.toggle(cls); button.setAttribute('aria-pressed',String(invert?!on:on)); };
     button.setAttribute('aria-pressed',String(invert?!body.classList.contains(cls):body.classList.contains(cls)));
   }
-  toggle(document.getElementById('tocbtn'),'notoc',true);
   toggle(document.getElementById('infobtn'),'info',false);
   document.getElementById('only').onchange=function(e){ body.classList.toggle('only',e.target.checked); };
   var fmtbtn=document.getElementById('fmtbtn');
@@ -787,7 +857,12 @@ pub fn render_html(
         if show_formats { " fmt" } else { "" }
     );
     let s = &cmp.summary;
-    let _ = write!(out, "<div class=\"bar\"><h1>{}</h1><div class=\"chips\">", esc(&title));
+    let _ = write!(
+        out,
+        "<header class=\"bar\"><h1><span class=\"fb\">{}</span><span class=\"vs\">vs</span><span class=\"fo2\">{}</span></h1><p class=\"tally\">",
+        esc(&cmp.base.file),
+        esc(&cmp.other.file)
+    );
     // A sheet whose only changes are formatting is the same without them.
     // One whose other changes the listing left out is not.
     let only_formatting = |sheet: &SheetComparison| {
@@ -799,26 +874,35 @@ pub fn render_html(
             && name.is_none_or(|n| !cmp.omitted.contains_key(n))
     };
     let plain_changed = s.sheets_changed - cmp.sheets.iter().filter(|x| only_formatting(x)).count();
-    let both = |n: usize, label: &str, class: &str| {
-        if n > 0 { format!("<span class=\"{class}\">{n} {label}</span>") } else { String::new() }
+    // `label` is "one|many".
+    let count = |n: usize, label: &str, class: &str| {
+        let (one, many) = label.split_once('|').unwrap_or((label, label));
+        let label = if n == 1 { one } else { many };
+        match (n, class) {
+            (0, _) => String::new(),
+            (_, "") => format!("<span>{n} {label}</span>"),
+            _ => format!("<span class=\"{class}\">{n} {label}</span>"),
+        }
     };
-    out.push_str(&both(s.sheets_changed, "sheets changed", "wf"));
-    out.push_str(&both(plain_changed, "sheets changed", "nf"));
-    let chips = [
-        (s.rows_only_other, "rows added"),
-        (s.rows_only_base, "rows removed"),
-        (s.rows_moved, "rows moved"),
-        (s.columns_only_other + s.columns_only_base, "columns added or removed"),
-        (s.value, "values"),
-        (s.formula, "formulas"),
-        (s.objects, "objects"),
+    out.push_str(&count(s.sheets_changed, "sheet changed|sheets changed", "wf"));
+    out.push_str(&count(plain_changed, "sheet changed|sheets changed", "nf"));
+    let tally = [
+        (s.rows_only_other, "row added|rows added"),
+        (s.rows_only_base, "row removed|rows removed"),
+        (s.rows_moved, "row moved|rows moved"),
+        (s.columns_only_other + s.columns_only_base, "column added or removed|columns added or removed"),
+        (s.value, "value|values"),
+        (s.formula, "formula|formulas"),
+        (s.objects, "object|objects"),
     ];
-    for (n, label) in chips.iter().filter(|(n, _)| *n > 0) {
-        let _ = write!(out, "<span>{n} {label}</span>");
+    for (n, label) in tally {
+        out.push_str(&count(n, label, ""));
     }
-    out.push_str(&both(s.format, "formats", "wf"));
-    out.push_str("</div><div class=\"ctl\"><button id=\"prev\" title=\"previous change (p or k)\"><kbd>P</kbd>◀ prev</button><span id=\"at\"></span><button id=\"next\" title=\"next change (n or j)\">next ▶<kbd>N</kbd></button><label><input type=\"checkbox\" id=\"only\" checked> changes only</label><button id=\"fmtbtn\" title=\"show or hide formatting changes (f)\">formats<kbd>F</kbd></button><button id=\"tocbtn\">sheets</button><button id=\"infobtn\" title=\"show or hide details (i)\">details<kbd>I</kbd></button></div>");
-    out.push_str("<div class=\"legend\"><span><i style=\"background:var(--del)\"></i>base / removed</span><span><i style=\"background:var(--ins)\"></i>other / added</span><span><i style=\"background:var(--mov)\"></i>moved</span><span><i style=\"box-shadow:inset 0 0 0 2px var(--fx)\"></i>formula</span><span class=\"wf\"><i style=\"outline:1px dashed #b45309\"></i>format</span></div></div>");
+    out.push_str(&count(s.format, "format|formats", "wf"));
+    // Every control is a plain button named for its action; the key that
+    // does the same sits beside it.
+    out.push_str("</p><div class=\"ctl\"><div class=\"nav\"><button id=\"prev\" title=\"Previous change (P or K)\">Previous<kbd>P</kbd></button><span id=\"at\" aria-live=\"polite\"></span><button id=\"next\" class=\"primary\" title=\"Next change (N or J)\">Next<kbd>N</kbd></button></div><label class=\"check\"><input type=\"checkbox\" id=\"only\" checked> Changes only</label><button id=\"fmtbtn\" title=\"Show or hide formatting changes (F)\">Formats<kbd>F</kbd></button><button id=\"infobtn\" title=\"Show or hide the details of the selected change (I)\">Details<kbd>I</kbd></button></div>");
+    out.push_str("<div class=\"legend\"><span class=\"lb\">Base, removed</span><span class=\"lo\">Other, added</span><span class=\"lm\">Moved</span><span class=\"lf\">Formula</span><span class=\"lj\" title=\"Comments, validation, conditional formatting, links, and other objects\">Object</span><span class=\"lt wf\">Format</span></div></header>");
 
     if !warnings.is_empty() {
         out.push_str("<div class=\"warn\">");
@@ -828,41 +912,10 @@ pub fn render_html(
         out.push_str("</div>");
     }
 
-    out.push_str("<div class=\"main\"><nav id=\"toc\">");
-    for sheet in &cmp.sheets {
-        let name = match (&sheet.base, &sheet.other) {
-            (Some(b), Some(o)) if b != o => format!("{b} → {o}"),
-            (Some(n), _) | (None, Some(n)) => n.clone(),
-            _ => String::new(),
-        };
-        let count = match sheet.status {
-            Status::OnlyBase => "removed".to_owned(),
-            Status::OnlyOther => "added".to_owned(),
-            _ => format!(
-                "<i class=\"wf\">{}</i><i class=\"nf\">{}</i>",
-                sheet.changes.len(),
-                sheet.changes.iter().filter(|c| !c.is_formatting()).count()
-            ),
-        };
-        // `clean`: no changes with formatting shown; `clean0`: none without.
-        let clean = match (sheet.status == Status::Same, sheet.status == Status::Same || only_formatting(sheet)) {
-            (true, _) => " class=\"clean clean0\"",
-            (false, true) => " class=\"clean0\"",
-            (false, false) => "",
-        };
-        let _ = write!(out, "<a href=\"#\"{clean}><span>{}</span><b>{count}</b></a>", esc(&name));
-    }
-    if !cmp.objects.is_empty() {
-        let _ = write!(
-            out,
-            "<p style=\"padding:4px 8px;color:var(--muted)\">{} workbook change(s): see details</p>",
-            cmp.objects.len()
-        );
-    }
-    out.push_str("</nav><div class=\"work\">");
+    out.push_str("<div class=\"work\">");
     let _ = write!(
         out,
-        "<div class=\"names\"><div class=\"b\"><small>BASE</small>{}</div><div class=\"o\"><small>OTHER</small>{}</div></div>",
+        "<div class=\"names\"><div class=\"b\"><small>Base</small>{}</div><div class=\"o\"><small>Other</small>{}</div></div>",
         esc(&cmp.base.file),
         esc(&cmp.other.file)
     );
@@ -875,7 +928,42 @@ pub fn render_html(
         let o = find(other, &sheet.other).map(|k| &other.sheets[k]);
         render_sheet(&mut out, sheet, b, o, [&fb, &fo], i);
     }
-    out.push_str("<div id=\"info\"></div></div></div>");
+    out.push_str("<div id=\"info\"></div></div>");
+    // Sheet tabs along the bottom edge, as in Excel.
+    out.push_str("<nav id=\"toc\" aria-label=\"Sheets\">");
+    for sheet in &cmp.sheets {
+        let name = match (&sheet.base, &sheet.other) {
+            (Some(b), Some(o)) if b != o => format!("{b} → {o}"),
+            (Some(n), _) | (None, Some(n)) => n.clone(),
+            _ => String::new(),
+        };
+        let count = match sheet.status {
+            Status::OnlyBase => "<i class=\"sb\">removed</i>".to_owned(),
+            Status::OnlyOther => "<i class=\"so\">added</i>".to_owned(),
+            _ => format!(
+                "<i class=\"wf\">{}</i><i class=\"nf\">{}</i>",
+                sheet.changes.len(),
+                sheet.changes.iter().filter(|c| !c.is_formatting()).count()
+            ),
+        };
+        // `clean`: no changes with formatting shown; `clean0`: none without.
+        let clean = match (sheet.status == Status::Same, sheet.status == Status::Same || only_formatting(sheet)) {
+            (true, _) => " class=\"clean clean0\"",
+            (false, true) => " class=\"clean0\"",
+            (false, false) => "",
+        };
+        // A long name is cut short on its tab; the title holds all of it.
+        let _ = write!(out, "<a href=\"#\"{clean} title=\"{0}\"><span>{0}</span><b>{count}</b></a>", esc(&name));
+    }
+    if !cmp.objects.is_empty() {
+        let _ = write!(
+            out,
+            "<p class=\"wb\">{} workbook {}, in the details</p>",
+            cmp.objects.len(),
+            if cmp.objects.len() == 1 { "change" } else { "changes" }
+        );
+    }
+    out.push_str("</nav>");
     let mut marker = Marker::new();
     let data = Data {
         sheets: cmp
