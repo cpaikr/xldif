@@ -404,7 +404,7 @@ fn the_report_draws_the_rows_the_comparison_paired() {
     let axes = c.sheets[0].axes.clone().unwrap();
     assert_eq!((axes.rows.pairs, axes.rows.lone_base, axes.rows.lone_other), (vec![(1, 1), (2, 2)], vec![], vec![]));
     let listing = c.list(&Filter { all: true, ..Filter::default() });
-    let html = xldif::html::render_html(&listing, &book(), &book(), &[]);
+    let html = xldif::html::render_html(&listing, &book(), &book(), &[], true);
     assert!(html.contains("This sheet has no changes.") && !html.contains("<tr class=\"r"));
     // With a change on the sheet its grid is drawn, and the row is in neither.
     let changed = read_bytes(
@@ -413,7 +413,8 @@ fn the_report_draws_the_rows_the_comparison_paired() {
     .unwrap();
     let c = compare("a", &book(), "b", &changed, CompareOptions::default());
     assert_eq!(c.summary.value, 1);
-    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &book(), &changed, &[]);
+    let html =
+        xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &book(), &changed, &[], true);
     assert_eq!(pane_rows(&html), [vec!["0", "1"], vec!["0", "1"]]);
     assert!(!html.contains("<tr class=\"r r"));
 }
@@ -455,7 +456,7 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     let c = compare("a", &b, "b", &o, CompareOptions::default());
     assert_eq!((c.summary.sheets_changed, c.summary.rows_only_other), (1, 300));
     let listing = c.list(&Filter { all: true, ..Filter::default() });
-    let html = xldif::html::render_html(&listing, &b, &o, &[]);
+    let html = xldif::html::render_html(&listing, &b, &o, &[], true);
     // The unchanged sheet has no grid. The changed one shows the changed
     // row with two neighbours each way, and the appended run folded to
     // five rows at each end with one row standing for the rest, after the
@@ -480,7 +481,7 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     assert!(html.len() < 200_000, "{} bytes", html.len());
     // Removed rows fold the same way.
     let c = compare("b", &o, "a", &b, CompareOptions::default());
-    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &o, &b, &[]);
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &o, &b, &[], true);
     let [base_rows, other_rows] = pane_rows(&html);
     assert_eq!((base_rows.len(), &base_rows), (18, &other_rows));
     assert!(html.contains("<td colspan=\"40\">290 more rows between 1006 and 1295, not drawn<"));
@@ -498,7 +499,7 @@ fn the_report_folds_only_long_runs_of_added_rows() {
         let (b, o) = (book(3), book(3 + added));
         let c = compare("a", &b, "b", &o, CompareOptions::default());
         assert_eq!(c.summary.rows_only_other, added);
-        xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[])
+        xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], true)
     };
     // A small sheet is drawn whole, and 20 added rows are all drawn.
     assert_eq!(pane_rows(&report(20))[1].len(), 23);
@@ -525,7 +526,7 @@ fn the_report_draws_a_small_changed_sheet_whole() {
     };
     let (b, o) = (book("200"), book("250"));
     let c = compare("a", &b, "b", &o, CompareOptions::default());
-    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[]);
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], true);
     assert_eq!(drawn_rows(&html), 2 * 4);
     // Every column has the same width, whatever its text, in both grids.
     let columns = "<colgroup><col style=\"width:48px\"><col span=\"2\" style=\"width:92px\"></colgroup>";
@@ -549,7 +550,7 @@ fn the_report_holds_what_the_details_show_for_each_side() {
     let (b, o) = (book("=B1+B2|300"), book("=SUM(B1:B2)|300"));
     let c = compare("a", &b, "b", &o, CompareOptions::default());
     assert_eq!((c.summary.formula, c.summary.value), (1, 0));
-    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[]);
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], true);
     let (_, rest) = html.split_once("<div class=\"pane b\">").unwrap();
     let (base, other) = rest.split_once("<div class=\"pane o\">").unwrap();
     for (pane, formula) in [(base, "=B1+B2"), (other, "=SUM(B1:B2)")] {
@@ -578,7 +579,7 @@ fn the_report_marks_the_changed_parts_of_long_texts() {
     let c = compare("a", &b, "b", &o, CompareOptions::default());
     assert_eq!((c.summary.value, c.summary.formula), (2, 1));
     let listing = c.list(&Filter { all: true, ..Filter::default() });
-    let html = xldif::html::render_html(&listing, &b, &o, &[]);
+    let html = xldif::html::render_html(&listing, &b, &o, &[], true);
     let (_, rest) = html.split_once("<script type=\"application/json\" id=\"data\">").unwrap();
     let data: serde_json::Value = serde_json::from_str(rest.split_once("</script>").unwrap().0).unwrap();
     let at = |cell: &str| {

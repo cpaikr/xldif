@@ -161,7 +161,7 @@ proptest! {
         // The report draws the sheet when asked to show unchanged ones too,
         // and marks no row as changed, one-sided, or moved.
         let listing = c.list(&Filter { all: true, ..Filter::default() });
-        let html = xldif::html::render_html(&listing, &book(&rows), &book(&rows), &[]);
+        let html = xldif::html::render_html(&listing, &book(&rows), &book(&rows), &[], true);
         prop_assert!(!html.contains("<tr class=\"r chg") && !html.contains("<tr class=\"r r"));
     }
 
