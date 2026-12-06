@@ -423,6 +423,10 @@ fn html_grids_follow_the_alignment_whatever_is_listed() {
     // The inserted row is drawn (as a one-sided row) even though only values are listed.
     assert!(html.contains("class=\"r ro"), "inserted row missing");
     assert!(html.contains("Loans"));
+    // Its review mark is on the side that has it, not on the placeholder
+    // opposite.
+    assert_eq!(html.matches("<th class=\"rn tk to\">3</th>").count(), 1, "inserted row's mark");
+    assert!(html.contains("<th class=\"rn\"></th>"), "placeholder row");
 
     ok(&xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--force"]), "compare");
     let html = std::fs::read_to_string(&report).unwrap();

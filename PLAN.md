@@ -30,7 +30,7 @@ Status:
 - M4 is done: `compare --format html -o FILE` writes one self-contained
   report (aligned grids side by side, inserted/deleted/moved rows and
   columns marked, cells colored by change kind, next/previous navigation,
-  sheet list, details panel, "changes only" view, large sheets trimmed to
+  sheet tabs, details panel, "changes only" view, large sheets trimmed to
   changed rows and their context, long added or removed runs folded). Checked in a browser on a synthetic
   demo pair (`cargo run -p xldif-fixtures --example write_demo -- DIR`).
 - M5 is done except publishing: the `xldif` agent skill (`skills/xldif`,
@@ -465,20 +465,27 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
 - **Format:** one self-contained file with no external assets, rendered in
   Rust as static HTML plus a small inline script, the way dsdai's
   `render_html` is.
-- **Layout:** the same as dsdai's report. Generate a public reference with
-  `dsd compare` from dsdai's public fixture.
-  - A top bar with summary chips, and the comparison's warnings under it.
+- **Layout:** the functions of dsdai's report, in a look of its own
+  (2026-12-07, chosen through the Impeccable skill; the direction and its
+  reasons are in `.impeccable/surfaces/` and [PRODUCT.md](PRODUCT.md)).
+  - A top bar with the two file names, a one-line tally of the change
+    counts, and the comparison's warnings under it.
   - Previous and next change buttons (`N`/`P`/`J`/`K`).
   - A "changes only" toggle, a formats toggle (`F`), and a details toggle
     (`I`).
-  - A sheet list with a change count per sheet.
+  - Sheet tabs along the bottom, as in Excel, each with its change count.
   - Two panes side by side, scrolling together, each named after its file.
+  - Colour means a change kind or a side and nothing else: red for the
+    base side and removals, green for the other side and additions, ochre
+    for moves, violet for formulas, slate for formatting.
 - **Grid:**
   - Each pane shows its own row numbers and column letters.
   - Every column has the same width, so that as many as possible fit in a
     pane; a cell too narrow for its text shows all of it as a tooltip.
-  - Inserted and deleted rows and columns appear as hatched placeholder rows
+  - Inserted and deleted rows and columns appear as blank placeholder rows
     and columns opposite them, and moved rows are marked.
+  - A changed row carries a review mark (a tick) in its row number, and a
+    changed column in its header, coloured by what changed there.
   - Cells are coloured by change kind.
   - Clicking a cell shows its details in two halves, the base workbook's
     under the base pane and the other's under the other pane: the cell's

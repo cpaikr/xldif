@@ -1,0 +1,477 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-06T16:49:44+00:00",
+  "title": "Design System: xldif report",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Warm Ground",
+        "canonical": "#f3f2ee",
+        "tonalRamp": [
+          "#0c0b0b",
+          "#262526",
+          "#434245",
+          "#626167",
+          "#83828a",
+          "#a6a5af",
+          "#cac9d6",
+          "#efeefe"
+        ]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Paper",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#252529",
+          "#424248",
+          "#616169",
+          "#82828d",
+          "#a5a5b2",
+          "#c9c9d9",
+          "#eeeeff"
+        ]
+      },
+      "ink": {
+        "role": "primary",
+        "displayName": "Graphite",
+        "canonical": "#22252b",
+        "tonalRamp": [
+          "#0a0b10",
+          "#22252e",
+          "#3f424e",
+          "#5e6170",
+          "#7f8294",
+          "#a1a5ba",
+          "#c5c9e0",
+          "#eceeff"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "canonical": "#5f636b",
+        "tonalRamp": [
+          "#0a0b10",
+          "#22252e",
+          "#3e424f",
+          "#5d6171",
+          "#7e8295",
+          "#a1a5bb",
+          "#c5c9e0",
+          "#eceeff"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "#d9d7d0",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#272524",
+          "#444243",
+          "#636164",
+          "#848287",
+          "#a7a5ac",
+          "#cbc9d3",
+          "#f0eefd"
+        ]
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Rule",
+        "canonical": "#e6e4de",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#262525",
+          "#434244",
+          "#636165",
+          "#848288",
+          "#a7a5ad",
+          "#cbc9d4",
+          "#f0eefc"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Line Strong",
+        "canonical": "#a9a69d",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#272523",
+          "#444241",
+          "#646162",
+          "#858285",
+          "#a8a5aa",
+          "#ccc9d2",
+          "#f0eefc"
+        ]
+      },
+      "header": {
+        "role": "neutral",
+        "displayName": "Header Grey",
+        "canonical": "#eeede8",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#262526",
+          "#434244",
+          "#626166",
+          "#838289",
+          "#a6a5ae",
+          "#cac9d5",
+          "#efeefd"
+        ]
+      },
+      "void": {
+        "role": "neutral",
+        "displayName": "Void",
+        "canonical": "#ebe9e3",
+        "tonalRamp": [
+          "#0c0b0a",
+          "#262525",
+          "#434244",
+          "#636165",
+          "#848288",
+          "#a7a5ad",
+          "#cbc9d4",
+          "#f0eefc"
+        ]
+      },
+      "del": {
+        "role": "secondary",
+        "displayName": "Correction Red Wash",
+        "canonical": "#fbe4e1",
+        "tonalRamp": [
+          "#0f0a0b",
+          "#2c2326",
+          "#4c3e43",
+          "#6e5c63",
+          "#907d86",
+          "#b1a1ad",
+          "#d2c6d5",
+          "#f5ecfe"
+        ]
+      },
+      "del-ink": {
+        "role": "secondary",
+        "displayName": "Correction Red",
+        "canonical": "#a8261d",
+        "tonalRamp": [
+          "#1f0002",
+          "#480a10",
+          "#761e24",
+          "#a6333a",
+          "#ce585c",
+          "#e8868a",
+          "#ffb2ba",
+          "#ffdfec"
+        ]
+      },
+      "ins": {
+        "role": "secondary",
+        "displayName": "Tick Green Wash",
+        "canonical": "#dcefe2",
+        "tonalRamp": [
+          "#080c0b",
+          "#1f2726",
+          "#3a4544",
+          "#576665",
+          "#778788",
+          "#9ca9ae",
+          "#c2ccd6",
+          "#e9f1ff"
+        ]
+      },
+      "ins-ink": {
+        "role": "secondary",
+        "displayName": "Tick Green",
+        "canonical": "#1c6a3d",
+        "tonalRamp": [
+          "#001006",
+          "#082d1d",
+          "#1b4e37",
+          "#2e7153",
+          "#519376",
+          "#7fb39f",
+          "#add5ca",
+          "#dbf7f7"
+        ]
+      },
+      "mov": {
+        "role": "secondary",
+        "displayName": "Ochre Wash",
+        "canonical": "#f8ecc9",
+        "tonalRamp": [
+          "#0e0b06",
+          "#2a251c",
+          "#494235",
+          "#6a6151",
+          "#8c8273",
+          "#ada59d",
+          "#cfc9c8",
+          "#f3eef6"
+        ]
+      },
+      "mov-ink": {
+        "role": "secondary",
+        "displayName": "Ochre",
+        "canonical": "#80560a",
+        "tonalRamp": [
+          "#140801",
+          "#34200c",
+          "#583c1f",
+          "#7f5933",
+          "#a27a56",
+          "#c09f86",
+          "#dfc5b7",
+          "#feece9"
+        ]
+      },
+      "fx": {
+        "role": "tertiary",
+        "displayName": "Formula Violet",
+        "canonical": "#8b2fa8",
+        "tonalRamp": [
+          "#160020",
+          "#390c48",
+          "#5e2175",
+          "#8736a6",
+          "#ab5acd",
+          "#c887e9",
+          "#e5b4ff",
+          "#ffe0ff"
+        ]
+      },
+      "fmt": {
+        "role": "tertiary",
+        "displayName": "Blue Slate",
+        "canonical": "#3b6584",
+        "tonalRamp": [
+          "#030c16",
+          "#132739",
+          "#29455f",
+          "#406688",
+          "#6187ad",
+          "#8aaace",
+          "#b4cdef",
+          "#e0f1ff"
+        ]
+      },
+      "obj": {
+        "role": "tertiary",
+        "displayName": "Object Teal",
+        "canonical": "#1d6c73",
+        "tonalRamp": [
+          "#000e12",
+          "#052b31",
+          "#164a54",
+          "#296c7a",
+          "#4d8e9e",
+          "#7dafc1",
+          "#abd2e5",
+          "#daf4ff"
+        ]
+      },
+      "warn": {
+        "role": "neutral",
+        "displayName": "Warning Ochre Wash",
+        "canonical": "#fbf3dc",
+        "tonalRamp": [
+          "#0d0b08",
+          "#282520",
+          "#46423c",
+          "#676159",
+          "#89827c",
+          "#aaa5a4",
+          "#cdc9ce",
+          "#f1eefa"
+        ]
+      },
+      "warn-line": {
+        "role": "neutral",
+        "displayName": "Warning Ochre Line",
+        "canonical": "#ecdcae",
+        "tonalRamp": [
+          "#0f0b04",
+          "#2b2417",
+          "#4b412f",
+          "#6d6048",
+          "#8f816b",
+          "#b0a596",
+          "#d1c9c3",
+          "#f4eef2"
+        ]
+      },
+      "warn-ink": {
+        "role": "neutral",
+        "displayName": "Warning Ochre Ink",
+        "canonical": "#5c4206",
+        "tonalRamp": [
+          "#110a02",
+          "#302312",
+          "#513f28",
+          "#765d3f",
+          "#987e61",
+          "#b7a28e",
+          "#d8c7bd",
+          "#f9edee"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "The file pair in the top bar."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Bar controls and the details note."
+      },
+      "grid": {
+        "displayName": "Grid",
+        "purpose": "Cells, headers, tally, sheet tabs; tabular figures, numbers right-aligned."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Legend, side labels, change-kind chips."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Formulas and values in the details note; keycaps at 600 10px."
+      }
+    },
+    "shadows": [
+      {
+        "name": "pressed-inset",
+        "value": "inset 0 1px 2px rgba(34,37,43,.12)",
+        "purpose": "Pressed toggle buttons (aria-pressed)."
+      },
+      {
+        "name": "primary-ledge",
+        "value": "0 1px 0 #22252b",
+        "purpose": "Graphite ledge under the primary Next button, echoing the keycap bottom border."
+      }
+    ],
+    "motion": [
+      {
+        "name": "control-feedback",
+        "value": "background-color .15s ease-out, border-color .15s ease-out",
+        "purpose": "Hover feedback on buttons and sheet tabs; nothing else animates."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "narrow",
+        "value": "900px",
+        "purpose": "Top bar stacks; keycaps hide."
+      },
+      {
+        "name": "phone",
+        "value": "600px",
+        "purpose": "Panes stack vertically, each captioned Base or Other; the tally stays on one line."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Plain bordered control in the top bar, with its shortcut keycap.",
+      "html": "<button class=\"ds-btn\">Previous <kbd class=\"ds-kbd\">P</kbd></button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;font:12px/1.5 'Malgun Gothic',system-ui,sans-serif;border:1px solid #d9d7d0;border-radius:5px;background:#fff;color:#22252b;cursor:pointer;transition:background-color .15s ease-out,border-color .15s ease-out}.ds-btn:hover{border-color:#a9a69d;background:#faf9f6}.ds-btn:active{background:#eeede8}.ds-btn:focus-visible{outline:2px solid #22252b;outline-offset:1px}.ds-kbd{display:inline-block;min-width:1.6em;padding:0 4px;border:1px solid #c9c6bd;border-bottom-width:2px;border-radius:3px;background:#f3f2ee;font:600 10px/1.5 ui-monospace,Consolas,monospace;text-align:center;color:#5f636b}"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "Next change, the primary action.",
+      "html": "<button class=\"ds-btn-primary\">Next <kbd class=\"ds-kbd\">N</kbd></button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;font:700 12px/1.5 'Malgun Gothic',system-ui,sans-serif;border:1px solid #22252b;border-radius:5px;background:#fff;color:#22252b;box-shadow:0 1px 0 #22252b;cursor:pointer;transition:background-color .15s ease-out}.ds-btn-primary:hover{background:#faf9f6}.ds-btn-primary:active{background:#eeede8}.ds-btn-primary:focus-visible{outline:2px solid #22252b;outline-offset:1px}.ds-kbd{display:inline-block;min-width:1.6em;padding:0 4px;border:1px solid #c9c6bd;border-bottom-width:2px;border-radius:3px;background:#f3f2ee;font:600 10px/1.5 ui-monospace,Consolas,monospace;text-align:center;color:#5f636b}"
+    },
+    {
+      "name": "Toggle Button (pressed)",
+      "kind": "button",
+      "refersTo": "button-pressed",
+      "description": "Formats and Details toggles in their on state.",
+      "html": "<button class=\"ds-toggle\" aria-pressed=\"true\">Formats</button>",
+      "css": ".ds-toggle{height:28px;padding:0 10px;font:12px/1.5 'Malgun Gothic',system-ui,sans-serif;border:1px solid #a9a69d;border-radius:5px;background:#eeede8;color:#22252b;box-shadow:inset 0 1px 2px rgba(34,37,43,.12);cursor:pointer}.ds-toggle:focus-visible{outline:2px solid #22252b;outline-offset:1px}"
+    },
+    {
+      "name": "Grid with tickmarks",
+      "kind": "custom",
+      "refersTo": "grid-cell",
+      "description": "Excel grid with drawn tickmarks in the row gutter and column header, and side-coloured changed cells.",
+      "html": "<table class=\"ds-grid\"><thead><tr><th class=\"ds-rn\"></th><th>A</th><th class=\"ds-chg\">B</th></tr></thead><tbody><tr><th class=\"ds-rn\">1</th><td>Account</td><td>FY2026</td></tr><tr><th class=\"ds-rn ds-tk\">2</th><td>1100</td><td class=\"ds-kv\">910,000</td></tr><tr class=\"ds-ro\"><th class=\"ds-rn ds-tk ds-tko\">3</th><td>1350</td><td class=\"ds-num\">27,500</td></tr><tr><th class=\"ds-rn\">4</th><td>1500</td><td class=\"ds-num ds-kf\">3,150,000</td></tr></tbody></table>",
+      "css": ".ds-grid{border-collapse:separate;border-spacing:0;font:12px 'Malgun Gothic',system-ui,sans-serif;color:#22252b;background:#fff;table-layout:fixed}.ds-grid th,.ds-grid td{position:relative;height:22px;width:92px;padding:0 6px;border-right:1px solid #e6e4de;border-bottom:1px solid #e6e4de;white-space:nowrap;font-variant-numeric:tabular-nums}.ds-grid thead th,.ds-grid .ds-rn{background:#eeede8;border-color:#d9d7d0;color:#5f636b;font-weight:400;text-align:center}.ds-grid .ds-rn{width:60px;text-align:right}.ds-grid .ds-chg{color:#a8261d;font-weight:700}.ds-num,.ds-kv{text-align:right}.ds-kv{background:#fbe4e1;color:#a8261d;font-weight:700}.ds-ro td{background:#dcefe2}.ds-kf{box-shadow:inset 0 0 0 2px #8b2fa8}.ds-tk::before,.ds-chg::after{content:'';position:absolute;top:5px;width:11px;height:11px;background:#a8261d;-webkit-mask:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.6 6.9 4.7 9.7 10.6 2.3' fill='none' stroke='%23000' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") center/contain no-repeat;mask:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.6 6.9 4.7 9.7 10.6 2.3' fill='none' stroke='%23000' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E\") center/contain no-repeat}.ds-tk::before{left:4px}.ds-chg::after{right:4px}.ds-tko::before{background:#1c6a3d}.ds-grid td:hover{filter:brightness(.97)}"
+    },
+    {
+      "name": "Sheet tabs",
+      "kind": "nav",
+      "refersTo": "sheet-tab",
+      "description": "Excel-style tabs along the bottom edge, each with its change count.",
+      "html": "<nav class=\"ds-tabs\"><a class=\"ds-tab ds-on\" href=\"#\">Trial balance <b>16</b></a><a class=\"ds-tab\" href=\"#\">Lead schedule <b>2</b></a><a class=\"ds-tab\" href=\"#\">Notes <b class=\"ds-clean\">0</b></a></nav>",
+      "css": ".ds-tabs{display:flex;padding:0 8px;background:#eeede8;border-top:1px solid #d9d7d0;font:12px 'Malgun Gothic',system-ui,sans-serif}.ds-tab{display:flex;gap:8px;padding:5px 14px 6px;border-right:1px solid #d9d7d0;color:#22252b;text-decoration:none;transition:background-color .15s ease-out}.ds-tab:first-child{border-left:1px solid #d9d7d0}.ds-tab:hover{background:#f7f6f2}.ds-tab:focus-visible{outline:2px solid #22252b;outline-offset:1px}.ds-tab b{font-weight:700;font-variant-numeric:tabular-nums}.ds-tab .ds-clean{color:#5f636b;font-weight:400}.ds-on{margin-top:-1px;background:#fff;font-weight:700;border-top:1px solid #fff}"
+    },
+    {
+      "name": "Details note row",
+      "kind": "card",
+      "refersTo": "kind-chip",
+      "description": "Docked note: kind chip and location, then two aligned halves with marked differences.",
+      "html": "<div class=\"ds-note\"><h3><span class=\"ds-k\">value</span><span class=\"ds-at\">D3 → D3</span></h3><div class=\"ds-pr\"><div><small>value</small><code><del>910</del>,000</code></div><div><small>value</small><code><ins>905,4</ins>00</code></div></div></div>",
+      "css": ".ds-note{background:#fff;border-top:1px solid #a9a69d;padding:4px 0 12px;font:13px/1.5 'Malgun Gothic',system-ui,sans-serif;color:#22252b}.ds-note h3{display:flex;gap:8px;align-items:baseline;margin:10px 16px 4px;font-size:13px}.ds-k{padding:0 6px;border:1px solid #d9d7d0;border-radius:4px;font-size:11px;font-weight:400;color:#5f636b;line-height:1.6}.ds-at{font-weight:400;color:#5f636b;font-variant-numeric:tabular-nums}.ds-pr{display:grid;grid-template-columns:1fr 1fr;font-size:12px}.ds-pr>div{display:flex;gap:10px;padding:3px 16px;border-bottom:1px solid #e6e4de}.ds-pr>div+div{border-left:1px solid #d9d7d0}.ds-pr small{width:84px;color:#5f636b;font-size:12px}.ds-pr code{font:12px ui-monospace,Consolas,monospace}.ds-pr del,.ds-pr ins{text-decoration:none;border-radius:2px;padding:0 1px}.ds-pr del{background:#fbe4e1;color:#a8261d}.ds-pr ins{background:#dcefe2;color:#1c6a3d}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Reviewed Workpaper",
+    "overview": "The report looks like an auditor's working paper after review: Excel's own grid on white paper, set on a warm light ground, written in graphite, with a pencil tickmark in the row and column margins wherever something changed. Colour belongs to the reviewer's pencils and to nothing else. Chrome is thin and flat so the grids get the height of the window.\n\nDensity is the point. Rows are 22px, cells 12px, and the controls, tally, and legend share a two-line bar. The reader knows Excel, so the report keeps Excel's vocabulary (column letters, row numbers, sheet tabs along the bottom) and adds only marks.",
+    "keyCharacteristics": [
+      "Two paper grids side by side, base left and other right, aligned row for row.",
+      "Drawn tickmarks in the gutter and column header, coloured by change kind.",
+      "Pencil colours carry meaning only: side, change kind.",
+      "Flat surfaces separated by 1px lines, no cards.",
+      "Excel-style sheet tabs at the bottom edge, each carrying its change count."
+    ],
+    "rules": [
+      {
+        "name": "The Pencil Rule",
+        "body": "Outside the warning strip, every hue on the page names a side or a change kind, and the legend lists each one. A colour without a legend entry does not ship.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two-Sides Rule",
+        "body": "Red always means base and removal, green always means other and addition; neither is used for status, success, or error.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Every number a reader compares (cells, row numbers, counts, position) uses tabular figures so columns of amounts align.",
+        "section": "typography"
+      },
+      {
+        "name": "The Bold Means Changed Rule",
+        "body": "Inside the grid, bold marks a changed value or a changed column header; unchanged content is never bold.",
+        "section": "typography"
+      },
+      {
+        "name": "The Paper Stack Rule",
+        "body": "Surfaces sit on the same plane; a new region gets a 1px line, never a shadow or a card.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do mark a changed row or column with the tickmark in its kind's colour.",
+      "Do keep base on the left in red and other on the right in green, everywhere: panes, labels, note halves, tab counts.",
+      "Do add a legend entry for any new change kind before giving it a colour.",
+      "Do separate regions with 1px line or rule borders on flat tone."
+    ],
+    "donts": [
+      "Don't use colour for decoration, status, or emphasis outside change kinds and sides.",
+      "Don't use pills, left accent bars, cards, or chip toolbars.",
+      "Don't replace Excel's frame: keep column letters, row numbers, and bottom sheet tabs.",
+      "Don't load external fonts, scripts, images, or URLs."
+    ]
+  }
+}
