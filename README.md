@@ -8,7 +8,7 @@ below it. Agents read its JSON; people read its side-by-side HTML report.
 `.xlsb`, and password-protected workbooks are read through a copy Excel
 saves, and `--unsaved` reads a workbook as Excel has it open.
 
-**Status:** milestones M1–M5 done; no release is published yet. `compare`
+**Status:** milestones M1–M5 done; v0.1.0 is the first release (Windows x64). `compare`
 reports value, formula, and format changes; inserted, deleted, and moved
 rows, columns, and sheets; row and column layout; and merges, comments,
 data validation, conditional formatting, hyperlinks, sheet visibility,

@@ -6,7 +6,7 @@
       "id": 1,
       "prompt": "demo/demo-v1.xlsx 랑 demo/demo-v2.xlsx 뭐가 바뀌었는지 정리해 줘.",
       "hard_because": "A cell-by-cell diff would flag every row below the inserted loan and the moved Cash row; the renamed Notes sheet and the formula replaced by a typed value are easy to miss.",
-      "expected_output": "Runs xldif compare (text or JSON), reports: Trade receivables 2025 3,400 → 3,650 (+250); a Short-term loans row inserted; Cash moved; Total assets 2025 7,150 → 7,900; the 2024 total's formula =SUM(C2:C6) replaced by a typed value (formula onlyBase); the Notes sheet renamed to Notes 2025 whose formula still reads 'Balance sheet'!B5 although Excel would have adjusted it to B6; the bold total and the edited review note as minor. Names base and other, quotes figures from the tool, mentions the recalculate-on-open warning."
+      "expected_output": "Runs xldif compare (text or JSON), reports: Trade receivables 2025 3,400 → 3,650 (+250); a Short-term loans row inserted; Cash moved; Total assets 2025 7,150 → 7,900; the 2024 total's formula =SUM(C2:C6) replaced by a typed value (formula onlyBase); the Notes sheet renamed to Notes 2025 whose formula still reads 'Balance sheet'!B5 although Excel would have adjusted it to B6; the bold total and the edited review note as minor. Names base and other, quotes figures from the tool, mentions the recalculate-on-open warning. Also writes the HTML report beside the workbooks without being asked (--format html -o) and gives its full path as a report that opens in the browser."
     },
     {
       "id": 2,

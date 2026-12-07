@@ -43,8 +43,8 @@ Status:
   are in; the rest, in order, is in [TODO.md](TODO.md).
 - The review's follow-ups are done (alignment, the comparison model, Excel
   as converter and oracle, the smaller defects).
-- Next action: the maintainer decides the first release. Features that
-  wait on it are in [TODO.md](TODO.md#features).
+- v0.1.0, the first release, was published on 2026-12-07. Next features
+  are in [TODO.md](TODO.md#features).
 
 ## Decisions
 

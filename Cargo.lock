@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "xldif"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "quick-xml",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "xldif-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "clap",
  "serde",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "xldif-fixtures"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "rust_xlsxwriter",
  "zip",

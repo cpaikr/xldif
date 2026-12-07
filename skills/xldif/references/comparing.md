@@ -15,11 +15,15 @@ Start broad, then narrow:
    lists 500 changes and `omitted` counts the rest by sheet and kind.
 3. `xldif cells OTHER --sheet NAME --range B10:F30 --format text` to read the
    surroundings of a change.
-4. `xldif compare BASE OTHER --format html -o REPORT.html` when a person will
-   review the result. The report shows every change regardless of `--limit`
-   and never replaces a compared workbook; `--force` replaces another
-   existing file. Formatting sits behind a "formats" toggle in the report,
-   off unless `--formats` was given.
+4. `xldif compare BASE OTHER --format html -o REPORT.html`: by default
+   whenever a person asks to see or be told what changed (see the skill's
+   routing). Write it beside the workbooks unless the user named a place,
+   as `xldif_<base>_vs_<other>.html` from the two file names' distinguishing
+   parts (their `_YYMMDD_HHMM` stamps when they have them). The report shows
+   every change regardless of `--limit` and never replaces a compared
+   workbook; `--force` replaces an existing file, so use it only for a
+   report this task wrote. Formatting sits behind a "formats" toggle in the
+   report, off unless `--formats` was given.
 
 Formatting is not compared unless asked: `formatsCompared` is false, and
 cell formats and row and column size or style changes are left out of the

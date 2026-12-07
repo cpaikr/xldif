@@ -3,12 +3,6 @@
 Open work after M1–M5. [PLAN.md](PLAN.md) holds the decisions and
 milestones; this file holds what is left. Remove an item when it lands.
 
-## Pending
-
-- **First release.** The maintainer (`sjunepark`, the only actor the
-  release workflow accepts) picks the version, sets it in `Cargo.toml`, and
-  pushes its `v*` tag ([AGENTS.md](AGENTS.md#release)).
-
 ## Features
 
 - **`x14` validation and conditional formatting.** Newer Excel writes some
