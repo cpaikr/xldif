@@ -276,7 +276,9 @@ fn run_check(settings: &Settings, mode: Mode, now: i64) -> ReleaseCheck {
             refresh(&settings.manifest_url, directory.filter(|_| persisted), &mut record, &mut problems, now);
         }
     }
-    report(Some(&record), now, problems)
+    // Report by the clock after any fetch: evidence another process saved
+    // meanwhile is newer than `now` and would read as from the future.
+    report(Some(&record), now.max(unix_now()), problems)
 }
 
 fn refresh(
@@ -599,6 +601,29 @@ mod tests {
         assert!(refresh_due(&record(now + 60, None), now));
         assert!(refresh_due(&record(i64::MIN, None), now));
         assert_eq!(report(Some(&record(i64::MIN, Some("1.0.0"))), now, vec![]).freshness, Freshness::Stale);
+    }
+
+    #[test]
+    fn evidence_saved_during_a_failed_fetch_is_kept_and_reported_fresh() {
+        let directory = std::env::temp_dir().join(format!("xldif-release-concurrent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        // This check started at `started`; another process saved evidence a
+        // few seconds later, while this one's fetch was failing.
+        let started = unix_now() - 10;
+        let saved = record(started + 5, Some("1.2.3"));
+        save(&directory, &saved).unwrap();
+        let settings = Settings {
+            disabled: None,
+            // Not a URL: the fetch fails at once.
+            manifest_url: "http://[::1".to_owned(),
+            cache_directory: Ok(directory.clone()),
+        };
+        let check = run_check(&settings, Mode::Explicit, started);
+        assert_eq!(check.freshness, Freshness::Fresh);
+        assert_eq!(check.latest_version, Version::parse("1.2.3"));
+        assert!(check.age_seconds.is_some_and(|age| age >= 5));
+        assert_eq!(load(&directory).unwrap().evidence, saved.evidence);
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
