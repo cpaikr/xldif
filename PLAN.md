@@ -468,7 +468,10 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
   reasons are in `.impeccable/surfaces/` and [PRODUCT.md](PRODUCT.md)).
   - A top bar with the two file names, a one-line tally of the change
     counts, and the comparison's warnings under it.
-  - Previous and next change buttons (`N`/`P`/`J`/`K`).
+  - Previous and next change buttons (`N`/`P`/`J`/`K`). Past a sheet's
+    last mark they open the next sheet with changes at its first mark
+    (going back, the previous one at its last), skipping unchanged
+    sheets and wrapping at the ends.
   - A "changes only" toggle, a formats toggle (`F`), and a details toggle
     (`I`).
   - Sheet tabs along the bottom, as in Excel, each with its change count.

@@ -812,8 +812,25 @@ const SCRIPT: &str = r#"
     counter.textContent=(at+1)+' of '+stops.length;
     show(ids(el),current,stop);
   }
-  document.getElementById('next').onclick=function(){select(at+1)};
-  document.getElementById('prev').onclick=function(){select(at-1)};
+  // Next or previous mark (`d` is 1 or -1). Past the sheet's last mark, or
+  // before its first, the next sheet with changes in that direction opens
+  // at its first mark (last going back). A sheet whose changes the grid
+  // does not mark opens with nothing selected and its list showing; with
+  // no other changed sheet the marks wrap around this one.
+  function changed(s){ return !links[s].classList.contains(fmtOn?'clean':'clean0'); }
+  function step(d){
+    var k=at<0?(d>0?0:-1):at+d;
+    if(k>=0&&k<stops.length) return select(k);
+    for(var j=1;j<=links.length;j++){
+      var s=((current+d*j)%links.length+links.length)%links.length;
+      if(!changed(s)) continue;
+      open(s);
+      if(stops.length) select(d>0?0:stops.length-1);
+      return;
+    }
+  }
+  document.getElementById('next').onclick=function(){step(1)};
+  document.getElementById('prev').onclick=function(){step(-1)};
   function toggle(button,cls,invert){
     button.onclick=function(){ var on=body.classList.toggle(cls); button.setAttribute('aria-pressed',String(invert?!on:on)); };
     button.setAttribute('aria-pressed',String(invert?!body.classList.contains(cls):body.classList.contains(cls)));
@@ -859,8 +876,8 @@ const SCRIPT: &str = r#"
   document.addEventListener('keydown',function(e){
     if(typing(e.target)||e.ctrlKey||e.metaKey||e.altKey) return;
     var k=letter(e);
-    if(k==='n'||k==='j') select(at+1);
-    else if(k==='p'||k==='k') select(at-1);
+    if(k==='n'||k==='j') step(1);
+    else if(k==='p'||k==='k') step(-1);
     else if(k==='i') document.getElementById('infobtn').click();
     else if(k==='f') fmtbtn.click();
   });
