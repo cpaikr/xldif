@@ -264,8 +264,7 @@ joins the panes above. Sheets with nothing to show render their count muted.
 ### Details note
 Docked under the panes, paper with a line-strong top edge, max 38% of the
 viewport. Each change opens with one heading line: kind chip, status,
-location (once when both sides agree), the row and column labels that say
-what the cell is, and the delta. Two texts that share enough read as one
+location (once when both sides agree), and the delta. Two texts that share enough read as one
 line in the body face: what the base had struck through in its wash and ink,
 what the other has after it in its own. Anything else (numbers, unrelated
 texts) runs as two halves aligned to the panes, base left and other right.

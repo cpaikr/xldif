@@ -56,9 +56,10 @@ it was read through a copy Excel made (`converted_by_excel`,
 - Base is the earlier or reference workbook, other the later one; say which
   is which when reporting, since every status (`onlyBase`, `onlyOther`) and
   delta (`other - base`) depends on it.
-- Quote figures, formulas, and labels from the tool's output, never from
-  memory. Labels (`labels.row`, `labels.column`) are inferred reading aids,
-  not part of the comparison.
+- Quote figures and formulas from the tool's output, never from memory.
+  A change names its place by cell or range only; to say what a cell is,
+  read its row or column heading from the workbook and name the cell you
+  read it from.
 - A summary count is exhaustive; a listing is not. When `omitted` is non-empty,
   narrow with `--sheet` and `--kind` (or `--limit 0`) before claiming nothing
   else changed.

@@ -299,29 +299,10 @@ impl<'a> Grid<'a> {
         cells.binary_search_by_key(&col, |c| c.col).ok().map(|i| &cells[i])
     }
 
-    /// The leftmost text cell of a row: its label.
+    /// The leftmost text cell of a row: the key rows align by, never
+    /// reported.
     pub(super) fn row_label(row: &Row) -> Option<&str> {
         row.cells.iter().find_map(text_of)
-    }
-
-    /// The column's header from the top rows; failing that, the nearest
-    /// text above `row` in `col` that is not a number written as text. The
-    /// header comes first because in a text column the nearest text above
-    /// is usually the previous record, not a heading.
-    pub(super) fn column_label(&self, row: u32, col: u32) -> Option<String> {
-        if let Some(header) = self.headers.get(&col).and_then(|h| h.first()) {
-            return Some(header.clone());
-        }
-        let below = self.sheet.rows.partition_point(|r| r.index < row);
-        self.sheet.rows[..below]
-            .iter()
-            .rev()
-            .take(30)
-            .find_map(|r| {
-                let cell = &r.cells[r.cells.binary_search_by_key(&col, |c| c.col).ok()?];
-                text_of(cell).filter(|t| numeric_text(t).is_none())
-            })
-            .map(display_label)
     }
 
     pub(super) fn column_items(&self) -> Vec<Item> {

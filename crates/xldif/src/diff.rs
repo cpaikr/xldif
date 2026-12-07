@@ -347,21 +347,6 @@ pub struct Property {
     pub other: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Labels {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub row: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub column: Option<String>,
-    /// The base side's row label, when it differs from `row`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base_row: Option<String>,
-    /// Labels are found by looking left and up from the cell; they are a
-    /// reading aid, not part of the comparison.
-    pub inferred: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
@@ -384,8 +369,6 @@ pub struct Change {
     /// from the base text. The other side's formula differs from this too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub labels: Option<Labels>,
     /// For a format, layout, or object change: what differs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<Property>,
@@ -670,7 +653,6 @@ fn workbook_objects(
         other: None,
         delta: None,
         expected: None,
-        labels: None,
         properties: Vec::new(),
     };
     let scope_key = |scope: &Option<String>, renames: bool| -> String {

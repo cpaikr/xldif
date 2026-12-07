@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use super::axis::Aligned;
-use super::grid::{Grid, display_label, numeric_text, value_bytes};
-use super::{Change, CompareOptions, Kind, Labels, Location, Place, Status};
+use super::grid::{Grid, numeric_text, value_bytes};
+use super::{Change, CompareOptions, Kind, Location, Place, Status};
 use crate::cellref::{Range, cell_name, col_name};
 use crate::formula::{self, SheetMap};
 use crate::links::LinkMap;
@@ -144,39 +144,24 @@ pub(super) fn sheet_changes(
     let (col_al, row_al) = (&al.cols, &al.rows);
     let mut changes = Vec::new();
     for &c in &col_al.lone_base {
-        changes.push(axis_change(id, Kind::Column, Status::OnlyBase, Some(c), None, None));
+        changes.push(axis_change(id, Kind::Column, Status::OnlyBase, Some(c), None));
     }
     for &c in &col_al.lone_other {
-        changes.push(axis_change(id, Kind::Column, Status::OnlyOther, None, Some(c), None));
+        changes.push(axis_change(id, Kind::Column, Status::OnlyOther, None, Some(c)));
     }
     for &(cb, co) in &col_al.moves {
-        changes.push(axis_change(id, Kind::Column, Status::Moved, Some(cb), Some(co), None));
+        changes.push(axis_change(id, Kind::Column, Status::Moved, Some(cb), Some(co)));
     }
 
-    let label = |g: &Grid, r: u32| {
-        g.sheet
-            .rows
-            .binary_search_by_key(&r, |x| x.index)
-            .ok()
-            .and_then(|i| Grid::row_label(&g.sheet.rows[i]))
-            .map(display_label)
-    };
     for &r in &row_al.lone_base {
-        changes.push(row_change(id, Status::OnlyBase, Some(r), None, label(gb, r)));
+        changes.push(row_change(id, Status::OnlyBase, Some(r), None));
     }
     for &r in &row_al.lone_other {
-        changes.push(row_change(id, Status::OnlyOther, None, Some(r), label(go, r)));
+        changes.push(row_change(id, Status::OnlyOther, None, Some(r)));
     }
     for &(rb, ro) in &row_al.moves {
-        changes.push(row_change(id, Status::Moved, Some(rb), Some(ro), label(go, ro)));
+        changes.push(row_change(id, Status::Moved, Some(rb), Some(ro)));
     }
-
-    let labels_for = |rb: u32, cb: u32, ro: u32, co: u32| {
-        let row_label = label(go, ro).or_else(|| label(gb, rb));
-        let base_row = label(gb, rb).filter(|l| Some(l) != row_label.as_ref());
-        let column = go.column_label(ro, co).or_else(|| gb.column_label(rb, cb));
-        Labels { row: row_label, column, base_row, inferred: true }
-    };
 
     // Visit populated cells only: a sparse sheet's paired rows times paired
     // columns can be billions of empty combinations.
@@ -282,12 +267,11 @@ pub(super) fn sheet_changes(
                 other: Some(cell_location((ro, co), vo, cell_o.map_or(0, |c| c.style), &formats.1)),
                 delta,
                 expected: None,
-                labels: Some(labels_for(rb, cb, ro, co)),
                 properties: Vec::new(),
             });
         }
     }
-    changes.extend(fold_formula_edits(id, edits, &labels_for));
+    changes.extend(fold_formula_edits(id, edits));
     changes.sort_by_key(order_key);
     (changes, adjusted, computed)
 }
@@ -308,11 +292,7 @@ fn computed_ranges(g: &Grid) -> Vec<Range> {
 /// Folds formula edits that are the same change filled down a column:
 /// neighbouring cells in alignment order whose base, other, and adjusted
 /// formulas have the same position-free form.
-pub(super) fn fold_formula_edits(
-    id: &str,
-    mut edits: Vec<FormulaEdit>,
-    labels_for: &dyn Fn(u32, u32, u32, u32) -> Labels,
-) -> Vec<Change> {
+pub(super) fn fold_formula_edits(id: &str, mut edits: Vec<FormulaEdit>) -> Vec<Change> {
     let mut out = Vec::new();
     // Down columns first: (column pair, row order).
     edits.sort_by_key(|e| (e.cb, e.co, e.k));
@@ -357,7 +337,6 @@ pub(super) fn fold_formula_edits(
             other: Some(Location { place: other, formula: first.other.clone(), ..Location::default() }),
             delta: None,
             expected: first.expected.clone(),
-            labels: Some(labels_for(first.rb, first.cb, first.ro, first.co)),
             properties: Vec::new(),
         });
     }
@@ -376,14 +355,7 @@ pub(super) fn cell_location((row, col): (u32, u32), v: &Value, style: u32, forma
     }
 }
 
-pub(super) fn axis_change(
-    id: &str,
-    kind: Kind,
-    status: Status,
-    base: Option<u32>,
-    other: Option<u32>,
-    label: Option<String>,
-) -> Change {
+pub(super) fn axis_change(id: &str, kind: Kind, status: Status, base: Option<u32>, other: Option<u32>) -> Change {
     let reference = |x: Option<u32>| x.map_or_else(|| "-".to_owned(), col_name);
     let loc = |c: Option<u32>| c.map(|c| Location { place: Place::column(c), ..Location::default() });
     Change {
@@ -394,18 +366,11 @@ pub(super) fn axis_change(
         other: loc(other),
         delta: None,
         expected: None,
-        labels: label.map(|l| Labels { row: None, column: Some(l), base_row: None, inferred: true }),
         properties: Vec::new(),
     }
 }
 
-pub(super) fn row_change(
-    id: &str,
-    status: Status,
-    base: Option<u32>,
-    other: Option<u32>,
-    label: Option<String>,
-) -> Change {
+pub(super) fn row_change(id: &str, status: Status, base: Option<u32>, other: Option<u32>) -> Change {
     let reference = |x: Option<u32>| x.map_or_else(|| "-".to_owned(), |r| r.to_string());
     let loc = |r: Option<u32>| r.map(|r| Location { place: Place::row(r), ..Location::default() });
     Change {
@@ -416,7 +381,6 @@ pub(super) fn row_change(
         other: loc(other),
         delta: None,
         expected: None,
-        labels: label.map(|l| Labels { row: Some(l), column: None, base_row: None, inferred: true }),
         properties: Vec::new(),
     }
 }

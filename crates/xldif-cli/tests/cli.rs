@@ -321,12 +321,14 @@ fn compare_reports_aligned_changes() {
     assert_eq!(changes[0]["id"], "s0:row:-:3");
     assert_eq!(changes[1]["id"], "s0:value:B3:B4");
     assert_eq!(changes[1]["delta"], 5.0);
-    assert_eq!(changes[1]["labels"]["row"], "Total");
+    // No row or column labels: guessed from nearby cells, they can name the
+    // wrong thing in a sheet that is not a table.
+    assert!(changes.iter().all(|c| c.get("labels").is_none()), "{changes:?}");
     assert_eq!(r["listed"], 2);
 
     let text = xldif(["compare", s(&base), s(&other), "--format", "text", "--kind", "value"]);
     assert_eq!(text.code, 0);
-    assert!(text.stdout.contains("value\tchanged\tB3→B4\t100 → 105 (+5)\tTotal | 2025"), "{}", text.stdout);
+    assert!(text.stdout.contains("value\tchanged\tB3→B4\t100 → 105 (+5)\n"), "{}", text.stdout);
     assert!(text.stdout.contains("1 more change(s) left out"), "{}", text.stdout);
 
     let same = ok(&xldif(["compare", s(&base), s(&base)]), "compare");
@@ -366,7 +368,14 @@ fn compare_reports_formula_changes_in_json_and_text() {
     assert_eq!(changes[0]["other"]["formula"], "B2+B3");
     assert_eq!(env["result"]["summary"]["formula"], 1);
     let text = xldif(["compare", s(&base), s(&other), "--kind", "formula", "--format", "text"]);
-    assert!(text.stdout.contains("formula	changed	B4→B4	=B2-B3 → =B2+B3	Net | 2025"), "{}", text.stdout);
+    assert!(
+        text.stdout.contains(
+            "formula	changed	B4→B4	=B2-B3 → =B2+B3
+"
+        ),
+        "{}",
+        text.stdout
+    );
 }
 
 #[test]

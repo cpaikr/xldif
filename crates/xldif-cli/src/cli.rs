@@ -124,7 +124,7 @@ Reading the result:
   --limit left out, by sheet and kind. Each change has a stable id, a kind
   (value, formula, format, row, column, merge, comment, validation,
   conditional-format, hyperlink, sheet, name, theme, external-link), a status (changed, onlyBase, onlyOther, moved), base
-  and other locations, a numeric delta, and inferred row/column labels. A
+  and other locations, and a numeric delta. A
   formula change shows both formulas and `expected`: the base formula as
   Excel would have adjusted it for inserted and deleted rows and columns.
   The same change filled down a column folds into one change with a range;
