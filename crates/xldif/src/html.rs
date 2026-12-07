@@ -851,12 +851,18 @@ const SCRIPT: &str = r#"
     if(td.tagName!=='TD'||td.tip||!td.closest('.grid')||td.scrollWidth<=td.clientWidth) return;
     td.tip=1; td.formula=td.title; td.title=td.textContent+(td.formula?'\n'+td.formula:'');
   });
+  // The letter typed, or with a Korean input method on (which reports N
+  // as ㅜ or Process) the key's place on the keyboard. A focused checkbox
+  // (Changes only, once clicked) takes no text, so it keeps the shortcuts.
+  function letter(e){ return /^[a-z]$/i.test(e.key)?e.key.toLowerCase():/^Key[A-Z]$/.test(e.code||'')?e.code.slice(3).toLowerCase():''; }
+  function typing(t){ return t.isContentEditable||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||(t.tagName==='INPUT'&&t.type!=='checkbox'); }
   document.addEventListener('keydown',function(e){
-    if(e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey) return;
-    if(e.key==='n'||e.key==='j') select(at+1);
-    else if(e.key==='p'||e.key==='k') select(at-1);
-    else if(e.key==='i') document.getElementById('infobtn').click();
-    else if(e.key==='f') fmtbtn.click();
+    if(typing(e.target)||e.ctrlKey||e.metaKey||e.altKey) return;
+    var k=letter(e);
+    if(k==='n'||k==='j') select(at+1);
+    else if(k==='p'||k==='k') select(at-1);
+    else if(k==='i') document.getElementById('infobtn').click();
+    else if(k==='f') fmtbtn.click();
   });
   var first=links.findIndex(function(a){return !a.classList.contains(fmtOn?'clean':'clean0')});
   open(first<0?0:first);
