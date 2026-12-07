@@ -623,6 +623,17 @@ mod tests {
         assert_eq!(check.latest_version, Version::parse("1.2.3"));
         assert!(check.age_seconds.is_some_and(|age| age >= 5));
         assert_eq!(load(&directory).unwrap().evidence, saved.evidence);
+
+        // `refresh` itself: this process loaded no evidence and recorded its
+        // attempt; the other process's save lands while the fetch runs.
+        let attempt = CacheRecord { target: TARGET.map(str::to_owned), evidence: None, last_failure_at: Some(started) };
+        save(&directory, &saved).unwrap();
+        let (mut record, mut problems) = (attempt, Vec::new());
+        refresh(&settings.manifest_url, Some(&directory), &mut record, &mut problems, started);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(record.evidence, saved.evidence);
+        assert_eq!(load(&directory).unwrap(), saved, "the failure did not overwrite it");
+        assert_eq!(report(Some(&record), started.max(unix_now()), problems).freshness, Freshness::Fresh);
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
