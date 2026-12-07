@@ -103,7 +103,7 @@ Every command prints one JSON object to stdout,
 A successful JSON envelope from a release build may also carry
 `advisories` with an `update_available` notice when a newer release is
 published. To decide, xldif fetches the latest release's manifest from
-github.com at most once a day, within 1.5 seconds, and caches the answer in
+github.com within 1.5 seconds, once a day (an hour after a failed fetch), and caches the answer in
 `%LOCALAPPDATA%\xldif\cache` (`XLDIF_CACHE_DIR` overrides it); nothing
 about workbooks is sent. `xldif version --check` asks directly and says why
 when it cannot tell. Set `XLDIF_NO_UPDATE_CHECK=1` to turn checks off.

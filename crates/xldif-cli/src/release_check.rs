@@ -219,7 +219,7 @@ fn cache_directory() -> Result<PathBuf, String> {
     directory.ok_or_else(|| "no user cache directory is available; set XLDIF_CACHE_DIR".to_owned())
 }
 
-fn now() -> i64 {
+fn unix_now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
@@ -229,12 +229,12 @@ pub fn incidental_advisory() -> Option<Value> {
     if settings.disabled.is_some() {
         return None;
     }
-    run_check(&settings, Mode::Incidental, now()).advisory()
+    run_check(&settings, Mode::Incidental, unix_now()).advisory()
 }
 
 /// The report for `xldif version --check`; evidence problems are part of it.
 pub fn explicit_check() -> ReleaseCheck {
-    run_check(&Settings::from_environment(Mode::Explicit), Mode::Explicit, now())
+    run_check(&Settings::from_environment(Mode::Explicit), Mode::Explicit, unix_now())
 }
 
 fn run_check(settings: &Settings, mode: Mode, now: i64) -> ReleaseCheck {
@@ -294,10 +294,13 @@ fn refresh(
         Err(problem) => {
             problems.push(problem);
             // A concurrent process may have saved fresh evidence since this
-            // one loaded the cache; keep it rather than overwrite it.
+            // one loaded the cache; keep it rather than overwrite it. It was
+            // observed during this fetch, so judge it by the clock now, not
+            // by `now`, which would take it for a time in the future.
+            let after = now.max(unix_now());
             if let Some(directory) = directory
                 && let Ok(current) = load(directory)
-                && current.evidence.as_ref().is_some_and(|e| within(e.observed_at, now, REFRESH_INTERVAL_SECONDS))
+                && current.evidence.as_ref().is_some_and(|e| within(e.observed_at, after, REFRESH_INTERVAL_SECONDS))
             {
                 *record = current;
                 return;

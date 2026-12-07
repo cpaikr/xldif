@@ -1,7 +1,10 @@
 //! Release checks as an external process, against a local release server.
 //!
 //! Development builds honor `XLDIF_RELEASE_ORIGIN`; without it they never
-//! check on their own, which keeps every other test offline.
+//! check on their own, which keeps every other test offline. Release
+//! builds ignore it, so these tests run only with debug assertions.
+
+#![cfg(debug_assertions)]
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpListener;

@@ -144,8 +144,9 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   `update_available`, from the release check in
   [`release_check.rs`](crates/xldif-cli/src/release_check.rs): after a
   successful JSON command, a release build may fetch the latest release's
-  manifest from github.com (at most daily, within 1.5 seconds) and cache it
-  in the user cache directory. It is the only network access, sends nothing
+  manifest from github.com (within 1.5 seconds) and cache it in the user
+  cache directory: a day after a successful fetch, an hour after a failed
+  one. It is the only network access, sends nothing
   about workbooks, and never changes the result or the exit status.
   `xldif version --check` reports the same evidence as its result.
 

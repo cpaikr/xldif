@@ -250,7 +250,7 @@ Reading the result:
 Release checks:
   After a successful command that prints JSON, a release build may add an
   `advisories` entry (code update_available) when a newer release is
-  published. It looks at most once a day (an hour after a failure), within
+  published. It looks once a day (an hour after a failed look), within
   1.5 seconds, by fetching the latest release's manifest from github.com;
   nothing about workbooks is sent. The result is cached in
   %LOCALAPPDATA%\\xldif\\cache on Windows (XLDIF_CACHE_DIR overrides it). Set
