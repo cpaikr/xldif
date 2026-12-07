@@ -44,6 +44,11 @@ it was read through a copy Excel made (`converted_by_excel`,
 
 - What changed between two workbooks, a figure or formula across versions,
   or a report for a person: read [comparing](references/comparing.md).
+  When a person asks to see or be told the differences, write the HTML
+  report by default, even if they never say "HTML": many users do not know
+  the format exists. Call it the comparison report that opens in their
+  browser. Skip it only when they ask for an answer in the chat alone, or
+  the comparison serves another task (a single figure, choosing versions).
 - Looking around a change (its neighbours, a whole table): `xldif cells BOOK
   --sheet NAME --range A1:F40 --format text`.
 - Only the shape of one workbook (sheets, used ranges, counts, names):
@@ -71,4 +76,5 @@ it was read through a copy Excel made (`converted_by_excel`,
 A comparison is complete when the user has the changes that matter for their
 question, each with its sheet and cells, base and other values (and
 `expected` for formula rewrites), the warnings that affect trust in the
-values, and, when a person will review it, the path of an HTML report.
+values, and the full path of the HTML report unless the user declined one.
+Tell them it opens in a browser and that N and P step through the changes.
