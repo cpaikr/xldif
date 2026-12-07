@@ -26,6 +26,14 @@ cargo build --release
 
 and use `target/release/xldif` (`xldif.exe` on Windows).
 
+## Updating
+
+A release build adds an `advisories` entry with code `update_available` to
+a successful command's JSON when a newer release is published; its message
+names the archive to download. Replace `xldif.exe` with the one inside, or
+rebuild from source. `xldif version --check` checks on request.
+`XLDIF_NO_UPDATE_CHECK=1` turns checks off.
+
 ## After installing
 
 Run `xldif --version`, then resume the task. A comparison failure with an

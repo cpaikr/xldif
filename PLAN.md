@@ -62,6 +62,7 @@ Status:
 | Oracles | openpyxl for values and formulas; Excel COM on Windows for display strings (`Range.Text`) and for the cell's own format (`Range.Font`, `Interior`, `Borders`, alignment, protection) | Independent checks of the reader, not of xldif against itself. The format check reads the cell's own format, not `DisplayFormat`, which adds conditional formatting and table styles that xldif compares as rules or not at all. Theme and indexed colours stay symbolic in xldif and are not compared. Two cells share an edge and Excel reports one border for it, so a border agrees when it is the cell's own or its written neighbour's. On the private corpus (2026-11-13): 69,788 properties over 3,686 distinct formats agree, none differ |
 | Excel's role | A converter for inputs the reader rejects and a test oracle; never the reader | Reviewed 2026-11-11 with Excel on every machine that runs xldif: Excel reads formats one cell at a time through COM, which is far too slow, recalculates on open, and cannot run in CI. The reader's stored values stay the basis of a comparison |
 | Open workbooks | Read as last saved, with an `open_in_another_program` warning; `--unsaved` reads a copy the running Excel makes with `SaveCopyAs` | The saved file is what anyone else would get, so it stays the default. The copy leaves the open workbook unsaved and untouched. The workbook is found among registered running objects, never asked for by name, which would make Excel load a file that is not open. Not handled: a workbook opened from OneDrive or SharePoint (Excel knows it by its web address), Protected View, and Excel while a cell is being edited; each fails with `excel_failed` and a hint |
+| Release checks | `xldif version [--check]`; release builds add an `update_available` advisory to a successful JSON envelope when a newer release is published. Evidence is the latest release's `release-manifest.json` through GitHub's latest-release download link, cached a day (an hour after a failure), fetched within 1.5 seconds. Only a known update is reported unasked; `version --check` reports missing or stale evidence and why. `XLDIF_NO_UPDATE_CHECK=1` turns checks off. No self-install (2026-12-07) | Follows darty's CLI version checking, smaller: xldif runs offline beside Excel, often on networks that block GitHub, so an advisory on every command saying it could not look would be noise. The request carries only the version in the user agent. Development builds never look on their own, so tests and smoke runs stay offline. `upgrade` waits until releases are in use |
 | Confidentiality | Same rule as dsdai: real workbooks only under git-ignored `fixtures/private/`. Their contents, file names, and derived values never appear in tests, docs, or commits | Real inputs are audit workpapers |
 
 ## Architecture
@@ -157,7 +158,8 @@ them, including what the first plan named and the code does not do.
   prints its own text listing.
 
 The CLI owns argument parsing, the envelope, the text listings, exit codes,
-and refusing to overwrite files. There is no `version` or `upgrade` command.
+refusing to overwrite files, and the release check (`version --check` and
+update advisories). There is no `upgrade` command.
 
 ## Process contract
 
@@ -577,7 +579,8 @@ is proven on real files before the full reader is built.
   - The skill with its evals.
   - A Windows x64 release (`.github/workflows/release.yml`). Other targets
     were built at first and dropped: nobody uses them.
-  - `version` and `upgrade` only if distribution needs them.
+  - `version --check` and update advisories (done); `upgrade` only if
+    distribution needs it.
 
 ## Risks to watch
 

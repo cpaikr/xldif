@@ -16,7 +16,9 @@ Output:
   Commands print one JSON object to stdout: {ok, command, result, warnings,
   error, metadata}. Exit status 0 = ok, 1 = failure, 2 = invalid invocation.
   Views accept --format text for a compact listing; failures stay JSON.
-  --pretty indents JSON. Help and --version are plain text.
+  --pretty indents JSON. Help and --version are plain text. A newer
+  release, when published, is noted under `advisories`; see
+  `xldif version --help`.
 
 Values are the results Excel last saved; xldif never recalculates. A warning
 says when they may be stale (manual calculation, recalculate-on-open, or
@@ -239,6 +241,27 @@ Reading the result:
         #[arg(long, value_enum, default_value_t = Format::Json)]
         format: Format,
     },
+    /// This executable's version, contract, and release target; with
+    /// --check, also whether a newer release is published.
+    #[command(after_help = "Examples:
+  xldif version
+  xldif version --check
+
+Release checks:
+  After a successful command that prints JSON, a release build may add an
+  `advisories` entry (code update_available) when a newer release is
+  published. It looks at most once a day (an hour after a failure), within
+  1.5 seconds, by fetching the latest release's manifest from github.com;
+  nothing about workbooks is sent. The result is cached in
+  %LOCALAPPDATA%\\xldif\\cache on Windows (XLDIF_CACHE_DIR overrides it). Set
+  XLDIF_NO_UPDATE_CHECK=1 to turn every check off, this one included.
+  --check always reports what it knows, including why it could not tell;
+  xldif never installs anything itself.")]
+    Version {
+        /// Also report whether a newer release is published.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 impl Command {
@@ -248,6 +271,7 @@ impl Command {
             Self::Compare { .. } => "compare",
             Self::Cells { .. } => "cells",
             Self::Series { .. } => "series",
+            Self::Version { .. } => "version",
         }
     }
 }
