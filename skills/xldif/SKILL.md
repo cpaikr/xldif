@@ -38,7 +38,8 @@ recalculate-on-open, formulas without a stored result), when the two files
 use different date systems, when a file is open in Excel
 (`open_in_another_program`: what was read is the last saved state), or when
 it was read through a copy Excel made (`converted_by_excel`,
-`unsaved_state`).
+`unsaved_state`). An `advisories` entry is about xldif itself (a newer
+release is out), not the workbooks; mention it to the user once.
 
 ## Route the task
 

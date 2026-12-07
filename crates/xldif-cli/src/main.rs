@@ -7,12 +7,13 @@ mod cli;
 mod commands;
 mod envelope;
 mod excel;
+mod release_check;
 mod series;
 
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 use clap::Parser as _;
 use clap::error::ErrorKind;
@@ -32,24 +33,29 @@ fn command_name(argv: &[String]) -> String {
     argv.iter().skip(1).find(|a| !a.starts_with('-')).cloned().unwrap_or_default()
 }
 
+static PANIC: Mutex<Option<String>> = Mutex::new(None);
+
+/// Replaces the default panic hook, which writes to stderr, for the whole
+/// process: a panic on any thread, including a release check abandoned at
+/// its deadline, keeps its message and source location here instead.
+fn silence_panics() {
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        std::panic::set_hook(Box::new(|info| {
+            if let Ok(mut slot) = PANIC.lock() {
+                *slot = Some(info.to_string());
+            }
+        }));
+    });
+}
+
 /// Runs a command with a panic turned into an `internal_error` failure, so
 /// a bug still ends in one JSON document, exit status 1, and an empty
 /// stderr.
-fn guarded(run: impl FnOnce() -> Result<commands::Output, Failure>) -> Result<commands::Output, Failure> {
-    static PANIC: Mutex<Option<String>> = Mutex::new(None);
-    // The hook replaces the default one, which writes to stderr, while the
-    // command runs; it keeps the message and source location for the
-    // envelope instead.
-    let default_hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|info| {
-        if let Ok(mut slot) = PANIC.lock() {
-            *slot = Some(info.to_string());
-        }
-    }));
+fn guarded<T>(run: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
+    silence_panics();
     // Nothing the command touched is used again after a panic.
-    let outcome = catch_unwind(AssertUnwindSafe(run));
-    std::panic::set_hook(default_hook);
-    outcome.unwrap_or_else(|_| {
+    catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
         let detail = PANIC.lock().ok().and_then(|mut slot| slot.take()).unwrap_or_default();
         Err(Failure::internal(&detail.split_whitespace().collect::<Vec<_>>().join(" ")))
     })
@@ -96,7 +102,16 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(commands::Output::Json { result, warnings }) => {
-            write_stdout(&Envelope::success(name, result, &warnings).render(cli.pretty));
+            // `version --check` reports releases itself; other commands may
+            // add a notice of a newer one.
+            // A failing check is never the command's failure.
+            let advisories = if name == "version" {
+                Vec::new()
+            } else {
+                guarded(|| Ok(release_check::incidental_advisory())).ok().flatten().into_iter().collect()
+            };
+            let envelope = Envelope::success(name, result, &warnings).with_advisories(advisories);
+            write_stdout(&envelope.render(cli.pretty));
             ExitCode::SUCCESS
         }
         Err(failure) => {
@@ -110,7 +125,7 @@ fn main() -> ExitCode {
 mod tests {
     #[test]
     fn a_panic_becomes_an_internal_error() {
-        let failure = super::guarded(|| panic!("boom")).err().expect("a failure");
+        let failure = super::guarded::<()>(|| panic!("boom")).expect_err("a failure");
         assert_eq!((failure.code, failure.exit_code()), ("internal_error", 1));
         assert!(failure.message.contains("boom") && failure.message.contains("main.rs"), "{}", failure.message);
     }

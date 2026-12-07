@@ -4,6 +4,11 @@
 //! `{ok, command, result, warnings, error, metadata}`. `ok` is true exactly
 //! when the exit status is 0. `error.code` is a stable category; messages
 //! and hints are for people.
+//!
+//! A success may also carry `advisories`: notices about xldif itself (a
+//! newer release), separate from `warnings`, which describe the result. The
+//! key is absent when there are none, and an advisory never changes the
+//! result or the exit status.
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -84,6 +89,14 @@ impl Envelope {
         });
         envelope["result"] = result;
         Self(envelope)
+    }
+
+    /// Adds `advisories`, only when there are any.
+    pub fn with_advisories(mut self, advisories: Vec<Value>) -> Self {
+        if !advisories.is_empty() {
+            self.0["advisories"] = Value::Array(advisories);
+        }
+        self
     }
 
     pub fn failure(command: &str, failure: &Failure) -> Self {

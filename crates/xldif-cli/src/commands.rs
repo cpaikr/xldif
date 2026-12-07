@@ -27,6 +27,17 @@ fn file_label(path: &Path) -> String {
 
 pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
     match command {
+        Command::Version { check } => {
+            let mut result = serde_json::json!({
+                "version": crate::VERSION,
+                "contract": crate::envelope::CONTRACT_VERSION,
+                "target": crate::release_check::TARGET,
+            });
+            if check {
+                result["release"] = json(&crate::release_check::explicit_check());
+            }
+            Ok(Output::Json { result, warnings: Vec::new() })
+        }
         Command::Inspect { book, format } => {
             let wb = crate::excel::read(&book, unsaved)?;
             let (inspection, warnings) = views::inspect(&file_label(&book), &wb);
