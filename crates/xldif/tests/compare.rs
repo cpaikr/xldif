@@ -60,9 +60,6 @@ fn an_inserted_row_is_one_change() {
     assert_eq!(brief(s), ["row OnlyOther -→5", "value Changed B6→B7", "value Changed C6→C7"]);
     let total = &s.changes[1];
     assert_eq!(total.delta, Some(50.0));
-    let labels = total.labels.as_ref().unwrap();
-    assert_eq!((labels.row.as_deref(), labels.column.as_deref()), (Some("Total"), Some("2025")));
-    assert_eq!(s.changes[0].labels.as_ref().unwrap().row.as_deref(), Some("Prepaid"));
     assert_eq!(s.alignment.as_ref().unwrap().rows, [[1, 1, 4], [5, 6, 2]]);
 }
 
@@ -255,15 +252,6 @@ fn sparse_sheets_compare_in_time_proportional_to_cells() {
 }
 
 #[test]
-fn column_labels_prefer_the_header_over_the_record_above() {
-    let base: Grid = &[&["Id", "Name"], &["1", "Alice"], &["2", "Bob"], &["3", "Carol"]];
-    let other: Grid = &[&["Id", "Name"], &["1", "Alice"], &["2", "Bob"], &["3", "Caroline"]];
-    let c = content(&[("S", base)], &[("S", other)]);
-    let change = &sheet(&c, "S").changes[0];
-    assert_eq!(change.labels.as_ref().unwrap().column.as_deref(), Some("Name"));
-}
-
-#[test]
 fn years_typed_as_text_are_headers() {
     let rows = |amount: &str| {
         format!(
@@ -276,12 +264,13 @@ fn years_typed_as_text_are_headers() {
         read_bytes(xldif_fixtures::raw::RawBook::new().sheet("S", &rows("2")).build()).unwrap(),
     );
     let c = compare("a", &b, "b", &o, CompareOptions::default());
-    assert_eq!(c.sheets[0].changes[0].labels.as_ref().unwrap().column.as_deref(), Some("2025"));
+    // The year heads the column, so the column pairs and the amount is one value change.
+    assert_eq!(brief(&c.sheets[0]), ["value Changed B2→B2"]);
 }
 
 #[test]
 fn many_changes_and_repeated_labels_stay_fast() {
-    // Every value changes (labels are computed for each change), and labels
+    // Every value changes, and labels
     // repeat every 12 rows (run search must stay linear).
     let n = 4000;
     let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -726,8 +715,6 @@ fn date_headers_label_and_pair_period_columns() {
     assert_eq!(columns.len(), 2, "one period added, one dropped: {:?}", brief(s));
     let restated: Vec<&Change> = s.changes.iter().filter(|c| c.kind == Kind::Value).collect();
     assert_eq!(restated.len(), 1, "{:?}", brief(s));
-    let labels = restated[0].labels.as_ref().unwrap();
-    assert_eq!((labels.row.as_deref(), labels.column.as_deref()), (Some("Cash"), Some("2024-12-31")));
 }
 
 /// Invoices with a column of due dates (records, not headers), and
@@ -785,8 +772,6 @@ fn date_records_do_not_key_their_column() {
         assert_eq!(columns.len(), 1, "mixed {mixed}: only the amount column is new: {columns:?}");
         let values = s.changes.iter().filter(|c| c.kind == Kind::Value).count();
         assert_eq!(values, base.iter().flatten().count(), "mixed {mixed}: {:?}", brief(s));
-        let first = s.changes.iter().find(|c| c.kind == Kind::Value).unwrap();
-        assert_eq!(first.labels.as_ref().unwrap().column.as_deref(), Some("Due"));
     }
 }
 

@@ -50,7 +50,6 @@ fn a_rewritten_formula_is_a_change() {
     assert_eq!(f[0].base.as_ref().unwrap().formula.as_deref(), Some("SUM(B2:B3)"));
     assert_eq!(f[0].other.as_ref().unwrap().formula.as_deref(), Some("SUM(B2:B2)"));
     assert_eq!(f[0].expected, None, "nothing moved, so the base formula is what Excel would keep");
-    assert_eq!(f[0].labels.as_ref().unwrap().row.as_deref(), Some("Total"));
 }
 
 #[test]

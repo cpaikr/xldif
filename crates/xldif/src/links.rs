@@ -78,7 +78,6 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
         other: o.and_then(|j| loc(&other[j])),
         delta: None,
         expected: None,
-        labels: None,
         properties: match (b, o) {
             (Some(i), Some(j)) => {
                 vec![Property { name: "target".to_owned(), base: shown(&base[i]), other: shown(&other[j]) }]

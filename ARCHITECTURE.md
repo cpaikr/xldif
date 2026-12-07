@@ -48,7 +48,7 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     [diff/axis.rs](crates/xldif/src/diff/axis.rs) (column-then-row alignment
     of one sheet pair), and
     [diff/cells.rs](crates/xldif/src/diff/cells.rs) (value and formula
-    changes, labels, folding);
+    changes, folding);
   - [series.rs](crates/xldif/src/series.rs): file names grouped into
     version series by their `_YYMMDD_HHMM` stamp, what counts as an edit,
     and the walk that decides which versions to keep (reading through a

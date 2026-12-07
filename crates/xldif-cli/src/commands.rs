@@ -353,12 +353,6 @@ fn change_text(c: &Change) -> String {
     {
         let _ = write!(line, "\t{}", escape(text));
     }
-    if let Some(l) = &c.labels {
-        let parts: Vec<&str> = [l.row.as_deref(), l.column.as_deref()].into_iter().flatten().collect();
-        if !parts.is_empty() {
-            let _ = write!(line, "\t{}", escape(&parts.join(" | ")));
-        }
-    }
     line
 }
 

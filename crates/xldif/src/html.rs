@@ -597,7 +597,6 @@ body.info #info{display:block}
 #info .ch h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin:0 0 6px;font-size:13px;font-weight:400;line-height:1.5}
 #info .ch h3 .st{color:var(--muted)}
 #info .ch h3 .at{font-weight:700;font-variant-numeric:tabular-nums}
-#info .ch h3 .lb{min-width:0;overflow-wrap:anywhere}
 #info .ch h3 .d{font-weight:700;font-variant-numeric:tabular-nums}
 #info small{flex:none;width:76px;padding-top:1px;color:var(--muted);font-size:11px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #info .ch h3 .d small{width:auto;margin-right:6px}
@@ -677,11 +676,10 @@ const SCRIPT: &str = r#"
   function amount(n){ var t=n.toLocaleString('en-US',{maximumFractionDigits:15}); return Number(t.replace(/,/g,''))===0&&n!==0?String(n):t; }
   function meta(name,html){ return '<div class="mt"><small>'+esc(name)+'</small>'+html+'</div>'; }
   function isFormula(c){ return !!((c.base&&c.base.formula!==undefined)||(c.other&&c.other.formula!==undefined)); }
-  // A change: one heading line (kind, status, where, the row and column
-  // labels that say what the cell is, the delta), then what changed.
+  // A change: one heading line (kind, status, where, the delta), then
+  // what changed.
   function describe(c,marks,i){
-    var lb=c.labels?[c.labels.row,c.labels.column].filter(Boolean).join(' / '):'';
-    var h='<div class="ch"><h3><span class="k k-'+esc(c.kind)+'">'+esc(c.kind)+'</span><span class="st">'+esc(c.status)+'</span><span class="at">'+esc(span(c))+'</span>'+(lb?'<span class="lb" title="Row and column labels">'+esc(lb)+'</span>':'')+(c.delta!==undefined?'<span class="d"><small>delta</small>'+esc((c.delta>0?'+':'')+amount(c.delta))+'</span>':'')+'</h3>';
+    var h='<div class="ch"><h3><span class="k k-'+esc(c.kind)+'">'+esc(c.kind)+'</span><span class="st">'+esc(c.status)+'</span><span class="at">'+esc(span(c))+'</span>'+(c.delta!==undefined?'<span class="d"><small>delta</small>'+esc((c.delta>0?'+':'')+amount(c.delta))+'</span>':'')+'</h3>';
     if(c.kind==='value'||c.kind==='formula'){
       h+=pair('',val(c.base),val(c.other),true,marks[i],isFormula(c));
       if(c.expected) h+=meta('expected','<code>='+esc(c.expected)+'</code>');
@@ -1037,7 +1035,6 @@ mod tests {
             other: None,
             delta: None,
             expected: None,
-            labels: None,
             properties,
         };
         let changes = [

@@ -135,7 +135,7 @@ them, including what the first plan named and the code does not do.
   a base formula's link numbers rewritten to the other workbook's.
 - **`diff`, `diff_objects`:** sheet pairing, column-then-row alignment of
   each pair, value and formula changes, formats, layout, and objects over
-  the alignment, plus context labels, change folding, and the summary.
+  the alignment, plus change folding and the summary.
 - **`numfmt`:** an Excel number-format renderer for display strings,
   covering sections, conditions, dates and times, fractions, scientific
   notation, and literal text. Every code renders. Built-in ids whose code
@@ -198,8 +198,8 @@ Commands:
 ### JSON result shape (sketch)
 
 M1 implements this for `value`, `row`, `column`, and sheet changes. As
-built, `listed` and `omitted` sit beside `summary`, the base side's row
-label is `labels.baseRow`, and alignment runs list paired rows only (one-sided
+built, `listed` and `omitted` sit beside `summary`, and alignment runs list
+paired rows only (one-sided
 rows are `row` changes). `xldif compare --help` describes the output.
 
 There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
@@ -228,8 +228,7 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
       {"id": "s0:value:D14:D15", "kind": "value", "status": "changed",
        "base": {"cell": "D14", "value": 1200, "type": "number", "display": "1,200"},
        "other": {"cell": "D15", "value": 1350, "type": "number", "display": "1,350"},
-       "delta": 150,
-       "labels": {"row": "Trade receivables", "column": "2025", "inferred": true}},
+       "delta": 150},
       {"id": "s0:formula:D20:D21", "kind": "formula", "status": "changed",
        "base": {"cell": "D20", "formula": "SUM(D10:D19)"},
        "other": {"cell": "D21", "formula": "SUM(D10:D18)"},
@@ -237,8 +236,7 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
       {"id": "s0:format:B3:H40:B3:H40", "kind": "format", "status": "changed",
        "base": {"range": "B3:H40"}, "other": {"range": "B3:H40"},
        "properties": [{"name": "fill.fg", "base": "theme:4", "other": "rgb:FFFF00"}]},
-      {"id": "s0:row:-:41", "kind": "row", "status": "onlyOther", "other": {"row": 41},
-       "labels": {"row": "Prepayments", "inferred": true}}
+      {"id": "s0:row:-:41", "kind": "row", "status": "onlyOther", "other": {"row": 41}}
     ]
   }],
   "objects": [{"id": "name:TaxRate:workbook", "kind": "name", "status": "changed",
@@ -249,12 +247,12 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
 - **Ids:** an id is built from the change's location (sheet pair, kind, base
   reference, other reference), so it stays the same across filters, limits,
   and reruns. Sheet names never go inside an id.
-- **Labels:**
-  - `labels.row` is the first text cell to the left in the same row.
-  - `labels.column` is the nearest text cell above in the same column.
-  - Both are searched within a small window and taken from the other side,
-    with `labels.baseRow` added when the base side's label differs.
-  - `inferred: true` marks the labels as heuristic.
+- **No labels (2026-12-07):** a change names its place by cell, range, row,
+  or column only. Earlier versions added `labels` (the row's leftmost text
+  and the column's header or the text above it); in a sheet that is not a
+  table they named the wrong thing, so they were removed. `labels` was
+  always optional, so readers already handled its absence and the contract
+  version stays 1. Row text still keys alignment; it is never reported.
 - **Folding:** a rectangular block of cells that share the same property
   change becomes a single change with a range. This applies to formats and
   to formulas adjusted by structure, so restyling a 50k-cell table is one
@@ -488,8 +486,7 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     changed column in its header, coloured by what changed there.
   - Cells are coloured by change kind.
   - Clicking a cell shows its details under the panes: for each change a
-    heading line (kind, status, location, the row and column labels, and
-    `delta`), then its old and new value or formula (with `expected`) and
+    heading line (kind, status, location, and `delta`), then its old and new value or formula (with `expected`) and
     changed format properties, then the cell's address, formula, and shown
     text where the heading and value do not already say them.
   - A changed text or formula whose two sides share at least half the
@@ -522,7 +519,7 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
   `--sheet` and `--kind` using `omitted`, reading the envelope, and
   handing people the HTML.
 - A reference file explains the change kinds and how alignment can mislead:
-  position fallback, inferred labels, `adjusted` formulas, and stale cached
+  position fallback, `adjusted` formulas, and stale cached
   values.
 - Evals pose realistic questions such as "what changed in the BS sheet
   between v1 and vFinal?"
