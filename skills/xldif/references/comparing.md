@@ -4,7 +4,8 @@
 
 In the summary, `value` counts every value change; `valueInput` is the
 part between constants (what a person typed) and `valueComputed` the part on
-cells a formula fills, mostly recalculation after an edit elsewhere.
+cells a formula fills, mostly recalculation after an edit elsewhere; each
+of those changes carries `computed: true`.
 
 Start broad, then narrow:
 
@@ -22,8 +23,9 @@ Start broad, then narrow:
    parts (their `_YYMMDD_HHMM` stamps when they have them). The report shows
    every change regardless of `--limit` and never replaces a compared
    workbook; `--force` replaces an existing file, so use it only for a
-   report this task wrote. Formatting sits behind a "formats" toggle in the
-   report, off unless `--formats` was given.
+   report this task wrote. Formatting sits behind a "Formats" filter in the
+   report, off unless `--formats` was given, and computed values behind a
+   "Formula results" filter, off at first.
 
 Formatting is not compared unless asked: `formatsCompared` is false, and
 cell formats and row and column size or style changes are left out of the

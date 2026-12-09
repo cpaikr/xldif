@@ -364,6 +364,12 @@ pub struct Change {
     /// `other - base`, for two numbers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delta: Option<f64>,
+    /// For a value change: a formula fills the cell on either side (its
+    /// own formula, or an array formula's or data table's range), so the
+    /// value is mostly recalculation after an edit elsewhere. Counted in
+    /// `Summary::value_computed`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub computed: bool,
     /// For a formula change: the base formula as Excel would have adjusted
     /// it for the inserted and deleted rows and columns, when that differs
     /// from the base text. The other side's formula differs from this too.
@@ -652,6 +658,7 @@ fn workbook_objects(
         base: None,
         other: None,
         delta: None,
+        computed: false,
         expected: None,
         properties: Vec::new(),
     };

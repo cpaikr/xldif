@@ -21,7 +21,7 @@ pub struct Side<'a> {
 }
 
 fn change(id: String, kind: Kind, status: Status, base: Option<Location>, other: Option<Location>) -> Change {
-    Change { id, kind, status, base, other, delta: None, expected: None, properties: Vec::new() }
+    Change { id, kind, status, base, other, delta: None, computed: false, expected: None, properties: Vec::new() }
 }
 
 fn range_location(r: Range) -> Location {

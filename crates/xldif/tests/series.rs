@@ -37,6 +37,11 @@ fn a_changed_input_counts_once_and_its_recalculation_separately() {
     let s = &c.summary;
     assert_eq!((s.value, s.value_input, s.value_computed), (4, 1, 3));
     assert_eq!(edits(s), 1);
+    // Each recalculated value is marked as such, the typed one is not.
+    let computed: Vec<(String, bool)> =
+        c.sheets[0].changes.iter().map(|x| (x.base.as_ref().unwrap().place.reference().unwrap(), x.computed)).collect();
+    let want = [("B1", false), ("B3", true), ("B4", true), ("B5", true)].map(|(at, yes)| (at.to_owned(), yes));
+    assert_eq!(computed, want);
 }
 
 #[test]

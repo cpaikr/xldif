@@ -133,14 +133,15 @@ Reading the result:
   formulas that differ only by that adjustment are counted in
   summary.formulasAdjusted and not listed. summary.valueInput counts value
   changes between constants (typed by a person) and summary.valueComputed
-  those on cells a formula fills; value is both. A reference to another workbook
+  those on cells a formula fills, each marked computed: true; value is both. A reference to another workbook
   ([1]Prices!A1) is compared by the file its number names, not by the number;
   an externalLink change (id externalLink:<base number>:<other number>) names
   a file linked on one side only, or the two files one number names.
   alignment.rows/cols are runs [base start, other start, length].
   formatsCompared says whether formatting was compared (--formats, or
-  --kind format). An HTML report always holds formatting behind a toggle,
-  shown at first only with --formats.")]
+  --kind format). An HTML report always holds formatting behind a filter,
+  shown at first only with --formats, and computed values behind another,
+  hidden at first.")]
     Compare {
         /// The earlier workbook (left side).
         base: PathBuf,

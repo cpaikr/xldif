@@ -423,7 +423,7 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     2026-12-06: formatting changes outnumbered the content changes a
     reviewer reads, and are rarely what they are looking for. Hidden rows
     and columns hide content, so they are always compared. The HTML report
-    always holds formatting behind a toggle, off unless `--formats` was
+    always holds formatting behind a filter, off unless `--formats` was
     given.
   - Compare each written cell's resolved properties: number format, font
     (name, size, bold, italic, underline, strike, colour), fill (pattern and
@@ -474,8 +474,12 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     last mark they open the next sheet with changes at its first mark
     (going back, the previous one at its last), skipping unchanged
     sheets and wrapping at the ends.
-  - A "changes only" toggle, a formats toggle (`F`), and a details toggle
-    (`I`).
+  - A "changes only" checkbox; a "Show" group of two filters, Formula
+    results (`R`) and Formats (`F`), both off at first (Formats on with
+    `--formats`), decided 2026-12-09: one edited input or formula
+    recalculates many cells, and the reviewer reads the edits first; and a
+    details toggle (`I`). A computed value is `Change::computed`, so the
+    report and the JSON agree on it.
   - Sheet tabs along the bottom, as in Excel, each with its change count.
   - Two panes side by side, scrolling together, each named after its file.
   - Colour means a change kind or a side and nothing else: red for the

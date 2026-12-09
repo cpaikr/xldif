@@ -138,6 +138,69 @@ fn kind_class(k: Kind) -> &'static str {
     }
 }
 
+/// The report's two filters, as bits of a view (the set turned on):
+/// formatting changes show with `FORMATS`, and value changes a formula
+/// produced ([`Change::computed`]) with `RESULTS`. Every other change
+/// always shows. The grids are written once with what each view needs.
+const FORMATS: u8 = 1;
+const RESULTS: u8 = 2;
+const VIEWS: [u8; 4] = [0, 1, 2, 3];
+
+/// The filter that shows a change, or 0 for one that always shows.
+fn filter_of(c: &Change) -> u8 {
+    if c.is_formatting() {
+        FORMATS
+    } else if c.kind == Kind::Value && c.computed {
+        RESULTS
+    } else {
+        0
+    }
+}
+
+const fn shows(filter: u8, view: u8) -> bool {
+    filter == 0 || filter & view != 0
+}
+
+/// ` h<n>` for an element whose changes all sit behind filters, `n` being
+/// those filters: the element is inert in a view that turns none of them
+/// on. Empty when one of its changes always shows.
+fn hidden_class(filters: &[u8], ids: &[usize]) -> String {
+    if ids.iter().any(|&i| filters[i] == 0) {
+        return String::new();
+    }
+    format!(" h{}", ids.iter().fold(0, |all, &i| all | filters[i]))
+}
+
+/// ` vw v<n>…` for content that belongs to the listed views only, or
+/// nothing when it belongs to all of them.
+fn view_class(views: &[u8]) -> String {
+    if views.len() == VIEWS.len() {
+        return String::new();
+    }
+    let mut out = String::from(" vw");
+    for v in views {
+        let _ = write!(out, " v{v}");
+    }
+    out
+}
+
+/// One piece of text per distinct value of `f` over the views, each
+/// wrapped by `wrap(value, view class)`; nothing for an empty value.
+fn by_view<T: PartialEq + Copy>(f: impl Fn(u8) -> T, wrap: impl Fn(T, &str) -> String) -> String {
+    let mut out = String::new();
+    let mut done: Vec<T> = Vec::new();
+    for v in VIEWS {
+        let value = f(v);
+        if done.contains(&value) {
+            continue;
+        }
+        done.push(value);
+        let views: Vec<u8> = VIEWS.into_iter().filter(|&w| f(w) == value).collect();
+        out.push_str(&wrap(value, &view_class(&views)));
+    }
+    out
+}
+
 fn join_ids(ids: &[usize]) -> String {
     ids.iter().map(usize::to_string).collect::<Vec<_>>().join(" ")
 }
@@ -197,12 +260,11 @@ fn render_sheet(
             }
         }
     }
-    // Which rows have a change, counting formatting or not: the report
-    // shows formatting behind a toggle, and "changes only" keeps the rows
-    // near a change shown either way.
-    let formatting: Vec<bool> = s.changes.iter().map(Change::is_formatting).collect();
-    let rows_changed = |with_formatting: bool| -> Vec<bool> {
-        let counts = |ids: &Vec<usize>| ids.iter().any(|&i| with_formatting || !formatting[i]);
+    // Which rows have a change in each view: "changes only" keeps the rows
+    // near a change the view shows.
+    let filters: Vec<u8> = s.changes.iter().map(filter_of).collect();
+    let rows_changed = |view: u8| -> Vec<bool> {
+        let counts = |ids: &Vec<usize>| ids.iter().any(|&i| shows(filters[i], view));
         let marked_rows: [std::collections::HashSet<u32>; 2] =
             [0, 1].map(|side| on_cell[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| k.0).collect());
         let on_row: [std::collections::HashSet<u32>; 2] =
@@ -238,9 +300,10 @@ fn render_sheet(
             })
             .collect()
     };
-    let row_changed = rows_changed(true);
-    let near = near_to(&row_changed);
-    let near_plain = near_to(&rows_changed(false));
+    // The last view shows every change.
+    let row_changed = rows_changed(3);
+    let near_in = VIEWS.map(|v| near_to(&rows_changed(v)));
+    let near = &near_in[3];
     // Each sheet's content sits in a `<template>`, which a browser parses
     // but does not lay out; the script moves it into the page when the
     // sheet is opened.
@@ -286,8 +349,19 @@ fn render_sheet(
     if trimmed {
         out.push_str("<p class=\"warn\">This sheet is large; only changed rows and their neighbours are shown.</p>");
     }
-    if !formatting.is_empty() && formatting.iter().all(|f| *f) {
-        out.push_str("<p class=\"lone nf\">This sheet's changes are all formatting; turn on formats to see them.</p>");
+    // A sheet whose changes all sit behind filters says which to turn on.
+    if let Some(behind @ 1..) = filters.iter().try_fold(0, |all, &f| (f != 0).then_some(all | f)) {
+        let (what, turn_on) = match behind {
+            FORMATS => ("formatting", "Formats"),
+            RESULTS => ("formula results", "Formula results"),
+            _ => ("formatting and formula results", "Formats or Formula results"),
+        };
+        let views: Vec<u8> = VIEWS.into_iter().filter(|v| v & behind == 0).collect();
+        let _ = write!(
+            out,
+            "<p class=\"lone{}\">This sheet's changes are all {what}; turn on {turn_on} to see them.</p>",
+            view_class(&views)
+        );
     }
     let col_class = |c: &Slot| match c.status {
         Status::OnlyBase => " cb",
@@ -312,8 +386,8 @@ fn render_sheet(
         for c in &cols {
             let n = if side == 0 { c.base } else { c.other };
             let ids = n.and_then(|n| on_col[side].get(&n));
-            let only_formatting = ids.is_some_and(|ids| ids.iter().all(|&i| formatting[i]));
-            let _ = write!(out, "<th class=\"ch{}{}\"", col_class(c), if only_formatting { " fo" } else { "" });
+            let hidden = ids.map(|ids| hidden_class(&filters, ids)).unwrap_or_default();
+            let _ = write!(out, "<th class=\"ch{}{hidden}\"", col_class(c));
             if let Some(ids) = ids {
                 let _ = write!(out, " data-c=\"{}\"", join_ids(ids));
             }
@@ -332,7 +406,7 @@ fn render_sheet(
                 // grids stay aligned; it carries their changes.
                 let number = |slot: &Slot| if side == 0 { slot.base } else { slot.other };
                 let span = cols.len().max(1);
-                let _ = write!(out, "<tr class=\"r{status} chg ctx ctx0 fold\" data-i=\"{i}\"");
+                let _ = write!(out, "<tr class=\"r{status} chg x0 x1 x2 x3 fold\" data-i=\"{i}\"");
                 if let (Some(first), Some(last)) = (number(r), number(&rows[i + hidden - 1])) {
                     // The hidden rows' own numbers: a moved row's number can
                     // lie between them.
@@ -359,26 +433,24 @@ fn render_sheet(
                 continue;
             }
             let n = if side == 0 { r.base } else { r.other };
-            let flags = format!(
-                "{}{}{}",
-                if row_changed[i] { " chg" } else { "" },
-                if near[i] { " ctx" } else { "" },
-                if near_plain[i] { " ctx0" } else { "" }
-            );
+            // `x<view>`: near a change that view shows.
+            let mut flags = String::from(if row_changed[i] { " chg" } else { "" });
+            for v in VIEWS.into_iter().filter(|&v| near_in[usize::from(v)][i]) {
+                let _ = write!(flags, " x{v}");
+            }
             let _ = write!(out, "<tr class=\"r{status}{flags}\" data-i=\"{i}\"");
             let row_ids = n.and_then(|n| on_row[side].get(&n));
             if let Some(ids) = row_ids {
                 let _ = write!(out, " data-c=\"{}\"", join_ids(ids));
             }
-            let only_formatting = row_ids.is_some_and(|ids| ids.iter().all(|&i| formatting[i]));
             let _ = write!(
                 out,
                 "><th class=\"rn{}{}\">{}</th>",
-                if only_formatting { " fo" } else { "" },
+                row_ids.map(|ids| hidden_class(&filters, ids)).unwrap_or_default(),
                 if n.is_some() {
-                    row_mark(s, &formatting, r.status, [row_ids, n.and_then(|n| in_row[side].get(&n))])
+                    row_mark(s, &filters, r.status, [row_ids, n.and_then(|n| in_row[side].get(&n))])
                 } else {
-                    ""
+                    String::new()
                 },
                 n.map(|n| n.to_string()).unwrap_or_default()
             );
@@ -399,9 +471,11 @@ fn render_sheet(
                     for k in kinds {
                         let _ = write!(class, " k{k}");
                     }
-                    if ids.iter().all(|&i| formatting[i]) {
-                        class.push_str(" fo");
+                    // `kc`: its value change is a formula's result.
+                    if ids.iter().any(|&i| filters[i] == RESULTS) {
+                        class.push_str(" kc");
                     }
+                    class.push_str(&hidden_class(&filters, ids));
                 }
                 if cell.is_some_and(|c| matches!(c.value, Value::Number(_))) {
                     class.push_str(" num");
@@ -423,31 +497,38 @@ fn render_sheet(
     out.push_str("</div></template></section>");
 }
 
-/// The review mark in a row's number cell: ` tk` plus its colour class.
+/// The review mark in a row's number cell: ` tk` plus its colour classes.
 /// An inserted, deleted, or moved row takes its status colour; another row
-/// takes the kind of the changes on it (value before formula before other
-/// kinds), and a row whose changes are all formatting gets a mark that
-/// shows only with formats on. A row with no change has no mark.
-fn row_mark(s: &SheetComparison, formatting: &[bool], status: Status, ids: [Option<&Vec<usize>>; 2]) -> &'static str {
+/// takes the kind of the changes on it, value before formula before object
+/// before format. A formula's result (`tc`) marks the row as a value only
+/// while results show, and formatting (`tf`) shows only with formats on;
+/// the stylesheet picks among the classes by view. A row with no change
+/// has no mark.
+fn row_mark(s: &SheetComparison, filters: &[u8], status: Status, ids: [Option<&Vec<usize>>; 2]) -> String {
     match status {
-        Status::OnlyBase => return " tk tb",
-        Status::OnlyOther => return " tk to",
-        Status::Moved => return " tk tm",
+        Status::OnlyBase => return " tk tb".into(),
+        Status::OnlyOther => return " tk to".into(),
+        Status::Moved => return " tk tm".into(),
         _ => {}
     }
     let ids: Vec<usize> = ids.into_iter().flatten().flatten().copied().collect();
-    if ids.is_empty() {
-        return "";
+    let has = |want: fn(Kind, u8) -> bool| ids.iter().any(|&i| want(s.changes[i].kind, filters[i]));
+    if has(|k, f| k == Kind::Value && f == 0) {
+        return " tk tv".into();
     }
-    let kinds: Vec<Kind> = ids.iter().filter(|&&i| !formatting[i]).map(|&i| s.changes[i].kind).collect();
-    if kinds.is_empty() {
-        " tk tf"
-    } else if kinds.contains(&Kind::Value) {
-        " tk tv"
-    } else if kinds.contains(&Kind::Formula) {
-        " tk tx"
+    let lower = if has(|k, _| k == Kind::Formula) {
+        " tx"
+    } else if has(|_, f| f == 0) {
+        " tj"
+    } else if has(|_, f| f == FORMATS) {
+        " tf"
     } else {
-        " tk tj"
+        ""
+    };
+    match (has(|_, f| f == RESULTS), lower) {
+        (true, _) => format!(" tk tc{lower}"),
+        (false, "") => String::new(),
+        (false, _) => format!(" tk{lower}"),
     }
 }
 
@@ -531,7 +612,13 @@ body{margin:0;display:flex;flex-direction:column;overflow:hidden;background:var(
 .ctl button:active{background:var(--hd)}
 .ctl button[aria-pressed=true]{background:var(--hd);border-color:#a9a69d;box-shadow:inset 0 1px 2px rgba(34,37,43,.12)}
 .ctl button.primary{font-weight:700;border-color:var(--ink);box-shadow:0 1px 0 var(--ink)}
-.ctl .check input{margin:0}
+.ctl .check input,.show input{margin:0}
+.show{display:inline-flex;align-items:stretch;height:28px;font-size:12px;border:1px solid var(--line);border-radius:5px;background:var(--paper)}
+.show>span{display:flex;align-items:center;padding:0 2px 0 10px;color:var(--muted)}
+.show label{display:inline-flex;align-items:center;gap:6px;padding:0 10px;cursor:pointer;transition:background-color .15s ease-out}
+.show label+label{border-left:1px solid var(--rule)}
+.show label:hover{background:#faf9f6}
+.show label:last-child{border-radius:0 4px 4px 0}
 kbd{display:inline-block;min-width:1.6em;padding:0 4px;border:1px solid #c9c6bd;border-bottom-width:2px;border-radius:3px;background:var(--ground);font:600 10px/1.5 ui-monospace,Consolas,monospace;text-align:center;color:var(--muted)}
 #at{min-width:76px;text-align:center;font-variant-numeric:tabular-nums;color:var(--muted)}
 .legend{grid-area:legend;display:flex;justify-content:flex-end;gap:14px;font-size:11px;color:var(--muted)}
@@ -540,11 +627,11 @@ kbd{display:inline-block;min-width:1.6em;padding:0 4px;border:1px solid #c9c6bd;
 body>.warn{flex:none;max-height:7.5em;overflow:auto;margin:0;padding:6px 16px;background:#fbf3dc;border-bottom:1px solid #ecdcae;color:#5c4206;font-size:12px}
 .warn p{margin:0}
 .warn b{margin-right:8px;font-weight:700;color:#6e4c00}
-body.fmt .nf,body:not(.fmt) .wf{display:none!important}
+body:not(.fmt):not(.res) .vw:not(.v0),body.fmt:not(.res) .vw:not(.v1),body.res:not(.fmt) .vw:not(.v2),body.fmt.res .vw:not(.v3){display:none!important}
 body:not(.fmt) td.km{outline:none}
-body:not(.fmt) .grid .fo{cursor:auto}
-body:not(.fmt) .grid thead th.fo{color:var(--muted);font-weight:400}
-body:not(.fmt) th.tf::before,body:not(.fmt) thead th.fo::after{display:none}
+body:not(.fmt) .grid .h1,body:not(.res) .grid .h2,body:not(.fmt):not(.res) .grid .h3{cursor:auto}
+body:not(.fmt) .grid thead th.h1,body:not(.res) .grid thead th.h2,body:not(.fmt):not(.res) .grid thead th.h3{color:var(--muted);font-weight:400}
+body:not(.fmt) thead th.h1::after,body:not(.res) thead th.h2::after,body:not(.fmt):not(.res) thead th.h3::after{display:none}
 .work{flex:1;min-height:0;display:flex;flex-direction:column}
 .names{flex:none;display:flex;background:var(--ground);border-bottom:1px solid var(--line)}
 .names div{flex:1 1 0;min-width:0;padding:5px 12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -566,16 +653,18 @@ table.grid{border-collapse:separate;border-spacing:0;font-size:12px;table-layout
 .grid th.tk::before{left:4px;top:5px}
 .grid thead th[data-c]::after{right:4px;top:5px}
 .pane.b th.tv::before{background:var(--del-ink)}.pane.o th.tv::before{background:var(--ins-ink)}
+body.res .pane.b th.tc::before{background:var(--del-ink)!important}body.res .pane.o th.tc::before{background:var(--ins-ink)!important}
 th.tb::before,thead th.cb::after{background:var(--del-ink)!important}th.to::before,thead th.co::after{background:var(--ins-ink)!important}th.tm::before,thead th.cm::after{background:var(--mov-ink)!important}
 th.tx::before{background:var(--fx)!important}th.tf::before{background:var(--fmt)!important}th.tj::before{background:var(--obj)!important}
 .grid th.tk{color:var(--ink)}
-body:not(.fmt) .grid th.tf{color:var(--muted)}
+body:not(.fmt) .grid th.tf:not(.tc),body:not(.fmt):not(.res) .grid th.tf.tc,body:not(.res) .grid th.tc:not(.tx):not(.tj):not(.tf){color:var(--muted)}
+body:not(.fmt) th.tf:not(.tc)::before,body:not(.fmt):not(.res) th.tf.tc::before,body:not(.res) th.tc:not(.tx):not(.tj):not(.tf)::before{display:none}
 .grid tr.rb td{background:var(--del)}.grid tr.ro td{background:var(--ins)}.grid tr.rm td{background:var(--mov)}
 .grid tr.fold td{color:var(--muted);font-style:italic}
 .grid tr td.void{background:var(--void)}
 .grid .cb{background:var(--del)}.grid .co{background:var(--ins)}.grid .cm{background:var(--mov)}
-.pane.b td.kv{background:var(--del);color:var(--del-ink);font-weight:700}
-.pane.o td.kv{background:var(--ins);color:var(--ins-ink);font-weight:700}
+.pane.b td.kv:not(.kc),body.res .pane.b td.kv{background:var(--del);color:var(--del-ink);font-weight:700}
+.pane.o td.kv:not(.kc),body.res .pane.o td.kv{background:var(--ins);color:var(--ins-ink);font-weight:700}
 td.kf{box-shadow:inset 0 0 0 2px var(--fx)}
 td.km{outline:1px dashed var(--fmt);outline-offset:-3px}
 td.ko{box-shadow:inset 0 0 0 1px var(--obj)}
@@ -584,7 +673,7 @@ td[data-c],th[data-c],tr.fold[data-c]{cursor:pointer}
 .grid thead th.cb{color:var(--del-ink)}.grid thead th.co{color:var(--ins-ink)}.grid thead th.cm{color:var(--mov-ink)}
 .grid td[data-c]:hover{filter:brightness(.97)}
 td.hot,th.hot{outline:2px solid var(--ink)!important;outline-offset:-2px}
-body.only.fmt .grid tbody tr:not(.ctx),body.only:not(.fmt) .grid tbody tr:not(.ctx0){display:none}
+body.only:not(.fmt):not(.res) .grid tbody tr:not(.x0),body.only.fmt:not(.res) .grid tbody tr:not(.x1),body.only.res:not(.fmt) .grid tbody tr:not(.x2),body.only.fmt.res .grid tbody tr:not(.x3){display:none}
 .sheet .warn,.lone{margin:10px 16px;color:var(--muted)}
 .sheet .warn{color:#6e4c00}
 #info{display:none;flex:none;max-height:38vh;overflow:auto;padding:0 0 10px;background:var(--paper);border-top:1px solid #a9a69d}
@@ -629,7 +718,7 @@ code{font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:b
 #toc a b{font-weight:700;font-variant-numeric:tabular-nums}
 #toc a b i{font-style:normal}
 #toc a b .sb{color:var(--del-ink)}#toc a b .so{color:var(--ins-ink)}
-body.fmt #toc a.clean b,body:not(.fmt) #toc a.clean0 b{color:var(--muted);font-weight:400}
+body:not(.fmt):not(.res) #toc a.c0 b,body.fmt:not(.res) #toc a.c1 b,body.res:not(.fmt) #toc a.c2 b,body.fmt.res #toc a.c3 b{color:var(--muted);font-weight:400}
 #toc .wb{flex:none;align-self:center;margin:0 0 0 12px;color:var(--muted);white-space:nowrap}
 @media (max-width:900px){.bar{grid-template-columns:1fr;grid-template-areas:"title" "tally" "legend" "ctl";gap:4px}.ctl,.legend{justify-content:flex-start}.legend{flex-wrap:wrap;gap:2px 12px}.ctl kbd{display:none}#info small{width:64px}}
 @media (max-width:600px){.panes{flex-direction:column}.pane+.pane{border-left:0;border-top:2px solid var(--line)}.names div{flex:none;padding:4px 10px}.names{flex-direction:column}.names div+div{border-left:0}.tally{flex-wrap:nowrap;overflow-x:auto;gap:0 10px}.pane::before{display:block;position:sticky;left:0;padding:2px 10px;background:var(--ground);font-size:11px;font-weight:700}.pane.b::before{content:"Base";color:var(--del-ink)}.pane.o::before{content:"Other";color:var(--ins-ink)}#info .pr{grid-template-columns:1fr}#info .pr>div+div{border-left:0}#info .pr>div::before{flex:none;font-size:11px;font-weight:700;padding-top:1px}#info .pr .b::before{content:"Base";color:var(--del-ink)}#info .pr .o::before{content:"Other";color:var(--ins-ink)}}
@@ -641,11 +730,14 @@ const SCRIPT: &str = r#"
   var info=document.getElementById('info'), counter=document.getElementById('at');
   var sheets=[].slice.call(document.querySelectorAll('section.sheet')), links=[].slice.call(document.querySelectorAll('#toc a'));
   var current=0, stops=[], at=-1;
-  // Formatting changes show only while the formats toggle is on.
-  var fmtOn=body.classList.contains('fmt');
+  // Formatting changes show only while Formats is on, and value changes a
+  // formula produced only while Formula results is on. The view is the
+  // pair as bits (`shownSet`), as the page's classes name it.
+  var fmtOn=body.classList.contains('fmt'), resOn=body.classList.contains('res');
   var fmt=data.sheets.map(function(x){ var set={}; (x.fmt||[]).forEach(function(i){ set[i]=1; }); return set; });
-  function shown(s,i){ return fmtOn||!(fmt[s]&&fmt[s][i]); }
-  function near(){ return fmtOn?'ctx':'ctx0'; }
+  function shownSet(){ return (fmtOn?1:0)|(resOn?2:0); }
+  function shown(s,i){ var c=data.sheets[s]&&data.sheets[s].changes[i]; return (fmtOn||!(fmt[s]&&fmt[s][i]))&&(resOn||!(c&&c.computed)); }
+  function near(){ return 'x'+shownSet(); }
   function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
   function val(l){ if(!l) return ''; if(l.formula!==undefined) return '='+l.formula; if(l.value!==undefined) return typeof l.value==='string'?l.value:String(l.value); return l.text||''; }
   function where(l){ if(!l) return '–'; return l.range||l.cell||(l.row!==undefined?'row '+l.row:'')||(l.column?'column '+l.column:'')||''; }
@@ -739,11 +831,11 @@ const SCRIPT: &str = r#"
   //   base side (a removed comment) still gets a stop.
   // - index: 'row:col' → its stop; rows: row → its <tr> in each pane;
   //   heads: each pane's header row; marked: the changes the grid marks.
-  // Only the changes shown count, so a sheet has one view with formatting
-  // and one without; `sec.view` is the one in use.
+  // Only the changes shown count, so a sheet has one view for each pair of
+  // filters; `sec.view` is the one in use.
   function load(sec,s){
     sec.views=sec.views||{};
-    var mode=fmtOn?'fmt':'plain';
+    var mode=shownSet();
     if(sec.views[mode]) return sec.view=sec.views[mode];
     var t=sec.firstElementChild;
     if(t&&t.tagName==='TEMPLATE'){ sec.appendChild(t.content); sec.removeChild(t); }
@@ -817,7 +909,7 @@ const SCRIPT: &str = r#"
   // at its first mark (last going back). A sheet whose changes the grid
   // does not mark opens with nothing selected and its list showing; with
   // no other changed sheet the marks wrap around this one.
-  function changed(s){ return !links[s].classList.contains(fmtOn?'clean':'clean0'); }
+  function changed(s){ return !links[s].classList.contains('c'+shownSet()); }
   function step(d){
     var k=at<0?(d>0?0:-1):at+d;
     if(k>=0&&k<stops.length) return select(k);
@@ -837,10 +929,11 @@ const SCRIPT: &str = r#"
   }
   toggle(document.getElementById('infobtn'),'info',false);
   document.getElementById('only').onchange=function(e){ body.classList.toggle('only',e.target.checked); };
-  var fmtbtn=document.getElementById('fmtbtn');
-  fmtbtn.setAttribute('aria-pressed',String(fmtOn));
-  fmtbtn.onclick=function(){
-    fmtOn=body.classList.toggle('fmt'); fmtbtn.setAttribute('aria-pressed',String(fmtOn));
+  var fmtck=document.getElementById('fmtck'), resck=document.getElementById('resck');
+  fmtck.checked=fmtOn; resck.checked=resOn;
+  fmtck.onchange=resck.onchange=function(){
+    fmtOn=fmtck.checked; resOn=resck.checked;
+    body.classList.toggle('fmt',fmtOn); body.classList.toggle('res',resOn);
     // Keep the selected place when the other view has a stop there too.
     var was=at>=0?stops[at]:null;
     open(current);
@@ -870,7 +963,7 @@ const SCRIPT: &str = r#"
   });
   // The letter typed, or with a Korean input method on (which reports N
   // as ㅜ or Process) the key's place on the keyboard. A focused checkbox
-  // (Changes only, once clicked) takes no text, so it keeps the shortcuts.
+  // (a filter, once clicked) takes no text, so it keeps the shortcuts.
   function letter(e){ return /^[a-z]$/i.test(e.key)?e.key.toLowerCase():/^Key[A-Z]$/.test(e.code||'')?e.code.slice(3).toLowerCase():''; }
   function typing(t){ return t.isContentEditable||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||(t.tagName==='INPUT'&&t.type!=='checkbox'); }
   document.addEventListener('keydown',function(e){
@@ -879,9 +972,10 @@ const SCRIPT: &str = r#"
     if(k==='n'||k==='j') step(1);
     else if(k==='p'||k==='k') step(-1);
     else if(k==='i') document.getElementById('infobtn').click();
-    else if(k==='f') fmtbtn.click();
+    else if(k==='f') fmtck.click();
+    else if(k==='r') resck.click();
   });
-  var first=links.findIndex(function(a){return !a.classList.contains(fmtOn?'clean':'clean0')});
+  var first=links.findIndex(function(a){return !a.classList.contains('c'+shownSet())});
   open(first<0?0:first);
 })();
 "#;
@@ -893,9 +987,12 @@ const SCRIPT: &str = r#"
 /// `warnings` are the comparison's, shown under the header: a reader of the
 /// report has no envelope to find them in.
 ///
-/// Formatting changes ([`Change::is_formatting`]) sit behind a toggle;
+/// Formatting changes ([`Change::is_formatting`]) sit behind a filter;
 /// `show_formats` is its first state. `cmp` should be listed with
-/// formatting, or the toggle has nothing to show.
+/// formatting, or the filter has nothing to show. Value changes a formula
+/// produced ([`Change::computed`]) sit behind a second filter, which
+/// starts off: one edited formula or input can recalculate thousands of
+/// cells, and the report opens on the edits themselves.
 pub fn render_html(
     cmp: &Listing,
     base: &Workbook,
@@ -918,46 +1015,58 @@ pub fn render_html(
         esc(&cmp.base.file),
         esc(&cmp.other.file)
     );
-    // A sheet whose only changes are formatting is the same without them.
+    // A sheet whose changes a view hides all of is the same in that view.
     // One whose other changes the listing left out is not.
-    let only_formatting = |sheet: &SheetComparison| {
+    let hidden_in = |sheet: &SheetComparison, view: u8| {
         let name = sheet.other.as_ref().or(sheet.base.as_ref());
         sheet.status == Status::Changed
             && !sheet.renamed
             && !sheet.moved
-            && sheet.changes.iter().all(Change::is_formatting)
+            && sheet.changes.iter().all(|c| !shows(filter_of(c), view))
             && name.is_none_or(|n| !cmp.omitted.contains_key(n))
     };
-    let plain_changed = s.sheets_changed - cmp.sheets.iter().filter(|x| only_formatting(x)).count();
-    // `label` is "one|many".
+    // `label` is "one|many"; `class` the views the count belongs to.
     let count = |n: usize, label: &str, class: &str| {
         let (one, many) = label.split_once('|').unwrap_or((label, label));
         let label = if n == 1 { one } else { many };
         match (n, class) {
             (0, _) => String::new(),
             (_, "") => format!("<span>{n} {label}</span>"),
-            _ => format!("<span class=\"{class}\">{n} {label}</span>"),
+            _ => format!("<span class=\"{}\">{n} {label}</span>", class.trim()),
         }
     };
-    out.push_str(&count(s.sheets_changed, "sheet changed|sheets changed", "wf"));
-    out.push_str(&count(plain_changed, "sheet changed|sheets changed", "nf"));
+    let only = |filter: u8| view_class(&VIEWS.into_iter().filter(|v| v & filter != 0).collect::<Vec<_>>());
+    out.push_str(&by_view(
+        |v| s.sheets_changed - cmp.sheets.iter().filter(|x| hidden_in(x, v)).count(),
+        |n, class| count(n, "sheet changed|sheets changed", class),
+    ));
     let tally = [
         (s.rows_only_other, "row added|rows added"),
         (s.rows_only_base, "row removed|rows removed"),
         (s.rows_moved, "row moved|rows moved"),
         (s.columns_only_other + s.columns_only_base, "column added or removed|columns added or removed"),
-        (s.value, "value|values"),
-        (s.formula, "formula|formulas"),
-        (s.objects, "object|objects"),
+        (s.value_input, "value|values"),
     ];
     for (n, label) in tally {
         out.push_str(&count(n, label, ""));
     }
-    out.push_str(&count(s.format, "format|formats", "wf"));
-    // Every control is a plain button named for its action; the key that
-    // does the same sits beside it.
-    out.push_str("</p><div class=\"ctl\"><div class=\"nav\"><button id=\"prev\" title=\"Previous change (P or K)\">Previous<kbd>P</kbd></button><span id=\"at\" aria-live=\"polite\"></span><button id=\"next\" class=\"primary\" title=\"Next change (N or J)\">Next<kbd>N</kbd></button></div><label class=\"check\"><input type=\"checkbox\" id=\"only\" checked> Changes only</label><button id=\"fmtbtn\" title=\"Show or hide formatting changes (F)\">Formats<kbd>F</kbd></button><button id=\"infobtn\" title=\"Show or hide the details of the selected change (I)\">Details<kbd>I</kbd></button></div>");
-    out.push_str("<div class=\"legend\"><span class=\"lb\">Base, removed</span><span class=\"lo\">Other, added</span><span class=\"lm\">Moved</span><span class=\"lf\">Formula</span><span class=\"lj\" title=\"Comments, validation, conditional formatting, links, and other objects\">Object</span><span class=\"lt wf\">Format</span></div></header>");
+    out.push_str(&count(s.value_computed, "formula result|formula results", &only(RESULTS)));
+    out.push_str(&count(s.formula, "formula|formulas", ""));
+    out.push_str(&count(s.objects, "object|objects", ""));
+    out.push_str(&count(s.format, "format|formats", &only(FORMATS)));
+    // Every control is a plain button or checkbox named for its action;
+    // the key that does the same sits beside it. The two filters share
+    // one box: each shows a kind of change the others are often caused by.
+    let _ = write!(
+        out,
+        "</p><div class=\"ctl\"><div class=\"nav\"><button id=\"prev\" title=\"Previous change (P or K)\">Previous<kbd>P</kbd></button><span id=\"at\" aria-live=\"polite\"></span><button id=\"next\" class=\"primary\" title=\"Next change (N or J)\">Next<kbd>N</kbd></button></div><label class=\"check\"><input type=\"checkbox\" id=\"only\" checked> Changes only</label><div class=\"show\" role=\"group\" aria-labelledby=\"showl\"><span id=\"showl\">Show</span><label title=\"Show or hide value changes in cells a formula fills: results recalculated after an edit (R)\"><input type=\"checkbox\" id=\"resck\"> Formula results<kbd>R</kbd></label><label title=\"Show or hide formatting changes (F)\"><input type=\"checkbox\" id=\"fmtck\"{}> Formats<kbd>F</kbd></label></div><button id=\"infobtn\" title=\"Show or hide the details of the selected change (I)\">Details<kbd>I</kbd></button></div>",
+        if show_formats { " checked" } else { "" }
+    );
+    let _ = write!(
+        out,
+        "<div class=\"legend\"><span class=\"lb\">Base, removed</span><span class=\"lo\">Other, added</span><span class=\"lm\">Moved</span><span class=\"lf\">Formula</span><span class=\"lj\" title=\"Comments, validation, conditional formatting, links, and other objects\">Object</span><span class=\"lt{}\">Format</span></div></header>",
+        only(FORMATS)
+    );
 
     if !warnings.is_empty() {
         out.push_str("<div class=\"warn\">");
@@ -995,18 +1104,24 @@ pub fn render_html(
         let count = match sheet.status {
             Status::OnlyBase => "<i class=\"sb\">removed</i>".to_owned(),
             Status::OnlyOther => "<i class=\"so\">added</i>".to_owned(),
-            _ => format!(
-                "<i class=\"wf\">{}</i><i class=\"nf\">{}</i>",
-                sheet.changes.len(),
-                sheet.changes.iter().filter(|c| !c.is_formatting()).count()
+            _ => by_view(
+                |v| sheet.changes.iter().filter(|c| shows(filter_of(c), v)).count(),
+                |n, class| {
+                    if class.is_empty() {
+                        format!("<i>{n}</i>")
+                    } else {
+                        format!("<i class=\"{}\">{n}</i>", class.trim())
+                    }
+                },
             ),
         };
-        // `clean`: no changes with formatting shown; `clean0`: none without.
-        let clean = match (sheet.status == Status::Same, sheet.status == Status::Same || only_formatting(sheet)) {
-            (true, _) => " class=\"clean clean0\"",
-            (false, true) => " class=\"clean0\"",
-            (false, false) => "",
-        };
+        // `c<view>`: nothing to show in that view.
+        let clean: Vec<String> = VIEWS
+            .into_iter()
+            .filter(|&v| sheet.status == Status::Same || hidden_in(sheet, v))
+            .map(|v| format!("c{v}"))
+            .collect();
+        let clean = if clean.is_empty() { String::new() } else { format!(" class=\"{}\"", clean.join(" ")) };
         // A long name is cut short on its tab; the title holds all of it.
         let _ = write!(out, "<a href=\"#\"{clean} title=\"{0}\"><span>{0}</span><b>{count}</b></a>", esc(&name));
     }
@@ -1057,6 +1172,7 @@ mod tests {
             base: None,
             other: None,
             delta: None,
+            computed: false,
             expected: None,
             properties,
         };
