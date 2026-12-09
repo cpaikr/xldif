@@ -116,7 +116,7 @@ pub enum Command {
     /// column styles) is compared only with --formats.
     #[command(after_help = "Examples:
   xldif compare v1.xlsx v2.xlsx
-  xldif compare v1.xlsx v2.xlsx --sheet BS --kind value --format text
+  xldif compare v1.xlsx v2.xlsx --sheet BS --kind value --computed --format text
   xldif compare v1.xlsx v2.xlsx --limit 0 --tolerance 0.005
   xldif compare v1.xlsx v2.xlsx --format html -o report.html
   xldif compare v1.xlsx v2.xlsx --formats --kind format --format text
@@ -139,9 +139,13 @@ Reading the result:
   a file linked on one side only, or the two files one number names.
   alignment.rows/cols are runs [base start, other start, length].
   formatsCompared says whether formatting was compared (--formats, or
-  --kind format). An HTML report always holds formatting behind a filter,
-  shown at first only with --formats, and computed values behind another,
-  hidden at first.")]
+  --kind format). Value changes on cells a formula fills are listed only
+  with --computed: one edit can recalculate thousands of cells and push the
+  edits themselves past --limit. They are still counted in
+  summary.valueComputed and in omitted as valueComputed, and computedListed
+  says whether they are listed. An HTML report holds every change behind
+  filters: typed values and formulas shown at first, values a formula
+  fills hidden, formatting shown only with --formats.")]
     Compare {
         /// The earlier workbook (left side).
         base: PathBuf,
@@ -157,6 +161,10 @@ Reading the result:
         /// widths, and row and column styles. Implied by --kind format.
         #[arg(long)]
         formats: bool,
+        /// Also list value changes on cells a formula fills (computed: true),
+        /// such as results recalculated after an edit.
+        #[arg(long)]
+        computed: bool,
         /// The most changes to list; 0 lists every change.
         #[arg(long, default_value_t = 500)]
         limit: usize,

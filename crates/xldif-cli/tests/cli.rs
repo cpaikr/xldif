@@ -697,3 +697,40 @@ fn series_rejects_a_file_or_a_missing_folder() {
     failure(&xldif(["series", s(&work.0.join("missing"))]), "file_not_found");
     failure(&xldif(["series", s(&work.0), "--tolerance=-1"]), "invalid_argument");
 }
+
+#[test]
+fn compare_lists_calculated_values_only_with_computed() {
+    // Cash is typed; Total recalculates from it, and sheet T only copies it.
+    let work = Work::new();
+    let book = |cash: &str, total: &str| {
+        let (cash, total) = (["Cash", cash], ["Total", total]);
+        let copy = ["Copy", if cash[1] == "100" { "=S!B3|300" } else { "=S!B3|350" }];
+        let rows: Vec<&[&str]> = vec![&cash, &["Debt", "200"], &total];
+        let t: Vec<&[&str]> = vec![&copy];
+        xldif_fixtures::grid_book(&[("S", &rows), ("T", &t)])
+    };
+    let base = work.file("base.xlsx", &book("100", "=B1+B2|300"));
+    let other = work.file("other.xlsx", &book("150", "=B1+B2|350"));
+
+    // By default the typed value is listed and the result is only counted.
+    let r = &ok(&xldif(["compare", s(&base), s(&other)]), "compare")["result"];
+    assert_eq!((r["summary"]["valueInput"].as_u64(), r["summary"]["valueComputed"].as_u64()), (Some(1), Some(2)));
+    assert_eq!((r["computedListed"].as_bool(), r["listed"].as_u64()), (Some(false), Some(1)));
+    assert_eq!(r["sheets"][0]["changes"][0]["base"]["cell"], "B1");
+    // A sheet that only recalculated is left out, and counted.
+    assert_eq!(r["sheets"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        (r["omitted"]["S"]["valueComputed"].as_u64(), r["omitted"]["T"]["valueComputed"].as_u64()),
+        (Some(1), Some(1))
+    );
+    let text = xldif(["compare", s(&base), s(&other), "--format", "text"]).stdout;
+    assert!(text.contains("2 value change(s) on cells a formula fills not listed (add --computed)"), "{text}");
+    assert!(!text.contains("[T]"), "{text}");
+
+    // --computed lists it, marked as computed.
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--computed"]), "compare")["result"];
+    assert_eq!((r["computedListed"].as_bool(), r["listed"].as_u64()), (Some(true), Some(3)));
+    let changes = r["sheets"][0]["changes"].as_array().unwrap();
+    assert!(changes.iter().any(|c| c["base"]["cell"] == "B3" && c["computed"] == true));
+    assert!(r["omitted"].as_object().unwrap().is_empty());
+}
