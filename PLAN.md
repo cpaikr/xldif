@@ -186,7 +186,7 @@ Commands:
   defined names, calculation settings, date system, the files external
   links name, and reader warnings.
 - `xldif compare BASE OTHER [--format json|text|html] [-o FILE] [--sheet NAME]
-  [--kind KIND,...] [--formats] [--limit N (default 500)] [--all]
+  [--kind KIND,...] [--formats] [--computed] [--limit N (default 500)] [--all]
   [--tolerance X] [--align content|position] [--force]`
   - HTML requires `-o`. With `-o`, stdout carries a summary envelope.
   - Formatting is compared only with `--formats` or `--kind format`;
@@ -194,6 +194,14 @@ Commands:
     changes and `row`/`column` changes that are only a size or style are
     dropped from the listing and the summary, and a sheet whose only
     changes they were is `same`.
+  - Value changes on cells a formula fills (`computed: true`) are listed
+    only with `--computed`, decided 2026-12-09 to match the report's
+    default: one edit can recalculate thousands of cells and push the
+    edits past `--limit`. Unlike formatting they are compared, so the
+    summary counts them; `omitted` counts them as `valueComputed` and
+    `computedListed` says whether they are listed; a sheet whose changes
+    are all computed values is left out of `sheets` unless `--all`. The
+    report lists them regardless, behind its Calculated filter.
   - `--all` also lists sheets that are the same.
   - It never overwrites either input, even with `--force`.
 

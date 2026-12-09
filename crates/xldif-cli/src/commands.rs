@@ -47,7 +47,21 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 Format::Text => Output::Text(inspect_text(&inspection, &warnings)),
             })
         }
-        Command::Compare { base, other, sheet, kind, formats, limit, all, tolerance, align, format, output, force } => {
+        Command::Compare {
+            base,
+            other,
+            sheet,
+            kind,
+            formats,
+            computed,
+            limit,
+            all,
+            tolerance,
+            align,
+            format,
+            output,
+            force,
+        } => {
             if format == CompareFormat::Html && output.is_none() {
                 return Err(Error::new(ErrorCode::InvalidArgument, "--format html needs -o FILE")
                     .with_hint("for example: xldif compare a.xlsx b.xlsx --format html -o report.html")
@@ -107,8 +121,7 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 // silently hide changes from a reader who cannot see it.
                 // It always holds formatting, behind a toggle that starts
                 // in the state --formats asks for.
-                let listing =
-                    comparison.list(&Filter { sheet, kinds, limit: None, all: true, without_formatting: false });
+                let listing = comparison.list(&Filter { sheet, kinds, all: true, ..Filter::default() });
                 let html = xldif::html::render_html(&listing, &b, &o, &report_warnings, formats);
                 let path = output.expect("checked above");
                 write_output(&path, html.as_bytes(), &[&base, &other], force)?;
@@ -127,6 +140,7 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 limit: (limit > 0).then_some(limit),
                 all,
                 without_formatting: !formats,
+                without_computed: !computed,
             });
             let rendered = match format {
                 CompareFormat::Text => Output::Text(compare_text(&listing, &warnings)),
@@ -395,6 +409,12 @@ fn compare_text(l: &Listing, warnings: &[Warning]) -> String {
     if !l.formats_compared {
         out.push_str("formatting not compared (add --formats)\n");
     }
+    // Computed values --computed would list are said apart from what
+    // --sheet, --kind, and --limit left out.
+    let computed: usize = l.omitted.values().filter_map(|k| k.get("valueComputed")).sum();
+    if computed > 0 {
+        let _ = writeln!(out, "{computed} value change(s) on cells a formula fills not listed (add --computed)");
+    }
     for sheet in &l.sheets {
         let name = match (&sheet.base, &sheet.other) {
             (Some(b), Some(o)) if b != o => format!("{} → {}", escape(b), escape(o)),
@@ -414,7 +434,7 @@ fn compare_text(l: &Listing, warnings: &[Warning]) -> String {
             let _ = writeln!(out, "{}\t{}", escape(&c.id), change_text(c));
         }
     }
-    let omitted: usize = l.omitted.values().flat_map(|k| k.values()).sum();
+    let omitted: usize = l.omitted.values().flat_map(|k| k.values()).sum::<usize>() - computed;
     if omitted > 0 {
         let _ = writeln!(out, "\n... {omitted} more change(s) left out (narrow with --sheet/--kind, or --limit 0)");
     }

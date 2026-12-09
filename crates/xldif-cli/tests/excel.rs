@@ -173,7 +173,7 @@ fn a_workbook_open_in_excel_is_read_as_saved_unless_unsaved_is_asked() {
     assert!(!messages.iter().any(|m| m.starts_with("base: the file is open")), "{messages:?}");
 
     // As Excel holds it: the unsaved edit and the total it feeds.
-    let env = ok(&["compare", s(&base), s(&open), "--unsaved", "--kind", "value"]);
+    let env = ok(&["compare", s(&base), s(&open), "--unsaved", "--kind", "value", "--computed"]);
     let codes = warning_codes(&env);
     assert!(codes.contains(&"unsaved_state") && !codes.contains(&"open_in_another_program"), "{codes:?}");
     let changed: Vec<(&str, f64)> = env["result"]["sheets"][0]["changes"]

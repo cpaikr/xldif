@@ -68,7 +68,9 @@ release is out), not the workbooks; mention it to the user once.
   read it from.
 - A summary count is exhaustive; a listing is not. When `omitted` is non-empty,
   narrow with `--sheet` and `--kind` (or `--limit 0`) before claiming nothing
-  else changed.
+  else changed. Values a formula recalculated are listed only with
+  `--computed` (`omitted` counts them as `valueComputed`); add it before
+  saying a calculated figure did not change.
 - xldif never writes over a compared workbook. Do not edit workbooks with
   other tools as part of a comparison.
 

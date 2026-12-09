@@ -24,7 +24,7 @@ CLI. See [PLAN.md](PLAN.md).
   formula counts), defined names, calculation settings, the date system, and
   the files external links name. It prints no cell contents.
 - `xldif compare BASE OTHER [--sheet NAME] [--kind value,formula,format,...]
-  [--formats] [--limit N] [--all] [--tolerance X] [--align content|position]` reports
+  [--formats] [--computed] [--limit N] [--all] [--tolerance X] [--align content|position]` reports
   what changed. Rows and columns pair by their labels and values, so an
   inserted row is one `row` change; each change has a stable id, base and
   other locations, and a numeric delta (also for numbers stored as text).
@@ -35,7 +35,9 @@ CLI. See [PLAN.md](PLAN.md).
   workbook (`[1]Prices!A1`) is compared by the file its number names.
   Formatting (cell formats, row heights, column widths, and row and column
   styles) is compared only with `--formats` or `--kind format`; hidden rows
-  and columns are always compared. `--format html -o FILE`
+  and columns are always compared. Value changes on cells a formula fills
+  are counted (`valueComputed`) but listed only with `--computed`, so the
+  listing opens on the edits themselves. `--format html -o FILE`
   writes the side-by-side report instead (it never replaces a compared
   workbook, and replaces another file only with `--force`). The report
   has one filter per kind of cell change: Inputs (`V`) and Formulas (`X`)

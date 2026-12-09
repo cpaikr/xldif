@@ -4,15 +4,19 @@
 
 In the summary, `value` counts every value change; `valueInput` is the
 part between constants (what a person typed) and `valueComputed` the part on
-cells a formula fills, mostly recalculation after an edit elsewhere; each
-of those changes carries `computed: true`.
+cells a formula fills, mostly recalculation after an edit elsewhere. Those
+are counted but listed only with `--computed` (`computedListed` says which;
+`omitted` counts them as `valueComputed`), so the listing shows the edits
+themselves. Add `--computed` when the question is about a figure a formula
+produces, such as a total or a valuation result; each such change carries
+`computed: true`.
 
 Start broad, then narrow:
 
 1. `xldif compare BASE OTHER --format text` for an overview: the header line
    counts every change by kind, then each changed sheet lists its changes.
 2. `xldif compare BASE OTHER --sheet NAME --kind value,formula` (JSON) to
-   work with one sheet's figures. `--limit 0` lists everything; the default
+   work with one sheet's figures. `--limit 0` lists everything the options ask for; the default
    lists 500 changes and `omitted` counts the rest by sheet and kind.
 3. `xldif cells OTHER --sheet NAME --range B10:F30 --format text` to read the
    surroundings of a change.
