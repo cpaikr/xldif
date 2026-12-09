@@ -725,7 +725,15 @@ fn compare_lists_calculated_values_only_with_computed() {
     );
     let text = xldif(["compare", s(&base), s(&other), "--format", "text"]).stdout;
     assert!(text.contains("2 value change(s) on cells a formula fills not listed (add --computed)"), "{text}");
-    assert!(!text.contains("[T]"), "{text}");
+    assert!(!text.contains("[T]") && !text.contains("more change(s) left out"), "{text}");
+    // A sheet asked for by name stays, and --kind counts what it leaves out
+    // by kind, so the hint names only what --computed would list.
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--sheet", "T"]), "compare")["result"];
+    assert_eq!((r["sheets"][0]["other"].as_str(), r["omitted"]["T"]["valueComputed"].as_u64()), (Some("T"), Some(1)));
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--kind", "formula"]), "compare")["result"];
+    assert_eq!((r["omitted"]["S"]["value"].as_u64(), r["omitted"]["T"]["value"].as_u64()), (Some(2), Some(1)));
+    let text = xldif(["compare", s(&base), s(&other), "--kind", "formula", "--format", "text"]).stdout;
+    assert!(!text.contains("add --computed") && text.contains("3 more change(s) left out"), "{text}");
 
     // --computed lists it, marked as computed.
     let r = &ok(&xldif(["compare", s(&base), s(&other), "--computed"]), "compare")["result"];

@@ -858,7 +858,9 @@ pub struct Listing {
     pub computed_listed: bool,
     /// Changes listed below.
     pub listed: usize,
-    /// Changes left out by the filter or limit, by sheet name and kind.
+    /// Changes left out by the filter or limit, by sheet name and kind;
+    /// computed values the sheet and kind filters asked for but
+    /// `without_computed` left out count as `valueComputed`.
     pub omitted: std::collections::BTreeMap<String, std::collections::BTreeMap<&'static str, usize>>,
     pub sheets: Vec<SheetComparison>,
     /// Workbook-level changes (defined names, theme); left out when
@@ -904,17 +906,23 @@ impl Comparison {
                 filter.sheet.as_ref().is_none_or(|n| Some(n) == sheet.base.as_ref() || Some(n) == sheet.other.as_ref());
             let mut kept = Vec::new();
             // A sheet whose changes are all computed values left out reads
-            // as the edits do: unchanged, though `omitted` counts them.
+            // as the edits do: unchanged, though `omitted` counts them. Only
+            // in the overview: a sheet asked for by name stays, and --kind
+            // already lists changed sheets whose changes it leaves out.
             let only_computed = filter.without_computed
+                && filter.sheet.is_none()
+                && filter.kinds.is_empty()
                 && !sheet.changes.is_empty()
                 && sheet.changes.iter().all(|c| c.computed)
                 && sheet.status == Status::Changed
                 && !sheet.renamed
                 && !sheet.moved;
             for change in std::mem::take(&mut sheet.changes) {
-                let left_computed = filter.without_computed && change.computed;
-                let wanted =
-                    named && !left_computed && (filter.kinds.is_empty() || filter.kinds.contains(&change.kind));
+                // A computed value counts as `valueComputed` only when
+                // --computed alone would list it.
+                let asked = named && (filter.kinds.is_empty() || filter.kinds.contains(&change.kind));
+                let left_computed = asked && filter.without_computed && change.computed;
+                let wanted = asked && !left_computed;
                 if wanted && filter.limit.is_none_or(|l| listed < l) {
                     listed += 1;
                     kept.push(change);

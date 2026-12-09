@@ -16,7 +16,7 @@ Start broad, then narrow:
 1. `xldif compare BASE OTHER --format text` for an overview: the header line
    counts every change by kind, then each changed sheet lists its changes.
 2. `xldif compare BASE OTHER --sheet NAME --kind value,formula` (JSON) to
-   work with one sheet's figures. `--limit 0` lists everything; the default
+   work with one sheet's figures. `--limit 0` lists everything the options ask for; the default
    lists 500 changes and `omitted` counts the rest by sheet and kind.
 3. `xldif cells OTHER --sheet NAME --range B10:F30 --format text` to read the
    surroundings of a change.

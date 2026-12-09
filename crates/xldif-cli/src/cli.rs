@@ -123,7 +123,8 @@ pub enum Command {
 
 Reading the result:
   summary counts every change; `listed` and `omitted` say what the filters and
-  --limit left out, by sheet and kind. Each change has a stable id, a kind
+  --limit left out, by sheet and kind (valueComputed for values a formula
+  fills, which --computed lists). Each change has a stable id, a kind
   (value, formula, format, row, column, merge, comment, validation,
   conditional-format, hyperlink, sheet, name, theme, external-link), a status (changed, onlyBase, onlyOther, moved), base
   and other locations, and a numeric delta. A
@@ -165,7 +166,8 @@ Reading the result:
         /// such as results recalculated after an edit.
         #[arg(long)]
         computed: bool,
-        /// The most changes to list; 0 lists every change.
+        /// The most changes to list; 0 lists every change the other
+        /// options ask for.
         #[arg(long, default_value_t = 500)]
         limit: usize,
         /// Also list sheets with no changes.
