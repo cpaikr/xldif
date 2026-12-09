@@ -23,9 +23,9 @@ Start broad, then narrow:
    parts (their `_YYMMDD_HHMM` stamps when they have them). The report shows
    every change regardless of `--limit` and never replaces a compared
    workbook; `--force` replaces an existing file, so use it only for a
-   report this task wrote. Formatting sits behind a "Formats" filter in the
-   report, off unless `--formats` was given, and computed values behind a
-   "Formula results" filter, off at first.
+   report this task wrote. The report filters each kind of cell change:
+   "Inputs" and "Formulas" start on, "Calculated" (values a formula
+   recalculated) off, and "Formats" off unless `--formats` was given.
 
 Formatting is not compared unless asked: `formatsCompared` is false, and
 cell formats and row and column size or style changes are left out of the

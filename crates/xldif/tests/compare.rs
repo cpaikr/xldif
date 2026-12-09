@@ -456,7 +456,7 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     // The row that stands for the hidden ones carries their change, and its
     // place on the other side is empty.
     // It is near a change in every view, so "changes only" keeps it.
-    assert!(html.contains("<tr class=\"r ro chg x0 x1 x2 x3 fold\" data-i=\"1005\""));
+    assert!(html.contains("<tr class=\"r ro chg x fold\" data-i=\"1005\""));
     let fold = html.split("fold\" data-i=\"1005\" data-c=\"").nth(1).expect("the fold carries changes");
     let (ids, rest) = fold.split_once('"').unwrap();
     let changes = &listing.sheets.iter().find(|s| !s.changes.is_empty()).unwrap().changes;
@@ -548,7 +548,7 @@ fn the_report_holds_what_the_details_show_for_each_side() {
     for (pane, formula) in [(base, "=B1+B2"), (other, "=SUM(B1:B2)")] {
         assert!(pane.contains("<th class=\"ch\">A</th><th class=\"ch\">B</th>"), "column letters");
         let cell = format!(
-            "<th class=\"rn tk tx\">3</th><td class=\"\">Total</td><td class=\"kf num\" data-c=\"0\" data-a=\"B3\" title=\"{formula}\">300</td>"
+            "<th class=\"rn tk tx\">3</th><td class=\"\">Total</td><td class=\"kf h g8 num\" data-c=\"0\" data-a=\"B3\" title=\"{formula}\">300</td>"
         );
         assert!(pane.contains(&cell), "{formula} is not in its own pane");
     }
@@ -556,7 +556,7 @@ fn the_report_holds_what_the_details_show_for_each_side() {
 }
 
 #[test]
-fn the_report_hides_formula_results_until_asked() {
+fn the_report_shows_inputs_and_formulas_and_hides_calculated_values_until_asked() {
     // Cash is typed; Total and the other sheet's copy of it only recalculate.
     let book = |cash: &str, total: &str| {
         let (cash, total) = (["Cash", cash], ["Total", total]);
@@ -569,23 +569,25 @@ fn the_report_hides_formula_results_until_asked() {
     let c = compare("a", &b, "b", &o, CompareOptions::default());
     assert_eq!((c.summary.value_input, c.summary.value_computed), (1, 2));
     let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], false);
-    assert!(html.contains("<body class=\"only\">") && html.contains("id=\"resck\">"), "results start off");
-    assert!(html.contains("<span>1 value</span><span class=\"vw v2 v3\">2 formula results</span>"));
+    assert!(html.contains("<body class=\"only inp frm\">"), "inputs and formulas start on");
+    assert!(html.contains("id=\"inpck\" checked>") && html.contains("id=\"frmck\" checked>"));
+    assert!(html.contains("id=\"resck\">") && html.contains("id=\"fmtck\">"), "calculated values start off");
+    // Each count sits behind its filter.
+    assert!(html.contains("<span class=\"f4\">1 input value</span><span class=\"f2\">2 calculated values</span>"));
     assert!(html.contains("\"computed\":true"), "the script reads the flag from the changes");
     let (_, rest) = html.split_once("<div class=\"pane b\">").unwrap();
     let base = rest.split_once("<div class=\"pane o\">").unwrap().0;
-    // The typed value marks its row as a value; the result marks its row as
-    // a value only while results show, and its cell is inert without them.
-    assert!(base.contains("<th class=\"rn tk tv\">1</th>"));
+    // Each row's mark and cell name the filter that shows them: the typed
+    // value's Inputs (4), the result's Calculated (2).
+    assert!(base.contains("<th class=\"rn tk tv\">1</th><td class=\"\">Cash</td><td class=\"kv h g4 num\" data-c="));
     assert!(base.contains("<th class=\"rn tk tc\">3</th>"));
-    assert!(base.contains("<td class=\"kv kc h2 num\" data-c="));
+    assert!(base.contains("<td class=\"kv kc h g2 num\" data-c="));
     // A sheet with only results is clean without them, and says so.
-    assert!(html.contains("<a href=\"#\" class=\"c0 c1\" title=\"T\">"));
+    assert!(html.contains("<a href=\"#\" class=\"c\" data-t=\"2\" title=\"T\"><span>T</span><b><i class=\"n\">0</i>"));
     assert!(
-        html.contains(
-            "<p class=\"lone vw v0 v1\">This sheet's changes are all formula results; turn on Formula results"
-        )
+        html.contains("<p class=\"lone g2\">This sheet's changes are all calculated values; turn on Calculated to")
     );
+    assert!(html.contains("<span id=\"nsheets\" data-n=\"2\">1 sheet changed</span>"));
 }
 
 #[test]
