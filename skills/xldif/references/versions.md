@@ -17,8 +17,9 @@ deletes a file.
 3. When a version's verdict needs explaining, compare it with the version it
    was measured from: `xldif compare COMPARED_WITH FILE --format text`.
 
-A large workbook takes seconds to compare, so a folder of dozens of
-versions takes minutes; run it once and work from its output.
+A large workbook takes seconds to compare, so a folder of dozens of large
+versions can take ten minutes or more. Run it once in the background, save
+its output to a file, and work from that file.
 
 ## How versions are judged
 
@@ -44,17 +45,39 @@ The default of 200 edits suits a working model saved every few minutes:
 small saves fold into the next real revision. Lower it for small workbooks
 whose revisions are a handful of figures.
 
-## Before anything is deleted
+## Archiving old versions
 
-- Present the suggested removals with their stamps, edits, and the total
-  size, and let the user decide. Deleting workpapers is theirs to confirm,
-  file by file or as a list they approve.
-- Prefer the Recycle Bin or an archive folder over permanent deletion.
+When the user asks to archive, prune, or tidy old versions:
+
+1. Run `xldif series FOLDER --format text` once (see above) and keep its
+   output.
+2. Treat `remove` verdicts as archive candidates, not the final list. Exclude
+   and name:
+   - versions with a suffix (`_vReview`, `_vPTR`, `_vShare`, `_final`,
+     `_formatted`): a person named them, often as a milestone;
+   - versions the project's notes cite by stamp, such as a final version or
+     a result baseline: grep the project docs (`CLAUDE.md`, `AGENTS.md`,
+     memos) for each candidate's `YYMMDD_HHMM`;
+   - versions whose formats or objects changed a lot while `edits` stayed
+     low: a formatting pass may still matter.
+3. Present the counts (kept, candidates, excluded, size freed) and the
+   excluded files with the reason for each, and let the user decide.
+   Archiving workpapers is theirs to approve.
+4. On approval, move the candidates (never delete) to an `archive` subfolder
+   beside them, and write a manifest there (for example
+   `_archived_YYMMDD.txt`) listing every moved file. Recount after the
+   exclusions and report the number of files actually moved: count files,
+   not stamps, since two files can share one stamp.
+
+Leave `skipped` files (no stamp, such as `name - Copy.xlsx`) where they are.
+When the run warns `not_compared`, charts, pivots, or tables were not read,
+so a low `edits` count may miss changes to them; say so when proposing.
+
+## Other choices
+
 - Raise or lower `--min-edits` and rerun when the user wants fewer or more
   versions kept; each threshold gives its own chain of comparisons.
-- Point out versions with a suffix (`_review`, `_final`, `_formatted`) before
-  suggesting their removal: a person named them, often as a milestone.
-- Mention versions whose formats or objects changed a lot while `edits` stayed
-  low: a formatting pass may still matter to the user.
+- When the user wants files deleted rather than archived, prefer the
+  Recycle Bin over permanent deletion, and confirm the list first.
 - A version that is open in Excel (`open_in_another_program`) was judged as
   last saved; `--unsaved` reads it as Excel holds it now.
