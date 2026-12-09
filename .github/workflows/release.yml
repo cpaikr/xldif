@@ -60,8 +60,22 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           merge-multiple: true
+      # `xldif version --check` and the update advisory read this file
+      # through the latest-release download link
+      # (crates/xldif-cli/src/release_check.rs owns its shape).
+      - name: Write the release manifest
+        shell: bash
+        run: |
+          tag=$GITHUB_REF_NAME
+          for zip in xldif-*.zip; do
+            target=${zip#"xldif-$tag-"}
+            jq -n --arg target "${target%.zip}" --arg archive "$zip" '{target: $target, archive: $archive}'
+          done | jq -s --arg tag "$tag" '{version: ($tag | ltrimstr("v")), tag: $tag, targets: .}' > release-manifest.json
+          cat release-manifest.json
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes xldif-*.zip
+        # gh uploads every asset to a draft before publishing it, so a
+        # published manifest always has its archives beside it.
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes xldif-*.zip release-manifest.json

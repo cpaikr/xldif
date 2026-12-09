@@ -102,6 +102,14 @@ Every command prints one JSON object to stdout,
 1 on failure, and 2 on an invalid invocation. Help, `--version`, and
 `--format text` views are plain text.
 
+A successful JSON envelope from a release build may also carry
+`advisories` with an `update_available` notice when a newer release is
+published. To decide, xldif fetches the latest release's manifest from
+github.com within 1.5 seconds, once a day (an hour after a failed fetch), and caches the answer in
+`%LOCALAPPDATA%\xldif\cache` (`XLDIF_CACHE_DIR` overrides it); nothing
+about workbooks is sent. `xldif version --check` asks directly and says why
+when it cannot tell. Set `XLDIF_NO_UPDATE_CHECK=1` to turn checks off.
+
 Values are the results Excel last saved; xldif never recalculates. Warnings
 say when they may be stale.
 
