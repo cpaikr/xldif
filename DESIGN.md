@@ -245,11 +245,14 @@ Plain bordered buttons, like Excel's ribbon in its quietest form.
 - **Primary (Next):** bold label, graphite border and 1px graphite ledge.
 - **Checkbox control:** the same box as a button, native checkbox tinted
   graphite (Changes only).
-- **Filter group:** one such box led by a muted "Show", holding the
-  Formula results and Formats checkboxes split by a rule line. Both start
-  off (Formats on with `--formats`); a change they hide leaves its cell
-  plain, its tick gone, and its count out of the tally and tabs.
-- Each control carries its shortcut as a keycap (N, P, R, F, I).
+- **Filter group:** one such box led by a muted "Show", holding one
+  checkbox per kind of cell change, split by rule lines: Inputs (typed
+  values), Calculated (values a formula recalculated), Formulas, Formats.
+  Inputs and Formulas start on, Calculated off, Formats off unless
+  `--formats`; a change they hide leaves its cell plain, its tick gone,
+  and its count out of the tally and tabs. A row's tick takes the colour
+  of the first kind shown: value, formula, object, format.
+- Each control carries its shortcut as a keycap (N, P, V, C, X, F, I).
 
 ### Grid
 - **Headers:** header grey, muted, centered letters and right-aligned row

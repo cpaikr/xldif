@@ -499,18 +499,22 @@ fn formatting_is_compared_only_when_asked() {
     }
 
     // The report always holds formatting, behind a filter that starts off
-    // unless --formats asks for it; formula results start off too.
+    // unless --formats asks for it; calculated values start off too.
     let report = work.0.join("report.html");
     ok(&xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]), "compare");
     let html = std::fs::read_to_string(&report).unwrap();
-    assert!(html.contains("<body class=\"only\">") && html.contains("id=\"fmtck\">") && html.contains("id=\"resck\">"));
+    assert!(
+        html.contains("<body class=\"only inp frm\">")
+            && html.contains("id=\"fmtck\">")
+            && html.contains("id=\"resck\">")
+    );
     assert!(html.contains("\"fmt\":[0]") && html.contains("font.bold"), "formatting is in the report");
     ok(
         &xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--force", "--formats"]),
         "compare",
     );
     let html = std::fs::read_to_string(&report).unwrap();
-    assert!(html.contains("<body class=\"only fmt\">") && html.contains("id=\"fmtck\" checked>"));
+    assert!(html.contains("<body class=\"only inp frm fmt\">") && html.contains("id=\"fmtck\" checked>"));
 }
 
 #[test]

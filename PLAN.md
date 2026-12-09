@@ -474,12 +474,17 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     last mark they open the next sheet with changes at its first mark
     (going back, the previous one at its last), skipping unchanged
     sheets and wrapping at the ends.
-  - A "changes only" checkbox; a "Show" group of two filters, Formula
-    results (`R`) and Formats (`F`), both off at first (Formats on with
-    `--formats`), decided 2026-12-09: one edited input or formula
-    recalculates many cells, and the reviewer reads the edits first; and a
-    details toggle (`I`). A computed value is `Change::computed`, so the
-    report and the JSON agree on it.
+  - A "changes only" checkbox; a "Show" group of four filters, one per
+    kind of cell change: Inputs (`V`, typed values), Calculated (`C`,
+    values a formula recalculated), Formulas (`X`), and Formats (`F`).
+    Inputs and Formulas start on, Calculated off, Formats off unless
+    `--formats`, decided 2026-12-09: one edited input or formula
+    recalculates many cells, and the reviewer reads the edits first. Each
+    checkbox names one kind (a reader found "Formula results" beside
+    "Formats" unclear), and typed values have their own box so hiding
+    recalculation never hides a hardcoded edit. Rows, columns, and objects
+    always show. A details toggle (`I`). A computed value is
+    `Change::computed`, so the report and the JSON agree on it.
   - Sheet tabs along the bottom, as in Excel, each with its change count.
   - Two panes side by side, scrolling together, each named after its file.
   - Colour means a change kind or a side and nothing else: red for the

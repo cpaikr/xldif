@@ -38,10 +38,10 @@ CLI. See [PLAN.md](PLAN.md).
   and columns are always compared. `--format html -o FILE`
   writes the side-by-side report instead (it never replaces a compared
   workbook, and replaces another file only with `--force`). The report
-  always holds formatting behind a Formats filter (`F`), on at first only
-  with `--formats`, and value changes on cells a formula fills behind a
-  Formula results filter (`R`), off at first, so it opens on the edited
-  inputs and formulas.
+  has one filter per kind of cell change: Inputs (`V`) and Formulas (`X`)
+  on at first, Calculated (`C`, value changes on cells a formula fills)
+  off, so it opens on the edits themselves, and Formats (`F`) on only with
+  `--formats`.
 - `xldif cells BOOK --sheet NAME [--range A1:F40] [--limit N]` lists cells
   with a value or formula: address, type, stored value, formula text, the
   text the cell shows when its number format changes it (`display`), and

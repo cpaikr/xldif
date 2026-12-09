@@ -49,7 +49,7 @@ cannot disagree with the JSON.
 - Large workbooks must stay responsive (sheets are laid out lazily; large
   sheets draw only changed rows; see PLAN.md "HTML report").
 - Every function the report has today stays: next and previous change,
-  changes-only, the formula results and formats filters, sheet list with
+  changes-only, the input, calculated, formula, and format filters, sheet list with
   counts, details for the selected change with marked text differences,
   warnings, workbook-level changes. The page structure itself may change.
 - Confirmed reader preferences (2026-12-07): the grid must still read as
