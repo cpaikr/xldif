@@ -138,18 +138,19 @@ fn the_report_hides_formatting_until_asked() {
     let formatting = Variant { bold_total: true, widen_column: true, ..Variant::default() };
     let html = report(formatting, false);
     assert!(html.contains("<body class=\"only\">"));
-    // The sheet is clean without formatting; its cell and column are marked
-    // as formatting only, and no row is near a change.
-    assert!(html.contains("<a href=\"#\" class=\"clean0\" title=\"BS\"><span>BS</span>"), "sheet tabs");
-    assert!(html.contains("<i class=\"wf\">2</i><i class=\"nf\">0</i>"));
-    assert!(html.contains("km fo") && html.contains("class=\"ch fo\""));
-    assert!(html.contains(" ctx\"") && !html.contains(" ctx0"), "rows near formatting only");
-    assert!(html.contains("changes are all formatting"));
+    // The sheet is clean in the views without formats (0 and 2); its cell
+    // and column are marked as formatting only, and no row is near a change
+    // in those views.
+    assert!(html.contains("<a href=\"#\" class=\"c0 c2\" title=\"BS\"><span>BS</span>"), "sheet tabs");
+    assert!(html.contains("<i class=\"vw v0 v2\">0</i><i class=\"vw v1 v3\">2</i>"));
+    assert!(html.contains("km h1") && html.contains("class=\"ch h1\""));
+    assert!(html.contains(" x1 x3\"") && !html.contains(" x0"), "rows near formatting only");
+    assert!(html.contains("<p class=\"lone vw v0 v2\">This sheet's changes are all formatting; turn on Formats"));
     assert!(report(formatting, true).contains("<body class=\"only fmt\">"));
 
     // A note edited too: that row stays near a change either way.
     let html = report(Variant { edit_note: true, ..formatting }, false);
-    assert!(html.contains(" ctx ctx0") && !html.contains("changes are all formatting"));
+    assert!(html.contains(" x0 x1 x2 x3") && !html.contains("changes are all formatting"));
     assert!(html.contains("<a href=\"#\" title=\"BS\"><span>BS</span>"));
 }
 

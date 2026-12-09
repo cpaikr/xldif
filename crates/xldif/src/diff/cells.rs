@@ -245,9 +245,8 @@ pub(super) fn sheet_changes(
             if same {
                 continue;
             }
-            if is_computed(cell_b, &spilled_b, rb, cb) || is_computed(cell_o, &spilled_o, ro, co) {
-                computed += 1;
-            }
+            let is_result = is_computed(cell_b, &spilled_b, rb, cb) || is_computed(cell_o, &spilled_o, ro, co);
+            computed += usize::from(is_result);
             let status = match (value_bytes(vb, 0.0), value_bytes(vo, 0.0)) {
                 (None, _) => Status::OnlyOther,
                 (_, None) => Status::OnlyBase,
@@ -266,6 +265,7 @@ pub(super) fn sheet_changes(
                 base: Some(cell_location((rb, cb), vb, cell_b.map_or(0, |c| c.style), &formats.0)),
                 other: Some(cell_location((ro, co), vo, cell_o.map_or(0, |c| c.style), &formats.1)),
                 delta,
+                computed: is_result,
                 expected: None,
                 properties: Vec::new(),
             });
@@ -336,6 +336,7 @@ pub(super) fn fold_formula_edits(id: &str, mut edits: Vec<FormulaEdit>) -> Vec<C
             base: Some(Location { place: base, formula: first.base.clone(), ..Location::default() }),
             other: Some(Location { place: other, formula: first.other.clone(), ..Location::default() }),
             delta: None,
+            computed: false,
             expected: first.expected.clone(),
             properties: Vec::new(),
         });
@@ -365,6 +366,7 @@ pub(super) fn axis_change(id: &str, kind: Kind, status: Status, base: Option<u32
         base: loc(base),
         other: loc(other),
         delta: None,
+        computed: false,
         expected: None,
         properties: Vec::new(),
     }
@@ -380,6 +382,7 @@ pub(super) fn row_change(id: &str, status: Status, base: Option<u32>, other: Opt
         base: loc(base),
         other: loc(other),
         delta: None,
+        computed: false,
         expected: None,
         properties: Vec::new(),
     }

@@ -153,7 +153,7 @@ and a deep ink.
 - **Ochre** (mov / mov-ink): moved rows and columns.
 - **Formula Violet** (fx): formula changes, as a 2px inset ring on the cell.
 - **Blue Slate** (fmt): formatting changes, as a 1px dashed outline inset
-  3px; visible only while the formats toggle is on.
+  3px; visible only while the Formats filter is on.
 - **Object Teal** (obj): comments, validation, conditional formatting, links
   and other workbook objects, as a 1px inset ring.
 
@@ -240,11 +240,16 @@ kind.
 Plain bordered buttons, like Excel's ribbon in its quietest form.
 - **Shape:** 5px corners, 28px tall, 1px line border, paper fill.
 - **Hover:** border darkens to line strong, fill warms slightly.
-- **Pressed toggle:** header-grey fill, inset shade, `aria-pressed`.
+- **Pressed toggle:** header-grey fill, inset shade, `aria-pressed`
+  (Details).
 - **Primary (Next):** bold label, graphite border and 1px graphite ledge.
 - **Checkbox control:** the same box as a button, native checkbox tinted
-  graphite.
-- Each control carries its shortcut as a keycap (N, P, F, I).
+  graphite (Changes only).
+- **Filter group:** one such box led by a muted "Show", holding the
+  Formula results and Formats checkboxes split by a rule line. Both start
+  off (Formats on with `--formats`); a change they hide leaves its cell
+  plain, its tick gone, and its count out of the tally and tabs.
+- Each control carries its shortcut as a keycap (N, P, R, F, I).
 
 ### Grid
 - **Headers:** header grey, muted, centered letters and right-aligned row

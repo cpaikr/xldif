@@ -77,6 +77,7 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
         base: b.and_then(|i| loc(&base[i])),
         other: o.and_then(|j| loc(&other[j])),
         delta: None,
+        computed: false,
         expected: None,
         properties: match (b, o) {
             (Some(i), Some(j)) => {

@@ -455,6 +455,8 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     assert!(html.contains("This sheet has no changes."));
     // The row that stands for the hidden ones carries their change, and its
     // place on the other side is empty.
+    // It is near a change in every view, so "changes only" keeps it.
+    assert!(html.contains("<tr class=\"r ro chg x0 x1 x2 x3 fold\" data-i=\"1005\""));
     let fold = html.split("fold\" data-i=\"1005\" data-c=\"").nth(1).expect("the fold carries changes");
     let (ids, rest) = fold.split_once('"').unwrap();
     let changes = &listing.sheets.iter().find(|s| !s.changes.is_empty()).unwrap().changes;
@@ -551,6 +553,39 @@ fn the_report_holds_what_the_details_show_for_each_side() {
         assert!(pane.contains(&cell), "{formula} is not in its own pane");
     }
     assert!(!base.contains("=SUM(B1:B2)") && !other.split("</table>").next().unwrap().contains("=B1+B2"));
+}
+
+#[test]
+fn the_report_hides_formula_results_until_asked() {
+    // Cash is typed; Total and the other sheet's copy of it only recalculate.
+    let book = |cash: &str, total: &str| {
+        let (cash, total) = (["Cash", cash], ["Total", total]);
+        let copy = ["Copy", if cash[1] == "100" { "=S!B3|300" } else { "=S!B3|350" }];
+        let s: Vec<&[&str]> = vec![&cash, &["Debt", "200"], &total];
+        let t: Vec<&[&str]> = vec![&copy];
+        read_bytes(grid_book(&[("S", &s), ("T", &t)])).unwrap()
+    };
+    let (b, o) = (book("100", "=B1+B2|300"), book("150", "=B1+B2|350"));
+    let c = compare("a", &b, "b", &o, CompareOptions::default());
+    assert_eq!((c.summary.value_input, c.summary.value_computed), (1, 2));
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], false);
+    assert!(html.contains("<body class=\"only\">") && html.contains("id=\"resck\">"), "results start off");
+    assert!(html.contains("<span>1 value</span><span class=\"vw v2 v3\">2 formula results</span>"));
+    assert!(html.contains("\"computed\":true"), "the script reads the flag from the changes");
+    let (_, rest) = html.split_once("<div class=\"pane b\">").unwrap();
+    let base = rest.split_once("<div class=\"pane o\">").unwrap().0;
+    // The typed value marks its row as a value; the result marks its row as
+    // a value only while results show, and its cell is inert without them.
+    assert!(base.contains("<th class=\"rn tk tv\">1</th>"));
+    assert!(base.contains("<th class=\"rn tk tc\">3</th>"));
+    assert!(base.contains("<td class=\"kv kc h2 num\" data-c="));
+    // A sheet with only results is clean without them, and says so.
+    assert!(html.contains("<a href=\"#\" class=\"c0 c1\" title=\"T\">"));
+    assert!(
+        html.contains(
+            "<p class=\"lone vw v0 v1\">This sheet's changes are all formula results; turn on Formula results"
+        )
+    );
 }
 
 #[test]
