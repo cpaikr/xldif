@@ -265,6 +265,23 @@ fn reading_failures_have_stable_codes() {
     assert!(env["error"]["hint"].is_string());
 }
 
+/// A workbook's path need not be valid Unicode (Unix allows any bytes but
+/// `/` and NUL in a name).
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_unicode_is_read() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let work = Work::new();
+    let book = work.basic();
+    let odd = work.0.join(std::ffi::OsStr::from_bytes(b"book-\xFF.xlsx"));
+    std::fs::rename(&book, &odd).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_xldif")).arg("inspect").arg(&odd).output().unwrap();
+    let run =
+        Run { code: out.status.code().unwrap(), stdout: String::from_utf8(out.stdout).unwrap(), stderr: String::new() };
+    assert!(out.stderr.is_empty());
+    ok(&run, "inspect");
+}
+
 #[test]
 fn cells_text_escapes_and_always_prints_a_document() {
     let work = Work::new();

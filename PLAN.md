@@ -297,9 +297,11 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
    so an inserted column cannot break row matching.
 4. **Matching each axis.** Two items are the same row or column to the
    degree their similarity says (bigram label likeness averaged with token
-   Jaccard). An alignment is the set of pairs, never crossing, with the
-   greatest total similarity; a pair below 0.5 is never made. Two steps
-   find it without comparing every item with every other:
+   Jaccard). Within each gap between anchors, the pairs chosen never
+   cross and have the greatest total similarity: the optimum given the
+   anchors, not over every possible pairing. A pair below 0.5 is made only
+   by position (below). Two steps find it without comparing every item
+   with every other:
    - **Anchors.** Items whose whole content (label plus tokens) occurs once
      on each side of a region are candidates to pair, and so are items
      whose label does: a statement line keeps its name while its figures
@@ -327,7 +329,8 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
      either side of an edge differ as tokens; their row then pairs on the
      rest of its content.
 5. **Moves.** Unpaired items with the same key and the same tokens, unique
-   on each side, are moves (`rowMoves`, `colMoves`).
+   on each side, are moves (`rowMoves`, `colMoves`). A row with a label
+   and nothing else (a heading) can move too; one with neither cannot.
 6. **Determinism and symmetry.** Hashes are fixed (FNV-1a) and every tie
    breaks by index, never by hash order. Ties broken by index would depend
    on which file is the base, so each sheet pair is aligned in a fixed
