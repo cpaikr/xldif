@@ -576,6 +576,11 @@ darty's upgrade without its installers and receipts.
     through, the added parts after them. Otherwise the base's side sits
     under the base pane and the other's under the other pane, each
     coloured whole. The grid marks the cell, not parts of its text.
+    Outside formulas a number with its separators is one word and counts
+    as one unit, so `18,400원 → 17,250원` is marked whole and a label
+    whose figure alone changed (`성장률 4.5% → 4.7%`) reads as one line;
+    in a formula a comma is an argument separator, so `A1,100` stays
+    split (2026-12-14, from pptdif).
   - Cell text uses the display string; fonts and fills are drawn lightly.
 - **Size:** the report draws what changed, so that a workbook of large
   sheets still opens and responds in a browser. Drawing every sheet whole
