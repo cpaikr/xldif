@@ -17,15 +17,15 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       TARGET: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Set up Rust 1.88
+      - name: Set up Rust 1.89
         shell: bash
-        run: rustup toolchain install 1.88.0 --profile minimal --target "$TARGET"
+        run: rustup toolchain install 1.89.0 --profile minimal --target "$TARGET"
       - name: Tag matches the workspace version
         shell: bash
         run: |
@@ -34,6 +34,11 @@ jobs:
       - name: Build
         shell: bash
         run: cargo build --release --locked --target "$TARGET" -p xldif-cli
+        # Marks the executable as a release archive build, the only kind
+        # `xldif upgrade` replaces (crates/xldif-cli/src/upgrade.rs);
+        # source builds update through cargo.
+        env:
+          XLDIF_ARCHIVE_TARGET: ${{ env.TARGET }}
       - name: Smoke test
         shell: bash
         run: ./target/$TARGET/release/xldif.exe --version
@@ -60,22 +65,30 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           merge-multiple: true
-      # `xldif version --check` and the update advisory read this file
-      # through the latest-release download link
-      # (crates/xldif-cli/src/release_check.rs owns its shape).
       - name: Write the release manifest
         shell: bash
+        # xldif's update check and `xldif upgrade` read this through GitHub's
+        # latest-release link (crates/xldif-cli/src/release_check.rs owns its
+        # shape): the version, its tag, the source revision, and one entry
+        # per archive, named by its Rust target triple, with the SHA-256
+        # `xldif upgrade` verifies before it installs the archive.
         run: |
-          tag=$GITHUB_REF_NAME
-          for zip in xldif-*.zip; do
-            target=${zip#"xldif-$tag-"}
-            jq -n --arg target "${target%.zip}" --arg archive "$zip" '{target: $target, archive: $archive}'
-          done | jq -s --arg tag "$tag" '{version: ($tag | ltrimstr("v")), tag: $tag, targets: .}' > release-manifest.json
-          cat release-manifest.json
+          for archive in xldif-*.zip; do
+            target=${archive#"xldif-$GITHUB_REF_NAME-"}
+            sha256=$(sha256sum "$archive" | cut -d' ' -f1)
+            jq -n --arg target "${target%.zip}" --arg archive "$archive" --arg sha256 "$sha256" \
+              '{$target, $archive, $sha256}'
+          done > targets.jsonl
+          jq -s --arg version "${GITHUB_REF_NAME#v}" --arg tag "$GITHUB_REF_NAME" --arg rev "$GITHUB_SHA" \
+            '{$version, $tag, sourceRevision: $rev, targets: .}' targets.jsonl > release-manifest.json
+          jq . release-manifest.json
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        # gh uploads every asset to a draft before publishing it, so a
-        # published manifest always has its archives beside it.
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes xldif-*.zip release-manifest.json
+        # A draft first, published once every asset is attached, so the
+        # latest release never lacks its manifest or an archive it lists.
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes \
+            xldif-*.zip release-manifest.json
+          gh release edit "$GITHUB_REF_NAME" --draft=false

@@ -32,11 +32,15 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 "version": crate::VERSION,
                 "contract": crate::envelope::CONTRACT_VERSION,
                 "target": crate::release_check::TARGET,
+                "installation": crate::upgrade::installation(),
             });
             if check {
                 result["release"] = json(&crate::release_check::explicit_check());
             }
             Ok(Output::Json { result, warnings: Vec::new() })
+        }
+        Command::Upgrade { check } => {
+            Ok(Output::Json { result: json(&crate::upgrade::run(check)?), warnings: Vec::new() })
         }
         Command::Inspect { book, format } => {
             let wb = crate::excel::read(&book, unsaved)?;

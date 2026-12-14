@@ -62,6 +62,13 @@ CLI. See [PLAN.md](PLAN.md).
 
 All accept `--format text`. Run `xldif <command> --help` for details.
 
+- `xldif version [--check]` reports this executable's version and how it
+  was installed; with `--check`, how it compares with the latest release.
+- `xldif upgrade [--check]` replaces a release archive's `xldif.exe` with
+  the latest release, after checking its SHA-256 and version. A build from
+  source fails with `unmanaged_installation`; update it with cargo. See
+  [installation](skills/xldif/references/installation.md#updating).
+
 Excel, where installed (Windows), is used for two things, each reported in a
 warning:
 
@@ -114,6 +121,17 @@ when it cannot tell. Set `XLDIF_NO_UPDATE_CHECK=1` to turn checks off.
 
 Values are the results Excel last saved; xldif never recalculates. Warnings
 say when they may be stale.
+
+## Demo report
+
+```bash
+cargo run -p xldif-fixtures --example write_demo -- target/demo
+cargo run -p xldif-cli -- compare target/demo/demo-v1.xlsx target/demo/demo-v2.xlsx --format html -o target/demo/report.html
+```
+
+writes a report on an invented pair of workbooks. The `demo-report` entry
+in `.claude/launch.json` serves `target/demo` on `127.0.0.1:8765`, so the
+Claude desktop app's browser can open `report.html`.
 
 ## Checks
 

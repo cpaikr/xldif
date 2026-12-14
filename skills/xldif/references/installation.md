@@ -12,7 +12,7 @@ platforms, build from source.
 
 ## From source
 
-With a Rust toolchain (1.88 or later):
+With a Rust toolchain (1.89 or later):
 
 ```bash
 cargo install --locked --git https://github.com/cpaikr/xldif xldif-cli
@@ -30,9 +30,25 @@ and use `target/release/xldif` (`xldif.exe` on Windows).
 
 A release build adds an `advisories` entry with code `update_available` to
 a successful command's JSON when a newer release is published; its message
-names the archive to download. Replace `xldif.exe` with the one inside, or
-rebuild from source. `xldif version --check` checks on request.
-`XLDIF_NO_UPDATE_CHECK=1` turns checks off.
+says how to update this build. `xldif version --check` checks on request,
+and its `installation` says how xldif was installed.
+
+- From a release archive (`installation: release_archive`): run
+  `xldif upgrade`. It downloads the newer archive, verifies its SHA-256
+  and version, and replaces `xldif.exe` in place; `xldif upgrade --check`
+  only reports what it would do. v0.1.0 has no `upgrade` command: download
+  the archive and replace `xldif.exe` once by hand.
+- From source (`installation: source`): rerun the `cargo install` command
+  above with `--force --tag v<version>`. `xldif upgrade` refuses with
+  `unmanaged_installation`.
+
+xldif never updates itself without `xldif upgrade`. If an upgrade fails,
+its `error.message` says whether the installation was left unchanged, and
+`upgrade_recovery_required` names the one rename that restores it. If an
+upgrade was killed and `xldif.exe` is missing, rename the
+`.xldif-old-<pid>.exe` beside it back to `xldif.exe`.
+`XLDIF_NO_UPDATE_CHECK=1` turns checks off; it does not affect
+`xldif upgrade`, which asks GitHub only when run.
 
 ## After installing
 
