@@ -130,6 +130,10 @@ struct LatestRelease {
 #[serde(rename_all = "camelCase")]
 struct CacheRecord {
     target: Option<String>,
+    /// The release origin a debug build was pointed at, absent for GitHub:
+    /// a test origin's evidence must not answer for the real one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
     evidence: Option<Evidence>,
     last_failure_at: Option<i64>,
 }
@@ -161,6 +165,8 @@ enum Mode {
 struct Settings {
     disabled: Option<String>,
     manifest_url: String,
+    /// A debug build's test origin, recorded with the evidence it produced.
+    origin: Option<String>,
     cache_directory: Result<PathBuf, String>,
 }
 
@@ -168,6 +174,7 @@ impl Settings {
     fn from_environment(mode: Mode) -> Self {
         let opted_out = std::env::var_os(OPT_OUT).is_some_and(|v| !v.is_empty() && v != "0");
         let origin = release_origin(mode);
+        let test_origin = origin.as_deref().filter(|o| *o != RELEASE_ORIGIN).map(str::to_owned);
         let disabled = if opted_out {
             Some(format!("release checks are disabled by {OPT_OUT}"))
         } else {
@@ -176,6 +183,7 @@ impl Settings {
         Self {
             disabled,
             manifest_url: format!("{}{LATEST_MANIFEST_PATH}", origin.unwrap_or_default()),
+            origin: test_origin,
             cache_directory: cache_directory(),
         }
     }
@@ -224,10 +232,25 @@ fn unix_now() -> i64 {
 }
 
 /// The advisory to attach to a successful command's envelope, if any.
-pub fn incidental_advisory() -> Option<Value> {
+/// `files` are the files the command read or wrote: when one of them is the
+/// cache file (a cache directory override pointed at the user's files), the
+/// check stays away rather than replace it.
+pub fn incidental_advisory(files: &[PathBuf]) -> Option<Value> {
     let settings = Settings::from_environment(Mode::Incidental);
     if settings.disabled.is_some() {
         return None;
+    }
+    if let Ok(directory) = &settings.cache_directory {
+        let cache = directory.join(CACHE_FILE);
+        // Comparing identities opens the cache, so only a regular file is
+        // compared; `load` reports anything else without opening it.
+        let regular = std::fs::metadata(&cache).is_ok_and(|metadata| metadata.is_file());
+        if files
+            .iter()
+            .any(|file| file == &cache || (regular && same_file::is_same_file(file, &cache).unwrap_or(false)))
+        {
+            return None;
+        }
     }
     run_check(&settings, Mode::Incidental, unix_now()).advisory()
 }
@@ -251,7 +274,7 @@ fn run_check(settings: &Settings, mode: Mode, now: i64) -> ReleaseCheck {
     };
     let mut record = directory
         .map(|directory| {
-            load(directory).unwrap_or_else(|problem| {
+            load(directory, settings.origin.as_deref()).unwrap_or_else(|problem| {
                 problems.push(problem);
                 CacheRecord::default()
             })
@@ -267,13 +290,14 @@ fn run_check(settings: &Settings, mode: Mode, now: i64) -> ReleaseCheck {
         // request.
         let attempt = CacheRecord {
             target: TARGET.map(str::to_owned),
+            origin: settings.origin.clone(),
             evidence: record.evidence.clone(),
             last_failure_at: Some(now),
         };
         let persisted = directory.is_some_and(|d| save(d, &attempt).map_err(|p| problems.push(p)).is_ok());
         if persisted || mode == Mode::Explicit {
             record = attempt;
-            refresh(&settings.manifest_url, directory.filter(|_| persisted), &mut record, &mut problems, now);
+            refresh(settings, directory.filter(|_| persisted), &mut record, &mut problems, now);
         }
     }
     // Report by the clock after any fetch: evidence another process saved
@@ -282,13 +306,13 @@ fn run_check(settings: &Settings, mode: Mode, now: i64) -> ReleaseCheck {
 }
 
 fn refresh(
-    manifest_url: &str,
+    settings: &Settings,
     directory: Option<&Path>,
     record: &mut CacheRecord,
     problems: &mut Vec<String>,
     now: i64,
 ) {
-    match fetch_within_budget(manifest_url, now) {
+    match fetch_within_budget(&settings.manifest_url, now) {
         Ok(evidence) => {
             record.evidence = Some(evidence);
             record.last_failure_at = None;
@@ -301,7 +325,7 @@ fn refresh(
             // by `now`, which would take it for a time in the future.
             let after = now.max(unix_now());
             if let Some(directory) = directory
-                && let Ok(current) = load(directory)
+                && let Ok(current) = load(directory, settings.origin.as_deref())
                 && current.evidence.as_ref().is_some_and(|e| within(e.observed_at, after, REFRESH_INTERVAL_SECONDS))
             {
                 *record = current;
@@ -467,8 +491,12 @@ fn assess(manifest: &Manifest, target: Option<&str>) -> Result<LatestRelease, St
 }
 
 /// An unreadable or corrupt cache is reported and treated as absent.
-fn load(directory: &Path) -> Result<CacheRecord, String> {
+fn load(directory: &Path, origin: Option<&str>) -> Result<CacheRecord, String> {
     let path = directory.join(CACHE_FILE);
+    // Only a regular file is read: opening a named pipe would block.
+    if std::fs::metadata(&path).is_ok_and(|metadata| !metadata.is_file()) {
+        return Err(format!("ignored the release check cache {}: it is not a regular file", path.display()));
+    }
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(CacheRecord::default()),
@@ -476,8 +504,13 @@ fn load(directory: &Path) -> Result<CacheRecord, String> {
     };
     let record: CacheRecord = serde_json::from_slice(&bytes)
         .map_err(|_| format!("ignored a corrupt release check cache {}; it will be replaced", path.display()))?;
-    // Evidence assessed for another target says nothing about this one.
-    Ok(if record.target.as_deref() == TARGET { record } else { CacheRecord::default() })
+    // Evidence assessed for another target or origin says nothing about this
+    // one.
+    Ok(if record.target.as_deref() == TARGET && record.origin.as_deref() == origin {
+        record
+    } else {
+        CacheRecord::default()
+    })
 }
 
 /// Atomic replace: concurrent processes may refresh redundantly but never
@@ -552,7 +585,7 @@ mod tests {
                     archive_url: Some("https://example.invalid/a.zip".to_owned()),
                 }),
             }),
-            last_failure_at: None,
+            ..CacheRecord::default()
         }
     }
 
@@ -616,23 +649,25 @@ mod tests {
             disabled: None,
             // Not a URL: the fetch fails at once.
             manifest_url: "http://[::1".to_owned(),
+            origin: None,
             cache_directory: Ok(directory.clone()),
         };
         let check = run_check(&settings, Mode::Explicit, started);
         assert_eq!(check.freshness, Freshness::Fresh);
         assert_eq!(check.latest_version, Version::parse("1.2.3"));
         assert!(check.age_seconds.is_some_and(|age| age >= 5));
-        assert_eq!(load(&directory).unwrap().evidence, saved.evidence);
+        assert_eq!(load(&directory, None).unwrap().evidence, saved.evidence);
 
         // `refresh` itself: this process loaded no evidence and recorded its
         // attempt; the other process's save lands while the fetch runs.
-        let attempt = CacheRecord { target: TARGET.map(str::to_owned), evidence: None, last_failure_at: Some(started) };
+        let attempt =
+            CacheRecord { target: TARGET.map(str::to_owned), last_failure_at: Some(started), ..CacheRecord::default() };
         save(&directory, &saved).unwrap();
         let (mut record, mut problems) = (attempt, Vec::new());
-        refresh(&settings.manifest_url, Some(&directory), &mut record, &mut problems, started);
+        refresh(&settings, Some(&directory), &mut record, &mut problems, started);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(record.evidence, saved.evidence);
-        assert_eq!(load(&directory).unwrap(), saved, "the failure did not overwrite it");
+        assert_eq!(load(&directory, None).unwrap(), saved, "the failure did not overwrite it");
         assert_eq!(report(Some(&record), started.max(unix_now()), problems).freshness, Freshness::Fresh);
         std::fs::remove_dir_all(&directory).unwrap();
     }
@@ -641,12 +676,32 @@ mod tests {
     fn a_corrupt_cache_is_a_problem_and_saves_round_trip() {
         let directory = std::env::temp_dir().join(format!("xldif-release-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        assert_eq!(load(&directory).unwrap(), CacheRecord::default());
+        assert_eq!(load(&directory, None).unwrap(), CacheRecord::default());
         let saved = record(42, Some("1.2.3"));
         save(&directory, &saved).unwrap();
-        assert_eq!(load(&directory).unwrap(), saved);
+        assert_eq!(load(&directory, None).unwrap(), saved);
         std::fs::write(directory.join(CACHE_FILE), b"{not json").unwrap();
-        assert!(load(&directory).unwrap_err().contains("corrupt"));
+        assert!(load(&directory, None).unwrap_err().contains("corrupt"));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn evidence_from_a_test_origin_does_not_answer_for_github() {
+        let directory = std::env::temp_dir().join(format!("xldif-release-origin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let saved = CacheRecord { origin: Some("http://127.0.0.1:1".to_owned()), ..record(42, Some("1.2.3")) };
+        save(&directory, &saved).unwrap();
+        assert_eq!(load(&directory, Some("http://127.0.0.1:1")).unwrap(), saved);
+        assert_eq!(load(&directory, None).unwrap(), CacheRecord::default());
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_cache_that_is_not_a_regular_file_is_not_read() {
+        let directory = std::env::temp_dir().join(format!("xldif-release-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join(CACHE_FILE)).unwrap();
+        assert!(load(&directory, None).unwrap_err().contains("not a regular file"));
         std::fs::remove_dir_all(&directory).unwrap();
     }
 }

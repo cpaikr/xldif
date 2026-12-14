@@ -73,6 +73,18 @@ fn guarded<T>(run: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
     })
 }
 
+/// The files a command reads or writes, so the update check never replaces
+/// one of them with its cache.
+fn command_files(command: &cli::Command) -> Vec<std::path::PathBuf> {
+    match command {
+        cli::Command::Inspect { book, .. } | cli::Command::Cells { book, .. } => vec![book.clone()],
+        cli::Command::Compare { base, other, output, .. } => {
+            [Some(base), Some(other), output.as_ref()].into_iter().flatten().cloned().collect()
+        }
+        cli::Command::Series { .. } | cli::Command::Version { .. } => Vec::new(),
+    }
+}
+
 fn main() -> ExitCode {
     // Paths stay OS strings: a workbook's name need not be valid Unicode.
     // The lossy form only names the command in messages; an argument that
@@ -102,6 +114,7 @@ fn main() -> ExitCode {
         }
     };
     let name = cli.command.name();
+    let files = command_files(&cli.command);
     match guarded(|| commands::run(cli.command, cli.unsaved)) {
         Ok(commands::Output::Text(text)) => finish(&text, ExitCode::SUCCESS),
         Ok(commands::Output::Json { result, warnings }) => {
@@ -111,7 +124,7 @@ fn main() -> ExitCode {
             let advisories = if name == "version" {
                 Vec::new()
             } else {
-                guarded(|| Ok(release_check::incidental_advisory())).ok().flatten().into_iter().collect()
+                guarded(|| Ok(release_check::incidental_advisory(&files))).ok().flatten().into_iter().collect()
             };
             let envelope = Envelope::success(name, result, &warnings).with_advisories(advisories);
             finish(&envelope.render(cli.pretty), ExitCode::SUCCESS)

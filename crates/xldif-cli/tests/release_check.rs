@@ -222,3 +222,50 @@ fn failures_text_views_and_development_builds_do_not_check() {
     assert!(env.get("advisories").is_none());
     assert!(!work.cache().exists());
 }
+
+#[test]
+fn a_workbook_at_the_cache_path_is_left_alone() {
+    let server = Server::manifest("999.0.0");
+    let work = Work::new("cache-is-input");
+    // A cache directory override pointed at the user's own files.
+    let cache = work.cache().join("release-check-v1.json");
+    std::fs::create_dir_all(work.cache()).unwrap();
+    std::fs::copy(work.book(), &cache).unwrap();
+    let before = std::fs::read(&cache).unwrap();
+    let (code, env) = work.run(Some(&server.origin), &[], &["inspect", cache.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert!(env.get("advisories").is_none());
+    assert_eq!(std::fs::read(&cache).unwrap(), before);
+    assert_eq!(server.hits(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_in_place_of_the_cache_does_not_block() {
+    let server = Server::manifest("999.0.0");
+    let work = Work::new("fifo");
+    let cache = work.cache().join("release-check-v1.json");
+    std::fs::create_dir_all(work.cache()).unwrap();
+    assert!(Command::new("mkfifo").arg(&cache).status().unwrap().success());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_xldif"))
+        .args(["version", "--check"])
+        .env("XLDIF_CACHE_DIR", work.cache())
+        .env("XLDIF_RELEASE_ORIGIN", &server.origin)
+        .env_remove("XLDIF_NO_UPDATE_CHECK")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed() > std::time::Duration::from_secs(20) {
+            child.kill().unwrap();
+            panic!("the check blocked on the cache");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let out = child.wait_with_output().unwrap();
+    let env: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let release = &env["result"]["release"];
+    assert!(release["problems"][0].as_str().unwrap().contains("not a regular file"), "{release}");
+    assert_eq!(release["comparison"], "newer");
+}
