@@ -122,6 +122,17 @@ when it cannot tell. Set `XLDIF_NO_UPDATE_CHECK=1` to turn checks off.
 Values are the results Excel last saved; xldif never recalculates. Warnings
 say when they may be stale.
 
+## Demo report
+
+```bash
+cargo run -p xldif-fixtures --example write_demo -- target/demo
+cargo run -p xldif-cli -- compare target/demo/demo-v1.xlsx target/demo/demo-v2.xlsx --format html -o target/demo/report.html
+```
+
+writes a report on an invented pair of workbooks. The `demo-report` entry
+in `.claude/launch.json` serves `target/demo` on `127.0.0.1:8765`, so the
+Claude desktop app's browser can open `report.html`.
+
 ## Checks
 
 ```bash
