@@ -191,6 +191,14 @@ Commands:
   sheets (order, visibility, used range, cell, formula, and comment counts),
   defined names, calculation settings, date system, the files external
   links name, and reader warnings.
+- `xldif cells BOOK [--sheet NAME] [--range A1:F40] [--limit N (default
+  1000)]` lists cells with content and what each shows, with its number
+  format code and whether its row or column is hidden. Without `--sheet` it
+  lists every worksheet in one read (`result.sheets`, hidden ones included,
+  chartsheets left out); `--range` applies to each sheet and `--limit` to
+  the total, with `omitted` per sheet. Decided 2026-12-14 (issue #35): an
+  agent looking up figures across a workbook otherwise read it once per
+  sheet, and inferred percentages from `display`.
 - `xldif compare BASE OTHER [--format json|text|html] [-o FILE] [--sheet NAME]
   [--kind KIND,...] [--formats] [--computed] [--limit N (default 500)] [--all]
   [--tolerance X] [--align content|position] [--force]`

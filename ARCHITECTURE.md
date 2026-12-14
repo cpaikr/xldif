@@ -156,6 +156,14 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   listed in [PLAN.md](PLAN.md#upgrade)); 2 is an invalid invocation
   (`invalid_invocation`). A stdout write that fails for another reason than
   a closed pipe exits 1.
+- `cells` has two result shapes. With `--sheet`, `{sheet, range, cells,
+  omitted}`. Without it, `{range, sheets: [{sheet, visibility, cells,
+  omitted}], omitted}`: every worksheet in workbook order (chartsheets and
+  other sheets without cells are left out), `--limit` counted over the
+  total, and the top-level `omitted` the sum of each sheet's. Each cell may
+  carry `numberFormat` (the code `display` follows, absent for General;
+  for a built-in id without a code in the file, the code xldif renders it
+  with) and `hiddenRow` / `hiddenColumn` (only when true).
 - Bare `xldif` prints exactly `xldif --help`.
 - `metadata` is `{tool: "xldif", version, contract}`.
 - A success may add `advisories`, notices about xldif itself kept apart

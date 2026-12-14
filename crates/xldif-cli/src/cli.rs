@@ -191,21 +191,32 @@ Reading the result:
         force: bool,
     },
     /// Cells with a value or formula, row by row: address, type, stored
-    /// value, and formula text.
+    /// value, what the cell shows, number format, formula text, and whether
+    /// its row or column is hidden. Without --sheet, every worksheet.
     #[command(after_help = "\
 Examples:
+  xldif cells book.xlsx --limit 0                  every cell of every worksheet
   xldif cells book.xlsx --sheet BS
   xldif cells book.xlsx --sheet BS --range B10:F30 --format text
-  xldif cells book.xlsx --sheet BS --limit 0      every cell
+  xldif cells book.xlsx --range A1:F40             that range on every worksheet
 
-A shared formula shows, on every cell that shares it, the formula as that
-cell reads it (formulaKind \"shared\"); formulaRange appears on the anchor.")]
+Without --sheet, result.sheets lists every worksheet in workbook order, hidden
+ones included, each with its visibility, cells, and omitted; chartsheets hold
+no cells and are left out. --limit caps the total across sheets, filled in
+workbook order; each sheet's omitted counts its cells not listed, and
+result.omitted the sum. With --sheet, result is that sheet's cells and
+omitted.
+
+numberFormat is the format code display follows (absent for General);
+hiddenRow and hiddenColumn appear only when true. A shared formula shows, on
+every cell that shares it, the formula as that cell reads it (formulaKind
+\"shared\"); formulaRange appears on the anchor.")]
     Cells {
         /// The workbook (.xlsx or .xlsm).
         book: PathBuf,
-        /// The sheet's exact name.
+        /// Only the sheet with this exact name; every worksheet when absent.
         #[arg(long)]
-        sheet: String,
+        sheet: Option<String>,
         /// Only cells inside this range, such as A1:F40 or B5.
         #[arg(long)]
         range: Option<String>,

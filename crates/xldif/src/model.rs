@@ -159,6 +159,13 @@ pub struct LineProps {
     pub style: Option<u32>,
 }
 
+/// The record covering `n`: the reader leaves records sorted and disjoint,
+/// so it is the last one starting at or before `n`, if it reaches `n`.
+pub fn line_at(records: &[LineProps], n: u32) -> Option<&LineProps> {
+    let k = records.partition_point(|l| l.index <= n);
+    k.checked_sub(1).map(|k| &records[k]).filter(|l| l.last >= n)
+}
+
 /// A note or threaded comment on one cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {

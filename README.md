@@ -44,11 +44,15 @@ CLI. See [PLAN.md](PLAN.md).
   on at first, Calculated (`C`, value changes on cells a formula fills)
   off, so it opens on the edits themselves, and Formats (`F`) on only with
   `--formats`.
-- `xldif cells BOOK --sheet NAME [--range A1:F40] [--limit N]` lists cells
+- `xldif cells BOOK [--sheet NAME] [--range A1:F40] [--limit N]` lists cells
   with a value or formula: address, type, stored value, formula text, the
-  text the cell shows when its number format changes it (`display`), and
-  date-formatted numbers as ISO dates (`date`). Value changes in `compare`
-  carry the same two fields.
+  text the cell shows when its number format changes it (`display`),
+  date-formatted numbers as ISO dates (`date`), the number format code
+  (`numberFormat`, absent for General), and `hiddenRow` / `hiddenColumn`
+  when the cell's row or column is hidden. Value changes in `compare` carry
+  `display` and `date` too. Without `--sheet` it lists every worksheet,
+  hidden ones included, under `result.sheets`; `--range` applies to each
+  sheet and `--limit` to the total.
 - `xldif series FOLDER [--recursive] [--min-edits N]` sorts saved versions
   (`.xlsx`/`.xlsm` names that differ only by a `_YYMMDD_HHMM` stamp) into
   series and suggests which to keep: the first, the newest, unreadable ones,

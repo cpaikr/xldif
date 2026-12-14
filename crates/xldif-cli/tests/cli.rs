@@ -241,6 +241,129 @@ fn cells_limit_counts_what_it_leaves_out() {
     assert_eq!(text.stdout, "A1\ttext\tAccount\n... 7 more cells (raise --limit, or 0 for all)\n");
 }
 
+/// A visible sheet with a percentage, a hidden row, a hidden column, and a
+/// formula; a chartsheet; and a hidden sheet, in that order.
+fn sheets_book() -> Vec<u8> {
+    use xldif_fixtures::rust_xlsxwriter::{Chart, ChartType, Format, Workbook};
+    let mut book = Workbook::new();
+    let data = book.add_worksheet().set_name("Data").unwrap();
+    data.write_string(0, 0, "Rate").unwrap();
+    data.write_number_with_format(0, 1, 0.125, &Format::new().set_num_format("0.0%")).unwrap();
+    data.write_number(0, 2, 7.0).unwrap();
+    data.write_string(1, 0, "Helper").unwrap();
+    data.write_number(1, 1, 5.0).unwrap();
+    data.write_formula(2, 1, xldif_fixtures::formula("=B1*2", "0.25")).unwrap();
+    data.set_row_hidden(1).unwrap();
+    data.set_column_hidden(2).unwrap();
+    let mut chart = Chart::new(ChartType::Column);
+    chart.add_series().set_values("Data!$B$1:$B$2");
+    book.add_chartsheet().set_name("Chart").unwrap().insert_chart(0, 0, &chart).unwrap();
+    let calc = book.add_worksheet().set_name("Calc").unwrap().set_hidden(true);
+    calc.write_number(0, 0, 1.0).unwrap();
+    calc.write_number(1, 0, 2.0).unwrap();
+    book.save_to_buffer().unwrap()
+}
+
+fn names_and_counts(result: &Value) -> Vec<(String, usize, u64)> {
+    result["sheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["sheet"].as_str().unwrap().to_owned(),
+                s["cells"].as_array().unwrap().len(),
+                s["omitted"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// A text listing of `sheets_book` without the warning its chartsheet
+/// always brings.
+fn listing(text: &str) -> &str {
+    let (listing, warning) = text.split_once("warning\t").unwrap();
+    assert!(warning.starts_with("not_compared\t") && warning.contains("chart sheets (1)"), "{text}");
+    listing
+}
+
+#[test]
+fn cells_without_a_sheet_lists_every_worksheet() {
+    let work = Work::new();
+    let book = work.file("sheets.xlsx", &sheets_book());
+    let inspected = ok(&xldif(["inspect", s(&book)]), "inspect");
+    assert_eq!(inspected["result"]["sheets"][1]["kind"], "chartsheet", "the fixture holds a chartsheet");
+
+    let env = ok(&xldif(["cells", s(&book)]), "cells");
+    let r = &env["result"];
+    let visibility: Vec<&str> =
+        r["sheets"].as_array().unwrap().iter().map(|s| s["visibility"].as_str().unwrap()).collect();
+    assert_eq!(visibility, ["visible", "hidden"]);
+    let owned = |n: &str, c, o| (n.to_owned(), c, o);
+    assert_eq!(names_and_counts(r), [owned("Data", 6, 0), owned("Calc", 2, 0)]);
+    assert_eq!((r["omitted"].clone(), r["range"].clone()), (Value::from(0), Value::Null));
+
+    let data = r["sheets"][0]["cells"].as_array().unwrap();
+    let cell = |name: &str| data.iter().find(|c| c["cell"] == name).unwrap();
+    assert_eq!((cell("B1")["numberFormat"].clone(), cell("B1")["display"].clone()), ("0.0%".into(), "12.5%".into()));
+    assert!(cell("A1").get("numberFormat").is_none(), "General is absent");
+    assert_eq!((cell("A2")["hiddenRow"].clone(), cell("B2")["hiddenRow"].clone()), (true.into(), true.into()));
+    assert_eq!(cell("C1")["hiddenColumn"], true);
+    for shown in ["A1", "B1", "B3"] {
+        assert!(cell(shown).get("hiddenRow").is_none() && cell(shown).get("hiddenColumn").is_none(), "{shown}");
+    }
+    assert!(cell("A2").get("hiddenColumn").is_none() && cell("C1").get("hiddenRow").is_none());
+
+    // --range applies to every sheet.
+    let env = ok(&xldif(["cells", s(&book), "--range", "A1:A2"]), "cells");
+    assert_eq!(env["result"]["range"], "A1:A2");
+    assert_eq!(names_and_counts(&env["result"]), [owned("Data", 2, 0), owned("Calc", 2, 0)]);
+
+    let text = xldif(["cells", s(&book), "--format", "text", "--range", "A1:B1"]);
+    assert_eq!(
+        listing(&text.stdout),
+        "[Data]\nA1\ttext\tRate\nB1\tnumber\t0.125 [12.5%]\n\n[Calc] hidden\nA1\tnumber\t1\n"
+    );
+}
+
+#[test]
+fn cells_limit_spans_every_sheet() {
+    let work = Work::new();
+    let book = work.file("sheets.xlsx", &sheets_book());
+    let owned = |n: &str, c, o| (n.to_owned(), c, o);
+    let env = ok(&xldif(["cells", s(&book), "--limit", "7"]), "cells");
+    assert_eq!(names_and_counts(&env["result"]), [owned("Data", 6, 0), owned("Calc", 1, 1)]);
+    assert_eq!(env["result"]["omitted"], 1);
+    let env = ok(&xldif(["cells", s(&book), "--limit", "3"]), "cells");
+    assert_eq!(names_and_counts(&env["result"]), [owned("Data", 3, 3), owned("Calc", 0, 2)]);
+    assert_eq!(env["result"]["omitted"], 5);
+    let env = ok(&xldif(["cells", s(&book), "--limit", "0"]), "cells");
+    assert_eq!(env["result"]["omitted"], 0);
+
+    let text = xldif(["cells", s(&book), "--format", "text", "--limit", "1"]);
+    assert_eq!(
+        listing(&text.stdout),
+        "[Data]\nA1\ttext\tRate\n... 5 more cells\n\n[Calc] hidden\n... 2 more cells\n\n... 7 more cells in all (raise --limit, or 0 for all)\n"
+    );
+}
+
+#[test]
+fn cells_for_one_sheet_keeps_its_shape() {
+    let work = Work::new();
+    let book = work.file("sheets.xlsx", &sheets_book());
+    let env = ok(&xldif(["cells", s(&book), "--sheet", "Calc"]), "cells");
+    let mut keys: Vec<&str> = env["result"].as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["cells", "omitted", "range", "sheet"]);
+    assert_eq!(env["result"]["sheet"], "Calc");
+    let env = ok(&xldif(["cells", s(&book), "--sheet", "Data", "--range", "A2:B2"]), "cells");
+    let cells = env["result"]["cells"].as_array().unwrap();
+    assert!(cells.iter().all(|c| c["hiddenRow"] == true));
+    // A chartsheet holds no cells; naming it lists none.
+    let env = ok(&xldif(["cells", s(&book), "--sheet", "Chart"]), "cells");
+    assert_eq!(env["result"]["cells"], Value::Array(Vec::new()));
+}
+
 fn failure(run: &Run, code: &str) -> Value {
     assert_eq!(run.code, 1, "{}", run.stdout);
     let env = envelope(run);
@@ -331,7 +454,7 @@ x)</f><v>a\b</v></c><c r="B1" t="s"><v>9</v></c></row><row r="2"><c r="A2" t="in
 
 #[test]
 fn missing_arguments_hint_at_the_command_help() {
-    let run = xldif(["cells", "book.xlsx"]);
+    let run = xldif(["cells"]);
     assert_eq!(run.code, 2);
     let env = envelope(&run);
     assert_eq!(env["command"], "cells");

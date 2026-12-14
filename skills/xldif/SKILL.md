@@ -54,6 +54,11 @@ to update ([installation](references/installation.md), "Updating"). Run
   the comparison serves another task (a single figure, choosing versions).
 - Looking around a change (its neighbours, a whole table): `xldif cells BOOK
   --sheet NAME --range A1:F40 --format text`.
+- Finding figures anywhere in one workbook: `xldif cells BOOK --limit 0`
+  lists every worksheet in one read (`result.sheets`, hidden sheets marked
+  by `visibility`), rather than one `cells` call per sheet. Read the format
+  from `numberFormat` (such as `0.0%`), not from `display`, and flag a
+  figure whose cell has `hiddenRow` or `hiddenColumn`.
 - Only the shape of one workbook (sheets, used ranges, counts, names):
   `xldif inspect BOOK`.
 - A folder of many saved versions (`name_YYMMDD_HHMM.xlsx`), which ones are

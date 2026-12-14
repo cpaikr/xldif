@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::Value;
 use xldif::cellref::Range;
 use xldif::diff::{self, AlignMode, Change, CompareOptions, Filter, Listing, Location};
-use xldif::views::{self, Cells, Inspection, JsonValue};
+use xldif::views::{self, AllCells, CellView, Cells, Inspection, JsonValue};
 use xldif::{Error, ErrorCode};
 
 use crate::cli::{Align, Command, CompareFormat, Format, Kind};
@@ -182,9 +182,16 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 })
                 .transpose()?;
             let wb = crate::excel::read(&book, unsaved)?;
-            let found = views::find_sheet(&wb, &sheet)?;
-            let listed = views::cells(&wb, found, range, (limit > 0).then_some(limit));
+            let limit = (limit > 0).then_some(limit);
             let warnings: Vec<Warning> = wb.warnings.iter().cloned().map(Warning::from).collect();
+            let Some(sheet) = sheet else {
+                let listed = views::all_cells(&wb, range, limit);
+                return Ok(match format {
+                    Format::Json => Output::Json { result: json(&listed), warnings },
+                    Format::Text => Output::Text(all_cells_text(&listed, &warnings)),
+                });
+            };
+            let listed = views::cells(&wb, views::find_sheet(&wb, &sheet)?, range, limit);
             Ok(match format {
                 Format::Json => Output::Json { result: json(&listed), warnings },
                 Format::Text => Output::Text(cells_text(&listed, &warnings)),
@@ -302,7 +309,52 @@ pub(crate) fn escape(text: &str) -> String {
 
 fn cells_text(c: &Cells, warnings: &[Warning]) -> String {
     let mut out = String::new();
-    for cell in &c.cells {
+    write_cells(&mut out, &c.cells);
+    if c.cells.is_empty() && c.omitted == 0 {
+        out.push_str("(no cells)\n");
+    }
+    if c.omitted > 0 {
+        let _ = writeln!(out, "... {} more cells (raise --limit, or 0 for all)", c.omitted);
+    }
+    write_warnings(&mut out, warnings);
+    out
+}
+
+/// Every worksheet under a `[name]` heading (with its visibility when not
+/// visible), then the lines `cells_text` prints for one sheet.
+fn all_cells_text(c: &AllCells, warnings: &[Warning]) -> String {
+    let mut out = String::new();
+    for (i, sheet) in c.sheets.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let visibility = match sheet.visibility {
+            xldif::model::Visibility::Visible => "",
+            xldif::model::Visibility::Hidden => " hidden",
+            xldif::model::Visibility::VeryHidden => " very hidden",
+        };
+        let _ = writeln!(out, "[{}]{visibility}", escape(&sheet.sheet));
+        write_cells(&mut out, &sheet.cells);
+        if sheet.cells.is_empty() && sheet.omitted == 0 {
+            out.push_str("(no cells)\n");
+        }
+        if sheet.omitted > 0 {
+            let _ = writeln!(out, "... {} more cells", sheet.omitted);
+        }
+    }
+    if c.sheets.is_empty() {
+        out.push_str("(no worksheets)\n");
+    }
+    if c.omitted > 0 {
+        let _ = writeln!(out, "\n... {} more cells in all (raise --limit, or 0 for all)", c.omitted);
+    }
+    write_warnings(&mut out, warnings);
+    out
+}
+
+/// One line per cell: address, type, value, what it shows, and formula.
+fn write_cells(out: &mut String, cells: &[CellView]) {
+    for cell in cells {
         let value = match &cell.value {
             None => String::new(),
             Some(JsonValue::Number(n)) => n.to_string(),
@@ -318,14 +370,6 @@ fn cells_text(c: &Cells, warnings: &[Warning]) -> String {
         }
         out.push('\n');
     }
-    if c.cells.is_empty() && c.omitted == 0 {
-        out.push_str("(no cells)\n");
-    }
-    if c.omitted > 0 {
-        let _ = writeln!(out, "... {} more cells (raise --limit, or 0 for all)", c.omitted);
-    }
-    write_warnings(&mut out, warnings);
-    out
 }
 
 fn value_text(v: Option<&JsonValue>) -> String {
