@@ -18,7 +18,8 @@ Output:
   Views accept --format text for a compact listing; failures stay JSON.
   --pretty indents JSON. Help and --version are plain text. A newer
   release, when published, is noted under `advisories`; see
-  `xldif version --help`.
+  `xldif version --help`. `xldif upgrade` installs it over a release
+  archive's xldif.exe.
 
 Values are the results Excel last saved; xldif never recalculates. A warning
 says when they may be stale (manual calculation, recalculate-on-open, or
@@ -266,10 +267,32 @@ Release checks:
   nothing about workbooks is sent. The result is cached in
   %LOCALAPPDATA%\\xldif\\cache on Windows (XLDIF_CACHE_DIR overrides it). Set
   XLDIF_NO_UPDATE_CHECK=1 to turn every check off, this one included.
-  --check always reports what it knows, including why it could not tell;
-  xldif never installs anything itself.")]
+  --check always reports what it knows, including why it could not tell.
+  installation says how this xldif was installed: release_archive (`xldif
+  upgrade` updates it) or source (cargo install updates it). xldif installs
+  nothing unless `xldif upgrade` is run.")]
     Version {
         /// Also report whether a newer release is published.
+        #[arg(long)]
+        check: bool,
+    },
+    /// Replace this xldif.exe with the latest release.
+    #[command(after_help = "Examples:
+  xldif upgrade --check
+  xldif upgrade
+
+Only an executable from a release archive upgrades itself; one built from
+source (cargo install) fails with unmanaged_installation and names the cargo
+command that updates it. upgrade asks GitHub for the latest release,
+downloads this platform's archive, checks it against the release's SHA-256,
+runs the new executable to confirm its version, and swaps it in beside the
+running one, which stays as .xldif-old-<pid>.exe until the next upgrade
+removes it. result.status is up_to_date, ahead, update_available or
+incomplete_distribution (with --check), or upgraded. --check downloads no
+archive. XLDIF_NO_UPDATE_CHECK does not apply: upgrade is always explicit.")]
+    Upgrade {
+        /// Report what an upgrade would do without downloading or changing
+        /// anything.
         #[arg(long)]
         check: bool,
     },
@@ -283,6 +306,7 @@ impl Command {
             Self::Cells { .. } => "cells",
             Self::Series { .. } => "series",
             Self::Version { .. } => "version",
+            Self::Upgrade { .. } => "upgrade",
         }
     }
 }

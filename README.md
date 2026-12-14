@@ -62,6 +62,13 @@ CLI. See [PLAN.md](PLAN.md).
 
 All accept `--format text`. Run `xldif <command> --help` for details.
 
+- `xldif version [--check]` reports this executable's version and how it
+  was installed; with `--check`, how it compares with the latest release.
+- `xldif upgrade [--check]` replaces a release archive's `xldif.exe` with
+  the latest release, after checking its SHA-256 and version. A build from
+  source fails with `unmanaged_installation`; update it with cargo. See
+  [installation](skills/xldif/references/installation.md#updating).
+
 Excel, where installed (Windows), is used for two things, each reported in a
 warning:
 

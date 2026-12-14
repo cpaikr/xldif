@@ -17,15 +17,15 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       TARGET: x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - name: Set up Rust 1.88
+      - name: Set up Rust 1.89
         shell: bash
-        run: rustup toolchain install 1.88.0 --profile minimal --target "$TARGET"
+        run: rustup toolchain install 1.89.0 --profile minimal --target "$TARGET"
       - name: Tag matches the workspace version
         shell: bash
         run: |
@@ -34,6 +34,11 @@ jobs:
       - name: Build
         shell: bash
         run: cargo build --release --locked --target "$TARGET" -p xldif-cli
+        # Marks the executable as a release archive build, the only kind
+        # `xldif upgrade` replaces (crates/xldif-cli/src/upgrade.rs);
+        # source builds update through cargo.
+        env:
+          XLDIF_ARCHIVE_TARGET: ${{ env.TARGET }}
       - name: Smoke test
         shell: bash
         run: ./target/$TARGET/release/xldif.exe --version

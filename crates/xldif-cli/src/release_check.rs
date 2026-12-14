@@ -1,5 +1,5 @@
 //! Whether a newer xldif release is published: cached, advisory, never an
-//! installer.
+//! installer (`xldif upgrade`, in `upgrade.rs`, installs on request).
 //!
 //! The latest release's `release-manifest.json` is fetched through GitHub's
 //! documented latest-release asset link, which is served by github.com and
@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const CURRENT_VERSION: &str = crate::VERSION;
+pub const CURRENT_VERSION: &str = crate::VERSION;
 
 /// The release target this build is published as, if it is one.
 pub const TARGET: Option<&str> = if cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) {
@@ -28,9 +28,11 @@ pub const TARGET: Option<&str> = if cfg!(all(target_os = "windows", target_arch 
     None
 };
 
+pub const REPOSITORY: &str = "https://github.com/cpaikr/xldif";
 const RELEASE_ORIGIN: &str = "https://github.com";
-const LATEST_MANIFEST_PATH: &str = "/cpaikr/xldif/releases/latest/download/release-manifest.json";
-const RELEASE_PAGE_PREFIX: &str = "https://github.com/cpaikr/xldif/releases/tag/";
+pub const LATEST_MANIFEST_PATH: &str = "/cpaikr/xldif/releases/latest/download/release-manifest.json";
+pub const RELEASE_PAGE_PREFIX: &str = "https://github.com/cpaikr/xldif/releases/tag/";
+pub const DOWNLOAD_PATH_PREFIX: &str = "/cpaikr/xldif/releases/download/";
 const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/cpaikr/xldif/releases/download/";
 const CACHE_FILE: &str = "release-check-v1.json";
 const OPT_OUT: &str = "XLDIF_NO_UPDATE_CHECK";
@@ -194,15 +196,27 @@ impl Settings {
 /// so test suites and smoke runs stay offline; `XLDIF_RELEASE_ORIGIN` points
 /// them at a test server instead, and is ignored by release builds.
 fn release_origin(mode: Mode) -> Option<String> {
-    if cfg!(debug_assertions) {
-        if let Some(origin) = std::env::var("XLDIF_RELEASE_ORIGIN").ok().filter(|o| !o.is_empty()) {
-            return Some(origin.trim_end_matches('/').to_owned());
-        }
-        if mode == Mode::Incidental {
-            return None;
-        }
+    if let Some(origin) = origin_override() {
+        return Some(origin);
+    }
+    if cfg!(debug_assertions) && mode == Mode::Incidental {
+        return None;
     }
     Some(RELEASE_ORIGIN.to_owned())
+}
+
+/// A debug build's local test origin from `XLDIF_RELEASE_ORIGIN`.
+fn origin_override() -> Option<String> {
+    std::env::var("XLDIF_RELEASE_ORIGIN")
+        .ok()
+        .filter(|origin| cfg!(debug_assertions) && !origin.is_empty())
+        .map(|origin| origin.trim_end_matches('/').to_owned())
+}
+
+/// Where `xldif upgrade` looks for releases, and whether requests there must
+/// stay on HTTPS (only a debug build's test origin is plain HTTP).
+pub fn upgrade_origin() -> (String, bool) {
+    origin_override().map_or_else(|| (RELEASE_ORIGIN.to_owned(), true), |origin| (origin, false))
 }
 
 fn cache_directory() -> Result<PathBuf, String> {
@@ -388,19 +402,27 @@ fn report(record: Option<&CacheRecord>, now: i64, problems: Vec<String>) -> Rele
 }
 
 impl ReleaseCheck {
-    /// How to update, when a newer release is known.
+    /// How to update, when a newer release is known: `xldif upgrade` for a
+    /// release archive build, cargo for a source build.
     pub fn update_help(&self) -> Option<String> {
+        self.update_help_for(crate::upgrade::archive_target().is_some())
+    }
+
+    fn update_help_for(&self, archive_build: bool) -> Option<String> {
         if self.comparison != Some(Comparison::Newer) {
             return None;
         }
         let latest = self.latest_version.map(|v| v.to_string()).unwrap_or_default();
-        Some(match &self.archive_url {
-            Some(archive) => format!(
-                "xldif {latest} is available; this is {CURRENT_VERSION}. Download {archive} and replace this xldif executable with the one inside."
+        let url = self.release_url.as_deref().unwrap_or_default();
+        Some(match (archive_build, &self.archive_url) {
+            (true, Some(_)) => {
+                format!("xldif {latest} is available; this is {CURRENT_VERSION}. Run `xldif upgrade` to install it.")
+            }
+            (true, None) => format!(
+                "xldif {latest} is available at {url}; this is {CURRENT_VERSION}. It has no archive for this platform yet: keep this version until it does."
             ),
-            None => format!(
-                "xldif {latest} is available at {}; this is {CURRENT_VERSION}. It has no archive for this platform: build it from source.",
-                self.release_url.as_deref().unwrap_or_default()
+            (false, _) => format!(
+                "xldif {latest} is available at {url}; this is {CURRENT_VERSION}, built from source. Update it with `cargo install --locked --force --git {REPOSITORY} --tag v{latest} xldif-cli`."
             ),
         })
     }
@@ -447,15 +469,8 @@ fn over_budget() -> String {
 }
 
 fn fetch_evidence(manifest_url: &str, now: i64) -> Result<Evidence, String> {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(REFRESH_BUDGET))
-        .http_status_as_error(false)
-        // Never follow a redirect off TLS; only test origins are plain HTTP.
-        .https_only(!cfg!(debug_assertions))
-        .user_agent(concat!("xldif/", env!("CARGO_PKG_VERSION")))
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
+    // Never follow a redirect off TLS; only test origins are plain HTTP.
+    let agent = crate::http::agent(!cfg!(debug_assertions), REFRESH_BUDGET);
     let mut response = agent.get(manifest_url).call().map_err(|e| match e {
         ureq::Error::Timeout(_) => over_budget(),
         e => format!("the release manifest request failed: {e}"),
@@ -621,6 +636,25 @@ mod tests {
         let unavailable = report(None, now, vec!["offline".to_owned()]);
         assert_eq!((unavailable.comparison, unavailable.freshness), (None, Freshness::Unavailable));
         assert!(unavailable.advisory().is_none(), "missing evidence is reported only when asked");
+    }
+
+    #[test]
+    fn the_update_help_names_the_way_this_build_updates() {
+        let now = 10 * REFRESH_INTERVAL_SECONDS;
+        let newer = report(Some(&record(now, Some("999.0.0"))), now, vec![]);
+        let archive = newer.update_help_for(true).unwrap();
+        assert!(archive.starts_with("xldif 999.0.0 is available") && archive.contains("`xldif upgrade`"), "{archive}");
+        let source = newer.update_help_for(false).unwrap();
+        assert!(
+            source.contains("cargo install --locked --force --git") && source.contains("--tag v999.0.0"),
+            "{source}"
+        );
+        let incomplete =
+            LatestRelease { archive_url: None, ..record(now, Some("999.0.0")).evidence.unwrap().latest.unwrap() };
+        let mut record = record(now, None);
+        record.evidence.as_mut().unwrap().latest = Some(incomplete);
+        let incomplete = report(Some(&record), now, vec![]).update_help_for(true).unwrap();
+        assert!(incomplete.contains("no archive for this platform yet"), "{incomplete}");
     }
 
     #[test]

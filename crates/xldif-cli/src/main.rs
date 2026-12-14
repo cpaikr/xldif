@@ -7,8 +7,10 @@ mod cli;
 mod commands;
 mod envelope;
 mod excel;
+mod http;
 mod release_check;
 mod series;
+mod upgrade;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
@@ -81,7 +83,7 @@ fn command_files(command: &cli::Command) -> Vec<std::path::PathBuf> {
         cli::Command::Compare { base, other, output, .. } => {
             [Some(base), Some(other), output.as_ref()].into_iter().flatten().cloned().collect()
         }
-        cli::Command::Series { .. } | cli::Command::Version { .. } => Vec::new(),
+        cli::Command::Series { .. } | cli::Command::Version { .. } | cli::Command::Upgrade { .. } => Vec::new(),
     }
 }
 
@@ -118,10 +120,10 @@ fn main() -> ExitCode {
     match guarded(|| commands::run(cli.command, cli.unsaved)) {
         Ok(commands::Output::Text(text)) => finish(&text, ExitCode::SUCCESS),
         Ok(commands::Output::Json { result, warnings }) => {
-            // `version --check` reports releases itself; other commands may
-            // add a notice of a newer one.
+            // `version --check` and `upgrade` report releases themselves;
+            // other commands may add a notice of a newer one.
             // A failing check is never the command's failure.
-            let advisories = if name == "version" {
+            let advisories = if matches!(name, "version" | "upgrade") {
                 Vec::new()
             } else {
                 guarded(|| Ok(release_check::incidental_advisory(&files))).ok().flatten().into_iter().collect()

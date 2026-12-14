@@ -59,11 +59,14 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   it chooses commands, reads envelopes, and owns what to report.
 - [`crates/xldif-cli`](crates/xldif-cli/src/main.rs) parses arguments (clap),
   runs one command, and writes one stdout document
-  ([envelope.rs](crates/xldif-cli/src/envelope.rs)). It also owns the one
-  place xldif starts another program
+  ([envelope.rs](crates/xldif-cli/src/envelope.rs)). It also owns the
+  places xldif starts another program: Excel
   ([excel.rs](crates/xldif-cli/src/excel.rs), with the PowerShell script
-  beside it): having Excel save a copy of a workbook the reader rejects, or
-  of a workbook as Excel has it open. `series`
+  beside it), saving a copy of a workbook the reader rejects, or of a
+  workbook as Excel has it open; and `upgrade`
+  ([upgrade.rs](crates/xldif-cli/src/upgrade.rs)), running a downloaded
+  executable to confirm its version before it replaces this one. Requests
+  to GitHub go through [http.rs](crates/xldif-cli/src/http.rs). `series`
   ([series.rs](crates/xldif-cli/src/series.rs)) lists folders and file sizes
   and leaves every decision to the library.
 - [`crates/xldif-fixtures`](crates/xldif-fixtures/src/lib.rs) writes synthetic
@@ -134,9 +137,11 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - Exit 0 means `ok: true`; 1 is an execution failure with a stable
   `error.code` (`file_not_found`, `invalid_archive`, `unsupported_format`,
   `invalid_xml`, `invalid_argument`, `output_exists`, `io_error`,
-  `excel_failed` when Excel would not hand over an open workbook, and
-  `internal_error` for a panic, which is a bug); 2 is an invalid invocation
-  (`invalid_invocation`).
+  `excel_failed` when Excel would not hand over an open workbook,
+  `internal_error` for a panic, which is a bug, and `upgrade`'s own codes,
+  listed in [PLAN.md](PLAN.md#upgrade)); 2 is an invalid invocation
+  (`invalid_invocation`). A stdout write that fails for another reason than
+  a closed pipe exits 1.
 - Bare `xldif` prints exactly `xldif --help`.
 - `metadata` is `{tool: "xldif", version, contract}`.
 - A success may add `advisories`, notices about xldif itself kept apart
@@ -149,6 +154,10 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   one. It is the only network access, sends nothing
   about workbooks, and never changes the result or the exit status.
   `xldif version --check` reports the same evidence as its result.
+- `xldif upgrade` is the only command that installs anything, and only
+  for an executable from a release archive; it verifies the archive's
+  SHA-256 from the release manifest and the new executable's version
+  before swapping it in.
 
 ## Verification
 

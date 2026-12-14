@@ -39,7 +39,9 @@ use different date systems, when a file is open in Excel
 (`open_in_another_program`: what was read is the last saved state), or when
 it was read through a copy Excel made (`converted_by_excel`,
 `unsaved_state`). An `advisories` entry is about xldif itself (a newer
-release is out), not the workbooks; mention it to the user once.
+release is out), not the workbooks; mention it to the user once, with how
+to update ([installation](references/installation.md), "Updating"). Run
+`xldif upgrade` only when the user asks for it.
 
 ## Route the task
 

@@ -45,6 +45,10 @@ Status:
   as converter and oracle, the smaller defects).
 - v0.1.0, the first release, was published on 2026-12-07. Next features
   are in [TODO.md](TODO.md#features).
+- `xldif upgrade` (2026-12-14; see "Upgrade"), ported from pptdif, where
+  it replaced v0.0.2 with v0.0.3 on Windows, first ships in the release
+  after v0.1.0. v0.1.0 has neither the command nor archive digests in its
+  manifest, so its users replace `xldif.exe` by hand once.
 
 ## Decisions
 
@@ -62,7 +66,7 @@ Status:
 | Oracles | openpyxl for values and formulas; Excel COM on Windows for display strings (`Range.Text`) and for the cell's own format (`Range.Font`, `Interior`, `Borders`, alignment, protection) | Independent checks of the reader, not of xldif against itself. The format check reads the cell's own format, not `DisplayFormat`, which adds conditional formatting and table styles that xldif compares as rules or not at all. Theme and indexed colours stay symbolic in xldif and are not compared. Two cells share an edge and Excel reports one border for it, so a border agrees when it is the cell's own or its written neighbour's. On the private corpus (2026-11-13): 69,788 properties over 3,686 distinct formats agree, none differ |
 | Excel's role | A converter for inputs the reader rejects and a test oracle; never the reader | Reviewed 2026-11-11 with Excel on every machine that runs xldif: Excel reads formats one cell at a time through COM, which is far too slow, recalculates on open, and cannot run in CI. The reader's stored values stay the basis of a comparison |
 | Open workbooks | Read as last saved, with an `open_in_another_program` warning; `--unsaved` reads a copy the running Excel makes with `SaveCopyAs` | The saved file is what anyone else would get, so it stays the default. The copy leaves the open workbook unsaved and untouched. The workbook is found among registered running objects, never asked for by name, which would make Excel load a file that is not open. Not handled: a workbook opened from OneDrive or SharePoint (Excel knows it by its web address), Protected View, and Excel while a cell is being edited; each fails with `excel_failed` and a hint |
-| Release checks | `xldif version [--check]`; release builds add an `update_available` advisory to a successful JSON envelope when a newer release is published. Evidence is the latest release's `release-manifest.json` through GitHub's latest-release download link, cached a day (an hour after a failure), fetched within 1.5 seconds. Only a known update is reported unasked; `version --check` reports missing or stale evidence and why. `XLDIF_NO_UPDATE_CHECK=1` turns checks off. The cache is read only when it is a regular file, and a command that reads or writes the cache file itself (possible only with `XLDIF_CACHE_DIR`) does not check. No self-install (2026-12-07) | Follows darty's CLI version checking, smaller: xldif runs offline beside Excel, often on networks that block GitHub, so an advisory on every command saying it could not look would be noise. The request carries only the version in the user agent. Development builds never look on their own, so tests and smoke runs stay offline. `upgrade` waits until releases are in use |
+| Release checks | `xldif version [--check]`; release builds add an `update_available` advisory to a successful JSON envelope when a newer release is published. Evidence is the latest release's `release-manifest.json` through GitHub's latest-release download link, cached a day (an hour after a failure), fetched within 1.5 seconds. Only a known update is reported unasked; `version --check` reports missing or stale evidence and why. `XLDIF_NO_UPDATE_CHECK=1` turns checks off. The cache is read only when it is a regular file, and a command that reads or writes the cache file itself (possible only with `XLDIF_CACHE_DIR`) does not check. The advisory names `xldif upgrade` for a release archive build and the `cargo install` command for a source build (2026-12-07; upgrade 2026-12-14) | Follows darty's CLI version checking, smaller: xldif runs offline beside Excel, often on networks that block GitHub, so an advisory on every command saying it could not look would be noise. The request carries only the version in the user agent. Development builds never look on their own, so tests and smoke runs stay offline. `upgrade` waited until releases were in use; v0.1.0 was, and pptdif's upgrade had proven itself on a real release |
 | Confidentiality | Same rule as dsdai: real workbooks only under git-ignored `fixtures/private/`. Their contents, file names, and derived values never appear in tests, docs, or commits | Real inputs are audit workpapers |
 
 ## Architecture
@@ -158,8 +162,8 @@ them, including what the first plan named and the code does not do.
   prints its own text listing.
 
 The CLI owns argument parsing, the envelope, the text listings, exit codes,
-refusing to overwrite files, and the release check (`version --check` and
-update advisories). There is no `upgrade` command.
+refusing to overwrite files, the release check (`version --check` and
+update advisories), and `upgrade`.
 
 ## Process contract
 
@@ -175,7 +179,7 @@ Based on dsdai's contract version 1:
   `output_exists`, and `io_error`, plus `unsupported_format`, which is new
   for `.xlsb` and `.xls` where Excel cannot convert them, `excel_failed`
   for `--unsaved` when Excel does not hand the workbook over, and
-  `internal_error` for a panic.
+  `internal_error` for a panic. `upgrade` adds its own (see "Upgrade").
 - `metadata.contract` starts at 1; new fields are added without removing old
   ones.
 
@@ -471,6 +475,56 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
   - Merged ranges, data validation (type, operator, formulas, list), and
     hyperlinks.
 
+## Upgrade
+
+`xldif upgrade [--check]` is pptdif's upgrade (`cpaikr/pptdif`,
+`crates/pptdif-cli/src/upgrade.rs`) ported on 2026-12-14, itself modeled on
+darty's upgrade without its installers and receipts.
+
+- **Ownership.** xldif has no installer, so the build records its origin:
+  the release workflow sets `XLDIF_ARCHIVE_TARGET` when it builds the
+  archive, and only an executable built with it replaces itself. A source
+  build (`cargo install`, a checkout) fails with `unmanaged_installation`
+  before any request, so `upgrade` never fights cargo over an executable.
+  `xldif version` reports `installation: release_archive | source`. An
+  archive's `xldif.exe` may be moved anywhere and still upgrades in place.
+- **Release discovery and trust.** The same latest-release manifest as the
+  check (15 s timeout), then
+  `releases/download/<tag>/xldif-<tag>-<target>.zip` (at most 64 MiB,
+  300 s). The manifest's archive name must be exactly that and its
+  `sha256` must match the bytes; the archive must hold exactly
+  `xldif-<tag>-<target>/{xldif.exe, README.md, LICENSE.md}` as regular
+  files; the staged executable must print `xldif <version>` for
+  `--version` within 10 seconds. GitHub immutable releases are not
+  enabled, so trust rests on these checks and the maintainer-only release
+  workflow.
+- **Replacement.** Stage as `.xldif-new-<pid>.exe` beside the executable
+  and refuse when its canonical path leaves the directory (a packaged
+  app's shell redirecting writes). Windows renames the running executable
+  aside to `.xldif-old-<pid>.exe` and moves the new one in; Unix keeps a
+  hard-link backup and renames over it. A failed move restores the old
+  executable, or fails with `upgrade_recovery_required` naming the rename
+  that restores it. The next upgrade removes leftovers.
+- **Concurrency.** `.xldif-upgrade.lock` beside the executable, held with
+  `File::try_lock` (Rust 1.89, the reason for the toolchain bump) before
+  the manifest is read, so an upgrade that waited on another never
+  installs an older release than that one did; a second upgrade fails with
+  `upgrade_in_progress`. The lock file stays after the upgrade.
+- **Output.** One envelope; `result` is `{status, currentVersion,
+  latestVersion, target, releaseUrl, executable}` with `status`
+  `up_to_date`, `ahead`, `update_available` or `incomplete_distribution`
+  (`--check` only), or `upgraded`. `--check` downloads no archive. Failure
+  codes: `unmanaged_installation`, `release_unavailable`,
+  `release_invalid`, `release_incomplete` (no archive for this target),
+  `verification_failed`, `upgrade_in_progress`, `upgrade_failed`,
+  `upgrade_recovery_required`, and `version_uncomparable`. stderr stays
+  empty (no progress lines). `XLDIF_NO_UPDATE_CHECK` does not apply.
+- **Tests.** Debug builds honor `XLDIF_FIXTURE_ARCHIVE_TARGET` and
+  `XLDIF_FIXTURE_VERSION` so `tests/upgrade.rs` can run a copied test
+  executable as an older archive build against a local origin. Passed on
+  Linux (2026-12-14); not yet run on Windows, where the running executable
+  is renamed aside rather than hard-linked.
+
 ## HTML report
 
 - **Format:** one self-contained file with no external assets, rendered in
@@ -602,8 +656,7 @@ is proven on real files before the full reader is built.
   - The skill with its evals.
   - A Windows x64 release (`.github/workflows/release.yml`). Other targets
     were built at first and dropped: nobody uses them.
-  - `version --check` and update advisories (done); `upgrade` only if
-    distribution needs it.
+  - `version --check` and update advisories, and `upgrade` (done).
 
 ## Risks to watch
 

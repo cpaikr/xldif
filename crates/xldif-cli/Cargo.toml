@@ -15,13 +15,17 @@ doc = false
 [dependencies]
 clap.workspace = true
 same-file.workspace = true
+sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
 xldif.workspace = true
+zip.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+sha2.workspace = true
 xldif-fixtures.workspace = true
+zip.workspace = true
