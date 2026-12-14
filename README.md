@@ -23,9 +23,13 @@ CLI. See [PLAN.md](PLAN.md).
 - `xldif inspect BOOK` shows sheets (kind, visibility, used range, cell and
   formula counts), defined names, calculation settings, the date system, and
   the files external links name. It prints no cell contents.
-- `xldif compare BASE OTHER [--sheet NAME] [--kind value,formula,format,...]
+- `xldif compare BASE OTHER [--summary] [--sheet NAME] [--kind value,formula,format,...]
   [--formats] [--computed] [--limit N] [--all] [--tolerance X] [--align content|position]` reports
-  what changed. Rows and columns pair by their labels and values, so an
+  what changed. `--summary` counts the changes of each changed sheet by
+  kind without listing them, so an agent sees where they are before
+  narrowing with `--sheet` and `--kind`. A listing shows at most `--limit`
+  changes (default 100, 0 for all), shared across sheets and kinds with
+  formulas, links, names, and structure first, and counts the rest. Rows and columns pair by their labels and values, so an
   inserted row is one `row` change; each change has a stable id, base and
   other locations, and a numeric delta (also for numbers stored as text).
   Formulas are compared after Excel's own

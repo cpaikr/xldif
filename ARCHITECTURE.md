@@ -41,14 +41,16 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     those objects compared through the alignment;
   - [html.rs](crates/xldif/src/html.rs): the self-contained side-by-side
     report, built from a comparison listing and the two workbooks;
-  - [diff.rs](crates/xldif/src/diff.rs): the comparison's result types,
-    sheet pairing, and the `compare` listing, over
+  - [diff.rs](crates/xldif/src/diff.rs): the comparison's result types and
+    sheet pairing, over
     [diff/grid.rs](crates/xldif/src/diff/grid.rs) (a sheet's content rows
     and columns, their labels and tokens),
     [diff/axis.rs](crates/xldif/src/diff/axis.rs) (column-then-row alignment
-    of one sheet pair), and
+    of one sheet pair),
     [diff/cells.rs](crates/xldif/src/diff/cells.rs) (value and formula
-    changes, folding);
+    changes, folding), and
+    [diff/listing.rs](crates/xldif/src/diff/listing.rs) (the `compare`
+    listing and overview, and how a limit is shared);
   - [series.rs](crates/xldif/src/series.rs): file names grouped into
     version series by their `_YYMMDD_HHMM` stamp, what counts as an edit,
     and the walk that decides which versions to keep (reading through a
@@ -156,6 +158,25 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   listed in [PLAN.md](PLAN.md#upgrade)); 2 is an invalid invocation
   (`invalid_invocation`). A stdout write that fails for another reason than
   a closed pipe exits 1.
+- `compare` has three result shapes, all with `base`, `other`, `summary`,
+  `formatsCompared`, `computedListed`, and `objectCounts` (workbook objects
+  by kind). The listing adds `listed`, `omitted`, `sheets` with their
+  `changes` and alignment runs, and `objects`. `--summary` has only
+  `sheets`, each `{id, status, base, other, renamed, moved, counts,
+  alignment: {method, fellBack}}`: every sheet that is not the same,
+  including one whose changes are all computed values, and no changes, so
+  it grows with the sheets, not the changes. With `-o`, stdout carries the
+  `--summary` result plus `written`, `bytes`, and, for a listing, `listed`.
+  A sheet's `counts` and `objectCounts` count every change by kind,
+  whatever a listing leaves out, with value changes on cells a formula
+  fills apart as `valueComputed`. `--limit` (default 100) is shared across
+  buckets of one sheet's, or the workbook's, changes of one kind
+  ([`fair_shares`](crates/xldif/src/diff/listing.rs)): equal shares, what a
+  bucket does not need shared again, and the remainder one at a time in a
+  fixed order of kinds (formula, externalLink, name, sheet, row, column,
+  value, computed value, comment, validation, conditionalFormat, merge,
+  hyperlink, theme, format), then sheet order. Inside a bucket the first
+  changes in document order are listed.
 - `cells` has two result shapes. With `--sheet`, `{sheet, range, cells,
   omitted}`. Without it, `{range, sheets: [{sheet, visibility, cells,
   omitted}], omitted}`: every worksheet in workbook order (chartsheets and
@@ -229,7 +250,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - [`scripts/check.py`](scripts/check.py) runs fmt, clippy, tests, a CLI smoke
   run, parity over the public fixtures and, when present, the private corpus,
   and a corpus compare smoke run: every workbook against itself must show no
-  changes, and consecutive versions must compare, counting pairs that do not
-  mirror when swapped (counts only). Where Excel is installed it also runs
+  changes, and consecutive versions must compare, with `--summary` counts
+  that add up to the summary, counting pairs that do not mirror when
+  swapped (counts only). Where Excel is installed it also runs
   the display probe and the format check on the Excel-saved fixtures;
   `--excel` adds the private corpus to both.

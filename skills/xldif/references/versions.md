@@ -15,7 +15,8 @@ deletes a file.
    each version has `keep`, `reason`, `edits`, `comparedWith`, `bytes`, and the
    full comparison `summary`.
 3. When a version's verdict needs explaining, compare it with the version it
-   was measured from: `xldif compare COMPARED_WITH FILE --format text`.
+   was measured from: `xldif compare COMPARED_WITH FILE --summary --format
+   text`, then narrow as in [comparing](comparing.md).
 
 A large workbook takes seconds to compare, so a folder of dozens of
 versions takes minutes; run it once and work from its output.

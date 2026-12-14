@@ -7,8 +7,10 @@ use clap::{Parser, Subcommand, ValueEnum};
 const ROOT_AFTER: &str = "\
 Typical flow:
   1. xldif inspect book.xlsx                  sheets, ranges, counts (no contents)
-  2. xldif compare old.xlsx new.xlsx          what changed, rows and columns aligned
-  3. xldif compare old.xlsx new.xlsx --sheet BS --kind value --format text
+  2. xldif compare old.xlsx new.xlsx --summary --format text
+                                              where changes are, by sheet and kind
+  3. xldif compare old.xlsx new.xlsx --sheet BS --kind formula,value --format text
+                                              those changes, rows and columns aligned
   4. xldif cells new.xlsx --sheet BS --range A1:F40 --format text
   5. xldif series folder --format text        which saved versions are worth keeping
 
@@ -117,17 +119,27 @@ pub enum Command {
     /// Formatting (cell formats, row heights, column widths, and row and
     /// column styles) is compared only with --formats.
     #[command(after_help = "Examples:
-  xldif compare v1.xlsx v2.xlsx
-  xldif compare v1.xlsx v2.xlsx --sheet BS --kind value --computed --format text
-  xldif compare v1.xlsx v2.xlsx --limit 0 --tolerance 0.005
+  xldif compare v1.xlsx v2.xlsx --summary --format text
+  xldif compare v1.xlsx v2.xlsx --sheet BS --kind formula,value --format text
+  xldif compare v1.xlsx v2.xlsx --sheet BS --kind value --computed
+  xldif compare v1.xlsx v2.xlsx --limit 0 --tolerance 0.005 -o changes.json
   xldif compare v1.xlsx v2.xlsx --format html -o report.html
   xldif compare v1.xlsx v2.xlsx --formats --kind format --format text
 
 Reading the result:
-  summary counts every change; `listed` and `omitted` say what the filters and
-  --limit left out, by sheet and kind (valueComputed for values a formula
-  fills, which --computed lists). Each change has a stable id, a kind
-  (value, formula, format, row, column, merge, comment, validation,
+  summary counts every change. Each sheet's counts, and objectCounts for the
+  workbook, count its changes by kind, listed or not (valueComputed for
+  values a formula fills, apart from value). --summary prints only these
+  counts, with each sheet's status, and no changes: read it first, then
+  narrow with --sheet and --kind. --limit is shared across sheets and kinds,
+  so a listing samples every sheet: each sheet's changes of one kind (and
+  the workbook's) get an equal share, what a share does not need goes to
+  the others, and the rest goes to formulas, external links, names, sheets,
+  rows, columns, and values first. `listed` and `omitted` say what the
+  filters and --limit left out, by sheet and kind (valueComputed for values
+  a formula fills, which --computed lists). With -o, stdout carries the
+  --summary result plus `written`, `bytes`, and `listed`. Each change has
+  a stable id, a kind (value, formula, format, row, column, merge, comment, validation,
   conditional-format, hyperlink, sheet, name, theme, external-link), a status (changed, onlyBase, onlyOther, moved), base
   and other locations, and a numeric delta. A
   formula change shows both formulas and `expected`: the base formula as
@@ -168,10 +180,14 @@ Reading the result:
         /// such as results recalculated after an edit.
         #[arg(long)]
         computed: bool,
-        /// The most changes to list; 0 lists every change the other
-        /// options ask for.
-        #[arg(long, default_value_t = 500)]
+        /// The most changes to list, shared across sheets and kinds; 0
+        /// lists every change the other options ask for.
+        #[arg(long, default_value_t = 100)]
         limit: usize,
+        /// Count changes by sheet and kind without listing them. Not with
+        /// --kind or --format html.
+        #[arg(long)]
+        summary: bool,
         /// Also list sheets with no changes.
         #[arg(long)]
         all: bool,
@@ -182,8 +198,8 @@ Reading the result:
         align: Align,
         #[arg(long, value_enum, default_value_t = CompareFormat::Json)]
         format: CompareFormat,
-        /// Write the report here (required for html); stdout then carries a
-        /// summary envelope.
+        /// Write the report here (required for html); stdout then carries
+        /// the --summary result, with `written` and `bytes`.
         #[arg(short = 'o', long)]
         output: Option<PathBuf>,
         /// Replace an existing output file (never a compared workbook).

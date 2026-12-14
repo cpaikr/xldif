@@ -911,3 +911,174 @@ fn compare_lists_calculated_values_only_with_computed() {
     assert!(changes.iter().any(|c| c["base"]["cell"] == "B3" && c["computed"] == true));
     assert!(r["omitted"].as_object().unwrap().is_empty());
 }
+
+/// Sheets of labelled amounts: `(name, rows, shift, formula)` writes rows
+/// `Item 1..=rows` with amount `row + shift`, and `formula` (`=EXPR|result`,
+/// or empty for none) in C2. `rate` defines the name `Rate`.
+fn amounts_book(sheets: &[(&str, u32, f64, &str)], rate: Option<&str>) -> Vec<u8> {
+    let mut book = xldif_fixtures::Workbook::new();
+    for &(name, rows, shift, formula) in sheets {
+        let sheet = book.add_worksheet().set_name(name).unwrap();
+        sheet.write_string(0, 0, "Item").unwrap();
+        sheet.write_string(0, 1, "Amount").unwrap();
+        for r in 1..=rows {
+            sheet.write_string(r, 0, format!("Item {r}")).unwrap();
+            sheet.write_number(r, 1, f64::from(r) + shift).unwrap();
+        }
+        if let Some((expression, result)) = formula.split_once('|') {
+            sheet.write_formula(1, 2, xldif_fixtures::formula(expression, result)).unwrap();
+        }
+    }
+    if let Some(rate) = rate {
+        book.define_name("Rate", rate).unwrap();
+    }
+    book.save_to_buffer().unwrap()
+}
+
+/// `counts` summed over `sheets`, for one key.
+fn counted(sheets: &Value, key: &str) -> u64 {
+    sheets.as_array().unwrap().iter().filter_map(|s| s["counts"][key].as_u64()).sum()
+}
+
+#[test]
+fn summary_names_every_changed_sheet_with_its_counts_and_lists_nothing() {
+    let work = Work::new();
+    // 40 sheets whose amounts all change, one whose only change is a
+    // recalculated value, and one that is the same.
+    let names: Vec<String> = (1..=40).map(|i| format!("S{i}")).collect();
+    let book = |rows: u32, shift: f64, result: &str| {
+        let calc = format!("=B2*3|{result}");
+        let mut sheets: Vec<(&str, u32, f64, &str)> = names.iter().map(|n| (n.as_str(), rows, shift, "")).collect();
+        sheets.extend([("Calc", 1, 0.0, calc.as_str()), ("Same", 3, 0.0, "")]);
+        amounts_book(&sheets, None)
+    };
+    let (light_base, light_other) =
+        (work.file("l1.xlsx", &book(2, 0.0, "3")), work.file("l2.xlsx", &book(2, 5.0, "4")));
+    let (base, other) = (work.file("h1.xlsx", &book(60, 0.0, "3")), work.file("h2.xlsx", &book(60, 5.0, "4")));
+
+    let run = xldif(["compare", s(&base), s(&other), "--summary"]);
+    let r = &ok(&run, "compare")["result"];
+    let mut keys: Vec<&str> = r.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["base", "computedListed", "formatsCompared", "objectCounts", "other", "sheets", "summary"]);
+    let sheets = r["sheets"].as_array().unwrap();
+    let named: Vec<&str> = sheets.iter().map(|s| s["other"].as_str().unwrap()).collect();
+    assert_eq!(named.len(), 41, "every changed sheet, the recalculated one included: {named:?}");
+    assert!(named.contains(&"Calc") && !named.contains(&"Same"), "{named:?}");
+    assert_eq!(sheets[0]["counts"], serde_json::json!({"value": 60}));
+    assert_eq!(sheets[40]["counts"], serde_json::json!({"valueComputed": 1}));
+    assert_eq!(sheets[0]["alignment"], serde_json::json!({"method": "content", "fellBack": false}));
+    assert!(sheets.iter().all(|s| s.get("changes").is_none()));
+    assert_eq!(counted(&r["sheets"], "value"), r["summary"]["valueInput"].as_u64().unwrap());
+    assert_eq!(counted(&r["sheets"], "valueComputed"), r["summary"]["valueComputed"].as_u64().unwrap());
+
+    // Its size follows the sheets, not the changes: 30 times the changes
+    // add only digits to the counts, while the full listing grows with them.
+    let light = xldif(["compare", s(&light_base), s(&light_other), "--summary"]).stdout.len();
+    assert!(run.stdout.len() <= light + 100, "{} against {light}", run.stdout.len());
+    assert!(run.stdout.len() < 16 * 1024, "{}", run.stdout.len());
+    let full = xldif(["compare", s(&base), s(&other), "--limit", "0"]).stdout.len();
+    assert!(full > 20 * run.stdout.len(), "{full}");
+
+    // In text, one line a sheet with its counts, and no changes.
+    let text = xldif(["compare", s(&base), s(&other), "--summary", "--format", "text"]).stdout;
+    assert_eq!(text.lines().filter(|l| l.starts_with('[')).count(), 41, "{text}");
+    assert!(
+        text.contains("\n[S1] changed\t60 value\n") && text.contains("\n[Calc] changed\t1 valueComputed\n"),
+        "{text}"
+    );
+    assert!(!text.contains("value\tchanged"), "{text}");
+
+    // --all and --sheet choose sheets as they do for a listing.
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--summary", "--all"]), "compare")["result"];
+    assert_eq!(r["sheets"][41]["status"], "same");
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--summary", "--sheet", "S2"]), "compare")["result"];
+    assert_eq!((r["sheets"].as_array().unwrap().len(), r["sheets"][0]["other"].as_str()), (1, Some("S2")));
+
+    // The report holds every change, and the counts cover every kind.
+    let report = work.0.join("r.html");
+    failure(
+        &xldif(["compare", s(&base), s(&other), "--summary", "--format", "html", "-o", s(&report)]),
+        "invalid_argument",
+    );
+    failure(&xldif(["compare", s(&base), s(&other), "--summary", "--kind", "value"]), "invalid_argument");
+    assert!(!report.exists());
+
+    // A listing written to a file leaves the same overview on stdout.
+    let listing = work.0.join("changes.json");
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--limit", "0", "-o", s(&listing)]), "compare")["result"];
+    assert_eq!((r["sheets"].as_array().unwrap().len(), r["listed"].as_u64()), (41, Some(2400)));
+    assert!(r["sheets"][0].get("changes").is_none() && r["written"].is_string() && r["bytes"].is_u64());
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]), "compare")["result"];
+    assert_eq!((r["sheets"].as_array().unwrap().len(), r["sheets"][0]["counts"]["value"].as_u64()), (41, Some(60)));
+}
+
+#[test]
+fn the_limit_is_shared_across_sheets_and_kinds() {
+    // A busy first sheet with 300 amounts and a rewritten formula, two quiet
+    // sheets with 5 amounts each, and a defined name pointed elsewhere.
+    let work = Work::new();
+    let book = |shift: f64, formula: &str, rate: &str| {
+        amounts_book(&[("Busy", 300, shift, formula), ("Quiet1", 5, shift, ""), ("Quiet2", 5, shift, "")], Some(rate))
+    };
+    let base = work.file("a.xlsx", &book(0.0, "=B2+1|2", "=Busy!$B$2"));
+    let other = work.file("b.xlsx", &book(1000.0, "=B2+2|1003", "=Busy!$B$3"));
+
+    // The default limit is 100. Each bucket gets an equal share and what the
+    // small ones leave goes to the busy sheet's amounts, so the quiet sheets
+    // and the workbook's name are listed in full.
+    let r = &ok(&xldif(["compare", s(&base), s(&other)]), "compare")["result"];
+    assert_eq!(r["listed"], 100);
+    let listed =
+        |sheet: &Value, kind: &str| sheet["changes"].as_array().unwrap().iter().filter(|c| c["kind"] == kind).count();
+    let (busy, quiet) = (&r["sheets"][0], &r["sheets"][2]);
+    assert_eq!((listed(busy, "formula"), listed(busy, "value"), listed(quiet, "value")), (1, 88, 5));
+    assert_eq!(r["objects"][0]["kind"], "name");
+    // Inside a bucket, the first changes in document order.
+    let cells: Vec<&str> = busy["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["kind"] == "value")
+        .map(|c| c["base"]["cell"].as_str().unwrap())
+        .collect();
+    assert_eq!((cells[0], cells[87]), ("B2", "B89"));
+
+    // Counts cover every change, listed or not, and agree with the summary
+    // and with what is listed plus what is omitted.
+    assert_eq!(busy["counts"], serde_json::json!({"formula": 1, "value": 300, "valueComputed": 1}));
+    assert_eq!(r["objectCounts"], serde_json::json!({"name": 1}));
+    assert_eq!(r["omitted"]["Busy"], serde_json::json!({"value": 212, "valueComputed": 1}));
+    assert!(r["omitted"].get("Quiet2").is_none() && r["omitted"].get("(workbook)").is_none());
+    for sheet in r["sheets"].as_array().unwrap() {
+        let name = sheet["other"].as_str().unwrap();
+        for (key, n) in sheet["counts"].as_object().unwrap() {
+            let shown = sheet["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| c["kind"] == key.as_str() && c.get("computed").is_none())
+                .count() as u64;
+            assert_eq!(shown + r["omitted"][name][key].as_u64().unwrap_or(0), n.as_u64().unwrap(), "{name} {key}");
+        }
+    }
+    let summary = &r["summary"];
+    assert_eq!(counted(&r["sheets"], "value"), summary["valueInput"].as_u64().unwrap());
+    assert_eq!(counted(&r["sheets"], "formula"), summary["formula"].as_u64().unwrap());
+    assert_eq!(summary["objects"], 1);
+    let text = xldif(["compare", s(&base), s(&other), "--format", "text"]).stdout;
+    assert!(text.contains("\n[Busy] changed\t1 formula, 300 value, 1 valueComputed\n"), "{text}");
+    assert!(text.contains("\n[workbook]\t1 name\n"), "{text}");
+
+    // A limit smaller than the number of buckets goes to the most material
+    // kinds: the formula and the name, not the amounts.
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--limit", "2"]), "compare")["result"];
+    assert_eq!(r["sheets"][0]["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(r["sheets"][0]["changes"][0]["kind"], "formula");
+    assert_eq!(r["objects"][0]["kind"], "name");
+    assert_eq!(r["sheets"].as_array().unwrap().len(), 3, "sheets whose changes are left out are still named");
+
+    // 0 still lists everything.
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--limit", "0"]), "compare")["result"];
+    assert_eq!((r["listed"].as_u64(), r["omitted"].as_object().unwrap().len()), (Some(312), 1));
+}

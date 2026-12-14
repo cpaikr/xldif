@@ -73,11 +73,12 @@ to update ([installation](references/installation.md), "Updating"). Run
   A change names its place by cell or range only; to say what a cell is,
   read its row or column heading from the workbook and name the cell you
   read it from.
-- A summary count is exhaustive; a listing is not. When `omitted` is non-empty,
-  narrow with `--sheet` and `--kind` (or `--limit 0`) before claiming nothing
-  else changed. Values a formula recalculated are listed only with
-  `--computed` (`omitted` counts them as `valueComputed`); add it before
-  saying a calculated figure did not change.
+- Counts are exhaustive; a listing is not. Start with `compare --summary`,
+  which counts every change by sheet and kind; when a listing's `omitted`
+  is non-empty, narrow with `--sheet` and `--kind` before claiming nothing
+  else changed. Values a formula recalculated count as `valueComputed` and
+  are listed only with `--computed`; add it before saying a calculated
+  figure did not change.
 - xldif never writes over a compared workbook. Do not edit workbooks with
   other tools as part of a comparison.
 
