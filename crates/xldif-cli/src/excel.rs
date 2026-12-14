@@ -41,6 +41,7 @@ enum Mode {
 }
 
 impl Mode {
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only Windows drives Excel"))]
     const fn as_str(self) -> &'static str {
         match self {
             Self::Convert => "convert",
@@ -50,6 +51,7 @@ impl Mode {
 }
 
 /// What became of the Excel behind a request that ran out of time.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows drives Excel"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Leftover {
     /// None was started: a snapshot asks the user's running Excel.
@@ -64,6 +66,7 @@ enum Leftover {
 }
 
 /// Why Excel did not produce a copy.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows drives Excel"))]
 #[derive(Debug)]
 enum Refusal {
     /// No running Excel has the workbook open.
@@ -184,6 +187,7 @@ fn convertible(path: &Path) -> bool {
 
 /// What the script has said so far: the process id of the Excel it started
 /// (convert mode), and its last other line, the answer.
+#[cfg_attr(not(windows), allow(dead_code, reason = "only Windows drives Excel"))]
 #[derive(Default)]
 struct Said {
     excel: Option<u32>,
@@ -191,6 +195,7 @@ struct Said {
 }
 
 impl Said {
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only Windows drives Excel"))]
     fn take(&mut self, line: String) {
         match line.strip_prefix("pid\t") {
             Some(pid) => self.excel = pid.parse().ok().filter(|&pid| pid != 0),
