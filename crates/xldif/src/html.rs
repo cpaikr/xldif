@@ -951,6 +951,19 @@ const SCRIPT: &str = r#"
       return;
     }
   }
+  // The first mark of the next changed sheet in direction `d` (Shift+N,
+  // Shift+P), skipping the rest of this one's marks: going back too, the
+  // previous sheet opens at its first mark. With no other changed sheet,
+  // this one's first mark.
+  function stepSheet(d){
+    for(var j=1;j<=links.length;j++){
+      var s=((current+d*j)%links.length+links.length)%links.length;
+      if(!changed(s)) continue;
+      open(s);
+      if(stops.length) select(0);
+      return;
+    }
+  }
   document.getElementById('next').onclick=function(){step(1)};
   document.getElementById('prev').onclick=function(){step(-1)};
   function toggle(button,cls,invert){
@@ -1001,8 +1014,10 @@ const SCRIPT: &str = r#"
   document.addEventListener('keydown',function(e){
     if(typing(e.target)||e.ctrlKey||e.metaKey||e.altKey) return;
     var k=letter(e);
-    if(k==='n'||k==='j') step(1);
-    else if(k==='p'||k==='k') step(-1);
+    // Shift is read from the event, so Caps Lock does not change the step.
+    var go=e.shiftKey?stepSheet:step;
+    if(k==='n'||k==='j') go(1);
+    else if(k==='p'||k==='k') go(-1);
     else if(k==='i') document.getElementById('infobtn').click();
     else{ var f={f:1,c:2,v:4,x:8}[k]; if(f) filters.forEach(function(x){ if(x.bit===f) x.box.click(); }); }
   });
@@ -1100,7 +1115,7 @@ pub fn render_html(
     // the key that does the same sits beside it. The filters share one
     // box, one per kind of cell change: a typed value, a value a formula
     // recalculated, a formula, formatting.
-    out.push_str("</p><div class=\"ctl\"><div class=\"nav\"><button id=\"prev\" title=\"Previous change (P or K)\">Previous<kbd>P</kbd></button><span id=\"at\" aria-live=\"polite\"></span><button id=\"next\" class=\"primary\" title=\"Next change (N or J)\">Next<kbd>N</kbd></button></div><label class=\"check\"><input type=\"checkbox\" id=\"only\" checked> Changes only</label><div class=\"show\" role=\"group\" aria-labelledby=\"showl\"><span id=\"showl\">Show</span>");
+    out.push_str("</p><div class=\"ctl\"><div class=\"nav\"><button id=\"prev\" title=\"Previous change (P or K); Shift+P goes to the previous changed sheet\">Previous<kbd>P</kbd></button><span id=\"at\" aria-live=\"polite\"></span><button id=\"next\" class=\"primary\" title=\"Next change (N or J); Shift+N goes to the next changed sheet\">Next<kbd>N</kbd></button></div><label class=\"check\"><input type=\"checkbox\" id=\"only\" checked> Changes only</label><div class=\"show\" role=\"group\" aria-labelledby=\"showl\"><span id=\"showl\">Show</span>");
     let boxes = [
         ("inpck", INPUTS, "Show or hide changed values typed into cells, not filled by a formula (V)", 'V'),
         (

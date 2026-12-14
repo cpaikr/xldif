@@ -253,6 +253,8 @@ Plain bordered buttons, like Excel's ribbon in its quietest form.
   and its count out of the tally and tabs. A row's tick takes the colour
   of the first kind shown: value, formula, object, format.
 - Each control carries its shortcut as a keycap (N, P, V, C, X, F, I).
+  Shift+N and Shift+P, from changed sheet to changed sheet, are named in
+  the Next and Previous buttons' tooltips rather than in more keycaps.
 
 ### Grid
 - **Headers:** header grey, muted, centered letters and right-aligned row

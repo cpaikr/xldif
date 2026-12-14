@@ -538,7 +538,9 @@ darty's upgrade without its installers and receipts.
   - Previous and next change buttons (`N`/`P`/`J`/`K`). Past a sheet's
     last mark they open the next sheet with changes at its first mark
     (going back, the previous one at its last), skipping unchanged
-    sheets and wrapping at the ends.
+    sheets and wrapping at the ends. With Shift (2026-12-14, from pptdif)
+    they go straight to the first mark of the next or previous changed
+    sheet, so a sheet with hundreds of marks need not be stepped through.
   - A "changes only" checkbox; a "Show" group of four filters, one per
     kind of cell change: Inputs (`V`, typed values), Calculated (`C`,
     values a formula recalculated), Formulas (`X`), and Formats (`F`).
