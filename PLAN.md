@@ -49,6 +49,9 @@ Status:
   it replaced v0.0.2 with v0.0.3 on Windows, first ships in the release
   after v0.1.0. v0.1.0 has neither the command nor archive digests in its
   manifest, so its users replace `xldif.exe` by hand once.
+- v0.2.0 (2026-12-14) is the second release: `upgrade`, the size-based
+  Excel conversion time limit and `excel_timeout`, `cells` across every
+  sheet, and `compare --summary` with per-sheet counts and a shared limit.
 
 ## Decisions
 
