@@ -566,12 +566,16 @@ mod tests {
 
     #[test]
     fn the_manifest_release_yml_writes_parses() {
-        // The shape the "Write the release manifest" step produces.
-        let text = r#"{"version":"0.0.2","tag":"v0.0.2","targets":[{"target":"x86_64-pc-windows-msvc","archive":"xldif-v0.0.2-x86_64-pc-windows-msvc.zip"}]}"#;
-        let manifest: Manifest = serde_json::from_str(text).unwrap();
-        let release = assess(&manifest, Some("x86_64-pc-windows-msvc")).unwrap();
-        assert_eq!(release.version, Version(0, 0, 2));
-        assert!(release.archive_url.unwrap().ends_with("/v0.0.2/xldif-v0.0.2-x86_64-pc-windows-msvc.zip"));
+        // The shape the "Write the release manifest" step produces, and the
+        // shape v0.1.0 published before it carried digests.
+        let current = r#"{"version":"0.0.2","tag":"v0.0.2","sourceRevision":"abc123","targets":[{"target":"x86_64-pc-windows-msvc","archive":"xldif-v0.0.2-x86_64-pc-windows-msvc.zip","sha256":"98ea6e4f216f2fb4b69fff9b3a44842c38686ca685f3f55dc48c5d3fb1107be4"}]}"#;
+        let first = r#"{"version":"0.0.2","tag":"v0.0.2","targets":[{"target":"x86_64-pc-windows-msvc","archive":"xldif-v0.0.2-x86_64-pc-windows-msvc.zip"}]}"#;
+        for text in [current, first] {
+            let manifest: Manifest = serde_json::from_str(text).unwrap();
+            let release = assess(&manifest, Some("x86_64-pc-windows-msvc")).unwrap();
+            assert_eq!(release.version, Version(0, 0, 2));
+            assert!(release.archive_url.unwrap().ends_with("/v0.0.2/xldif-v0.0.2-x86_64-pc-windows-msvc.zip"));
+        }
     }
 
     fn record(observed_at: i64, version: Option<&str>) -> CacheRecord {
