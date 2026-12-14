@@ -39,11 +39,13 @@ asks about formatting. Hidden rows and columns are always reported.
 `.xls`, `.xlsb`, and password-protected workbooks work where Excel is
 installed (Windows): xldif reads a copy Excel saves as `.xlsx`, which takes
 about fifteen seconds a file, and says so in a `converted_by_excel` warning.
-Values are then as Excel calculated them on opening, and font and colour
-differences against a file that was not converted may come from the
+Excel does not recalculate the copy, so values are as last saved; font and
+colour differences against a file that was not converted may come from the
 conversion. A password to open goes in the `XLDIF_PASSWORD` environment
 variable; ask the user to set it rather than putting a password on a command
-line.
+line. Excel gets at least three minutes a file, more for a large one; past
+that the command fails with `excel_timeout`, and retrying often works. For a
+very large workbook, set `XLDIF_EXCEL_TIMEOUT` to a number of seconds.
 
 A workbook that is open in Excel is read as last saved, with an
 `open_in_another_program` warning. When the user wants what is on their

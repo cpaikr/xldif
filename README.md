@@ -73,8 +73,11 @@ Excel, where installed (Windows), is used for two things, each reported in a
 warning:
 
 - A `.xls`, `.xlsb`, or password-protected workbook is read through a copy
-  that a hidden Excel saves as `.xlsx` (about fifteen seconds a file). Set
-  `XLDIF_PASSWORD` for a password to open.
+  that a hidden Excel saves as `.xlsx` without recalculating it (about
+  fifteen seconds a file). Set `XLDIF_PASSWORD` for a password to open.
+  Excel gets three minutes, or a minute plus ten seconds a MiB for a larger
+  file; `XLDIF_EXCEL_TIMEOUT` sets another limit in seconds. Past the limit
+  the command fails with `excel_timeout` and the hidden Excel is ended.
 - A workbook that is open in Excel is read as last saved. `--unsaved` reads
   what Excel holds now instead, unsaved edits included; the open workbook is
   not saved, closed, or changed.

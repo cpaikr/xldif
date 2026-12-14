@@ -27,7 +27,8 @@ formulas without a stored result).
 
 Excel (Windows only) is used for two things, each with a warning:
   .xls, .xlsb, and password-protected workbooks are read through a copy a
-  hidden Excel saves as .xlsx (set XLDIF_PASSWORD for a password to open).
+  hidden Excel saves as .xlsx (set XLDIF_PASSWORD for a password to open,
+  XLDIF_EXCEL_TIMEOUT for Excel's time limit in seconds).
   A workbook open in Excel is read as last saved; --unsaved reads what Excel
   holds now instead, without saving or changing the open workbook.";
 

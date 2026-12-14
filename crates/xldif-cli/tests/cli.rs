@@ -265,6 +265,35 @@ fn reading_failures_have_stable_codes() {
     assert!(env["error"]["hint"].is_string());
 }
 
+/// A bad Excel time limit fails before Excel starts, and only when Excel
+/// would be asked.
+#[cfg(windows)]
+#[test]
+fn a_bad_excel_timeout_fails_before_excel_starts() {
+    let work = Work::new();
+    let ole = work.file("old.xls", &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0]);
+    let run = |value: &str, path: &Path| {
+        let out = Command::new(env!("CARGO_BIN_EXE_xldif"))
+            .args(["inspect", s(path)])
+            .env("XLDIF_EXCEL_TIMEOUT", value)
+            .output()
+            .unwrap();
+        Run {
+            code: out.status.code().unwrap(),
+            stdout: String::from_utf8(out.stdout).unwrap(),
+            stderr: String::from_utf8(out.stderr).unwrap(),
+        }
+    };
+    for bad in ["0", "1.5", "soon"] {
+        let env = failure(&run(bad, &ole), "invalid_argument");
+        assert!(env["error"]["message"].as_str().unwrap().starts_with("XLDIF_EXCEL_TIMEOUT must be"), "{env}");
+        assert!(env["error"]["hint"].as_str().unwrap().contains("unset XLDIF_EXCEL_TIMEOUT"), "{env}");
+    }
+    // A workbook the reader takes never needs Excel, so the setting is not read.
+    let book = work.basic();
+    assert_eq!(run("soon", &book).code, 0);
+}
+
 /// A workbook's path need not be valid Unicode (Unix allows any bytes but
 /// `/` and NUL in a name).
 #[cfg(unix)]

@@ -88,14 +88,26 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
 - **Excel converts; it never reads.** Where a workbook reaches the reader
   only through Excel, Excel saves a copy and that copy goes through the same
   reader as any other file, in a scratch directory removed before the
-  command returns. A warning names the route (`converted_by_excel`,
-  `unsaved_state`), because Excel recalculates on opening and rewrites
-  fonts. An open workbook is looked up among the objects running programs
-  have registered and copied with `SaveCopyAs`; it is never saved, closed,
-  or loaded by xldif. Excel is asked for a conversion only when the reader
-  has already rejected the file as a compound or binary workbook, and the
-  copy is refused unless Excel reports one of its own workbook formats: it
-  would otherwise open any file as text.
+  command returns; copies are never kept for a later run. A warning names
+  the route (`converted_by_excel`, `unsaved_state`), because Excel rewrites
+  fonts, and an open workbook holds what the running Excel last
+  calculated. A conversion opens the file with calculation set to manual,
+  so the copy holds the values as last saved. An open workbook is looked
+  up among the objects running programs have registered and copied with
+  `SaveCopyAs`; it is never saved, closed, or loaded by xldif. Excel is
+  asked for a conversion only when the reader has already rejected the
+  file as a compound or binary workbook, and the copy is refused unless
+  Excel reports one of its own workbook formats: it would otherwise open
+  any file as text.
+- **Excel gets a time limit, and xldif ends only its own Excel.** The
+  limit is three minutes, or a minute plus ten seconds a MiB of the file,
+  unless `XLDIF_EXCEL_TIMEOUT` sets one in whole seconds; another value
+  fails with `invalid_argument` before Excel starts
+  ([excel.rs](crates/xldif-cli/src/excel.rs)).
+  A conversion's script names the process of the Excel it started before
+  opening the workbook; past the limit xldif ends PowerShell and then that
+  process, through `taskkill` filtered to `EXCEL.EXE`. A snapshot asks the
+  user's running Excel, which is never ended.
 - **Deterministic results.** Content hashes are fixed (FNV-1a) and every
   alignment tie breaks by index, so the same inputs always give the same
   changes and ids. Change ids derive from locations, never from list order.
@@ -138,6 +150,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   `error.code` (`file_not_found`, `invalid_archive`, `unsupported_format`,
   `invalid_xml`, `invalid_argument`, `output_exists`, `io_error`,
   `excel_failed` when Excel would not hand over an open workbook,
+  `excel_timeout` when Excel did not finish a conversion or hand over an
+  open workbook within its time limit,
   `internal_error` for a panic, which is a bug, and `upgrade`'s own codes,
   listed in [PLAN.md](PLAN.md#upgrade)); 2 is an invalid invocation
   (`invalid_invocation`). A stdout write that fails for another reason than
