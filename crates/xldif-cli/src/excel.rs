@@ -54,9 +54,12 @@ impl Mode {
 enum Leftover {
     /// None was started: a snapshot asks the user's running Excel.
     NoneStarted,
-    /// The hidden Excel xldif started was ended; its process id.
+    /// The hidden Excel xldif started was ended and has exited; its process
+    /// id.
     Ended(u32),
-    /// The hidden Excel could not be named or ended.
+    /// The hidden Excel xldif started had exited before the limit passed.
+    Exited,
+    /// The hidden Excel could not be named, ended, or seen to exit.
     MayRemain,
 }
 
@@ -76,8 +79,8 @@ const TIMEOUT_VAR: &str = "XLDIF_EXCEL_TIMEOUT";
 
 /// How long Excel gets to hand over a workbook of `bytes` bytes: a minute to
 /// start, plus ten seconds a MiB, and never less than three minutes. The
-/// three minutes this replaced were too short for a 52 MB `.xlsb`, which
-/// took 161 seconds alone with other Excels running.
+/// fixed three minutes this replaced were too short for a large `.xlsb`
+/// (issue #36).
 fn default_timeout(bytes: u64) -> Duration {
     const MIB: u64 = 1 << 20;
     Duration::from_secs((60 + bytes.saturating_mul(10) / MIB).max(180))
@@ -113,11 +116,13 @@ fn timed_out(doing: &str, seconds: u64, leftover: Leftover, next: &str) -> Failu
     let leftover = match leftover {
         Leftover::NoneStarted => String::new(),
         Leftover::Ended(pid) => format!("; xldif ended the hidden Excel it had started (process {pid})"),
+        Leftover::Exited => "; the hidden Excel xldif started had already exited".to_owned(),
         Leftover::MayRemain => "; the hidden Excel xldif started may still be running".to_owned(),
     };
+    let within = if seconds == 1 { "1 second".to_owned() } else { format!("{seconds} seconds") };
     Failure::new(
         "excel_timeout",
-        format!("Excel did not finish {doing} within {seconds} seconds{leftover}"),
+        format!("Excel did not finish {doing} within {within}{leftover}"),
         Some(format!(
             "retrying may work, since a busy machine or other Excel instances slow Excel down; or set \
              {TIMEOUT_VAR} to more seconds{next}"
@@ -195,20 +200,72 @@ impl Said {
     }
 }
 
-/// Ends the Excel with process id `pid` and nothing else: `taskkill`'s
-/// filter passes over the process unless its image is `EXCEL.EXE`. The
-/// process is still running when this is called, so its id has not been
-/// reused.
+// Ending Excel goes through `taskkill` and `tasklist`, not a process handle
+// (`OpenProcess`, `TerminateProcess`, `WaitForSingleObject`): the workspace
+// forbids unsafe code, and `forbid` cannot be lifted for one module.
+
+/// Whether an `EXCEL.EXE` with process id `pid` is running, or `None` when
+/// `tasklist` cannot say.
 #[cfg(windows)]
-fn end_excel(root: &Path, pid: u32) -> bool {
+fn excel_running(root: &Path, pid: u32) -> Option<bool> {
     use std::process::{Command, Stdio};
-    Command::new(root.join(r"System32\taskkill.exe"))
+    let out = Command::new(root.join(r"System32\tasklist.exe"))
+        .args(["/FI", &format!("PID eq {pid}"), "/FI", "IMAGENAME eq EXCEL.EXE", "/NH", "/FO", "CSV"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| lists_excel(&String::from_utf8_lossy(&out.stdout), pid))
+}
+
+/// Whether `tasklist /NH /FO CSV` output lists an `EXCEL.EXE` with process
+/// id `pid`: a line `"EXCEL.EXE","1234",...`. With no match `tasklist`
+/// prints a notice in the system's language instead, and still exits 0.
+#[cfg(any(windows, test))]
+fn lists_excel(stdout: &str, pid: u32) -> bool {
+    let pid = pid.to_string();
+    stdout.lines().any(|line| {
+        let mut fields = line.trim().trim_start_matches('"').split("\",\"");
+        fields.next().is_some_and(|image| image.eq_ignore_ascii_case("EXCEL.EXE")) && fields.next() == Some(&pid)
+    })
+}
+
+/// Ends the hidden Excel with process id `pid` that the script started, and
+/// says what became of it; `running` is whether it was running when the
+/// limit passed. `taskkill`'s exit status cannot say: it is 0 when its
+/// filter matches nothing, and `/F` returns before the process has exited.
+/// So `tasklist` decides, and Excel counts as ended only once it is gone.
+///
+/// The script holds this Excel through COM until the script is ended, so
+/// it was running when it was named; its id could have gone to another Excel
+/// only if it crashed between being named and the limit, which the
+/// `IMAGENAME` filter narrows to another Excel but cannot rule out.
+#[cfg(windows)]
+fn end_excel(root: &Path, pid: u32, running: Option<bool>) -> Leftover {
+    use std::process::{Command, Stdio};
+    use std::time::Instant;
+
+    /// How long an ended Excel gets to exit, which it normally does at once.
+    const EXITING: Duration = Duration::from_secs(30);
+    match running {
+        Some(true) => {}
+        Some(false) => return Leftover::Exited,
+        None => return Leftover::MayRemain,
+    }
+    let _ = Command::new(root.join(r"System32\taskkill.exe"))
         .args(["/F", "/PID", &pid.to_string(), "/FI", "IMAGENAME eq EXCEL.EXE"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .status();
+    let started = Instant::now();
+    loop {
+        match excel_running(root, pid) {
+            Some(false) => return Leftover::Ended(pid),
+            _ if started.elapsed() >= EXITING => return Leftover::MayRemain,
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -256,31 +313,41 @@ fn excel(mode: Mode, input: &Path, output: &Path, scratch: &Scratch, limit: Dura
         }
     });
     let started = Instant::now();
+    // Past the limit, a conversion still waits for its Excel to be named.
+    let patience = if mode == Mode::Convert { limit.saturating_add(STARTING) } else { limit };
+    let until = |said: &Said| if said.excel.is_none() { patience } else { limit };
     let mut said = Said::default();
     let finished = loop {
-        match lines.recv_timeout(limit.saturating_sub(started.elapsed())) {
+        // Once the limit has passed this takes only what is already queued.
+        match lines.recv_timeout(until(&said).saturating_sub(started.elapsed())) {
             Ok(line) => said.take(line),
             Err(RecvTimeoutError::Disconnected) => break true,
             Err(RecvTimeoutError::Timeout) => break false,
         }
-    };
-    if !finished {
-        if mode == Mode::Convert {
-            let patience = limit.saturating_add(STARTING);
-            while said.excel.is_none() {
-                match lines.recv_timeout(patience.saturating_sub(started.elapsed())) {
-                    Ok(line) => said.take(line),
-                    Err(_) => break,
-                }
-            }
+        // "ok" is the script's last line: Excel has saved the copy and been
+        // let go, whether or not the limit has passed meanwhile.
+        if said.answer == "ok" {
+            break true;
         }
+    };
+    // Whether the Excel was still there when the limit passed, asked before
+    // PowerShell, which holds it, is ended.
+    let running = match (finished, mode, said.excel) {
+        (false, Mode::Convert, Some(pid)) => excel_running(&root, pid),
+        _ => None,
+    };
+    // The answer may have come while that was asked.
+    while let Ok(line) = lines.try_recv() {
+        said.take(line);
+    }
+    if !finished && said.answer != "ok" {
         let _ = child.kill();
         let _ = child.wait();
         let leftover = match (mode, said.excel) {
             // The running Excel a snapshot asks is the user's: never ended.
             (Mode::Snapshot, _) => Leftover::NoneStarted,
-            (Mode::Convert, Some(pid)) if end_excel(&root, pid) => Leftover::Ended(pid),
-            (Mode::Convert, _) => Leftover::MayRemain,
+            (Mode::Convert, Some(pid)) => end_excel(&root, pid, running),
+            (Mode::Convert, None) => Leftover::MayRemain,
         };
         return Err(Refusal::TimedOut { seconds: limit.as_secs(), leftover });
     }
@@ -406,7 +473,19 @@ mod tests {
 
     use xldif::ErrorCode;
 
-    use super::{Said, default_timeout, timeout};
+    use super::{Said, default_timeout, lists_excel, timeout};
+
+    #[test]
+    fn tasklist_output_names_an_excel_only_by_its_image_and_exact_id() {
+        let listed = "\"EXCEL.EXE\",\"4242\",\"Console\",\"1\",\"98,304 K\"\r\n";
+        assert!(lists_excel(listed, 4242));
+        assert!(lists_excel(&listed.to_lowercase(), 4242));
+        assert!(!lists_excel(listed, 424));
+        assert!(!lists_excel(listed, 42_420));
+        assert!(!lists_excel("\"EXCELX.EXE\",\"4242\",\"Console\",\"1\",\"1 K\"", 4242));
+        assert!(!lists_excel("INFO: No tasks are running which match the specified criteria.\r\n", 4242));
+        assert!(!lists_excel("", 4242));
+    }
 
     const MIB: u64 = 1 << 20;
 
@@ -416,7 +495,7 @@ mod tests {
         assert_eq!(seconds(0), 180);
         assert_eq!(seconds(12 * MIB), 180);
         assert_eq!(seconds(13 * MIB), 190);
-        assert_eq!(seconds(52_000_000), 555);
+        assert_eq!(seconds(50 * MIB), 560);
         assert_eq!(seconds(100 * MIB), 1060);
         // Never overflows.
         assert!(seconds(u64::MAX) > 180);

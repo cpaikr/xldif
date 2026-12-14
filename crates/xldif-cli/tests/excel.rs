@@ -266,7 +266,7 @@ fn a_conversion_past_its_time_limit_fails_and_ends_the_excel_it_started() {
     assert_eq!(env["error"]["code"], "excel_timeout", "{env}");
     let message = env["error"]["message"].as_str().unwrap();
     assert!(
-        message.starts_with("Excel did not finish converting ") && message.contains(" within 1 seconds"),
+        message.starts_with("Excel did not finish converting ") && message.contains(" within 1 second;"),
         "{message}"
     );
     assert!(env["error"]["hint"].as_str().unwrap().contains("XLDIF_EXCEL_TIMEOUT"), "{env}");
@@ -278,11 +278,8 @@ fn a_conversion_past_its_time_limit_fails_and_ends_the_excel_it_started() {
         .unwrap_or_else(|| panic!("names the Excel it ended: {message}"));
 
     // That Excel was started by xldif, not one already running (the user's,
-    // or another test's), and it is gone.
+    // or another test's), and it is gone already: xldif says it ended it
+    // only once it has seen it exit.
     assert!(!before.contains(&pid), "{pid} was running before");
-    let started = Instant::now();
-    while excel_processes().contains(&pid) {
-        assert!(started.elapsed() < Duration::from_secs(10), "Excel {pid} is still running");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    assert!(!excel_processes().contains(&pid), "Excel {pid} is still running");
 }

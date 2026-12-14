@@ -1,5 +1,6 @@
 //! The CLI as an external process: the process contract.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -895,14 +896,21 @@ fn compare_lists_calculated_values_only_with_computed() {
     let text = xldif(["compare", s(&base), s(&other), "--format", "text"]).stdout;
     assert!(text.contains("2 value change(s) on cells a formula fills not listed (add --computed)"), "{text}");
     assert!(!text.contains("[T]") && !text.contains("more change(s) left out"), "{text}");
-    // A sheet asked for by name stays, and --kind counts what it leaves out
-    // by kind, so the hint names only what --computed would list.
+    // A sheet asked for by name stays. `omitted` keys computed values as
+    // `counts` does whatever left them out, --kind included, but the text
+    // hint names only what --computed would list.
     let r = &ok(&xldif(["compare", s(&base), s(&other), "--sheet", "T"]), "compare")["result"];
     assert_eq!((r["sheets"][0]["other"].as_str(), r["omitted"]["T"]["valueComputed"].as_u64()), (Some("T"), Some(1)));
     let r = &ok(&xldif(["compare", s(&base), s(&other), "--kind", "formula"]), "compare")["result"];
-    assert_eq!((r["omitted"]["S"]["value"].as_u64(), r["omitted"]["T"]["value"].as_u64()), (Some(2), Some(1)));
+    assert_eq!(r["omitted"], serde_json::json!({"S": {"value": 1, "valueComputed": 1}, "T": {"valueComputed": 1}}));
     let text = xldif(["compare", s(&base), s(&other), "--kind", "formula", "--format", "text"]).stdout;
     assert!(!text.contains("add --computed") && text.contains("3 more change(s) left out"), "{text}");
+    let text = xldif(["compare", s(&base), s(&other), "--sheet", "T", "--format", "text"]).stdout;
+    assert!(
+        text.lines().any(|l| l == "1 value change(s) on cells a formula fills not listed (add --computed)"),
+        "{text}"
+    );
+    assert!(text.contains("2 more change(s) left out"), "{text}");
 
     // --computed lists it, marked as computed.
     let r = &ok(&xldif(["compare", s(&base), s(&other), "--computed"]), "compare")["result"];
@@ -1013,6 +1021,33 @@ fn summary_names_every_changed_sheet_with_its_counts_and_lists_nothing() {
     assert_eq!((r["sheets"].as_array().unwrap().len(), r["sheets"][0]["counts"]["value"].as_u64()), (41, Some(60)));
 }
 
+/// For every listed sheet and the workbook's objects, and for every key of
+/// `counts`, the changes listed (a computed value under `valueComputed`)
+/// plus those `omitted` are the count, and `omitted` has no other keys.
+fn assert_listed_and_omitted_are_counted(r: &Value) {
+    let check = |name: &str, counts: &Value, changes: &Value| {
+        let mut seen: BTreeMap<String, u64> = BTreeMap::new();
+        for c in changes.as_array().unwrap() {
+            let key = if c["kind"] == "value" && c["computed"] == true {
+                "valueComputed"
+            } else {
+                c["kind"].as_str().unwrap()
+            };
+            *seen.entry(key.to_owned()).or_default() += 1;
+        }
+        for (key, n) in r["omitted"][name].as_object().into_iter().flatten() {
+            *seen.entry(key.clone()).or_default() += n.as_u64().unwrap();
+        }
+        let counts: BTreeMap<String, u64> =
+            counts.as_object().unwrap().iter().map(|(k, n)| (k.clone(), n.as_u64().unwrap())).collect();
+        assert_eq!(seen, counts, "{name}: listed plus omitted against counts");
+    };
+    for sheet in r["sheets"].as_array().unwrap() {
+        check(sheet["other"].as_str().unwrap(), &sheet["counts"], &sheet["changes"]);
+    }
+    check("(workbook)", &r["objectCounts"], &r["objects"]);
+}
+
 #[test]
 fn the_limit_is_shared_across_sheets_and_kinds() {
     // A busy first sheet with 300 amounts and a rewritten formula, two quiet
@@ -1050,18 +1085,7 @@ fn the_limit_is_shared_across_sheets_and_kinds() {
     assert_eq!(r["objectCounts"], serde_json::json!({"name": 1}));
     assert_eq!(r["omitted"]["Busy"], serde_json::json!({"value": 212, "valueComputed": 1}));
     assert!(r["omitted"].get("Quiet2").is_none() && r["omitted"].get("(workbook)").is_none());
-    for sheet in r["sheets"].as_array().unwrap() {
-        let name = sheet["other"].as_str().unwrap();
-        for (key, n) in sheet["counts"].as_object().unwrap() {
-            let shown = sheet["changes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|c| c["kind"] == key.as_str() && c.get("computed").is_none())
-                .count() as u64;
-            assert_eq!(shown + r["omitted"][name][key].as_u64().unwrap_or(0), n.as_u64().unwrap(), "{name} {key}");
-        }
-    }
+    assert_listed_and_omitted_are_counted(r);
     let summary = &r["summary"];
     assert_eq!(counted(&r["sheets"], "value"), summary["valueInput"].as_u64().unwrap());
     assert_eq!(counted(&r["sheets"], "formula"), summary["formula"].as_u64().unwrap());
@@ -1069,6 +1093,22 @@ fn the_limit_is_shared_across_sheets_and_kinds() {
     let text = xldif(["compare", s(&base), s(&other), "--format", "text"]).stdout;
     assert!(text.contains("\n[Busy] changed\t1 formula, 300 value, 1 valueComputed\n"), "{text}");
     assert!(text.contains("\n[workbook]\t1 name\n"), "{text}");
+
+    // Under every filter: with --computed the limit cuts the computed value
+    // and `omitted` keys it as `counts` does, and --kind leaves kinds out
+    // under the same keys.
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--computed", "--limit", "2"]), "compare")["result"];
+    assert_eq!(r["omitted"]["Busy"], serde_json::json!({"value": 300, "valueComputed": 1}));
+    assert_listed_and_omitted_are_counted(r);
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--computed", "--limit", "40"]), "compare")["result"];
+    let changes = r["sheets"][0]["changes"].as_array().unwrap();
+    assert!(changes.iter().any(|c| c["kind"] == "value" && c["computed"] == true), "listed and marked");
+    assert_listed_and_omitted_are_counted(r);
+    let r = &ok(&xldif(["compare", s(&base), s(&other), "--kind", "value", "--limit", "20"]), "compare")["result"];
+    assert_eq!(r["omitted"]["(workbook)"], serde_json::json!({"name": 1}));
+    assert_listed_and_omitted_are_counted(r);
+    let run = xldif(["compare", s(&base), s(&other), "--kind", "value", "--computed", "--limit", "20"]);
+    assert_listed_and_omitted_are_counted(&ok(&run, "compare")["result"]);
 
     // A limit smaller than the number of buckets goes to the most material
     // kinds: the formula and the name, not the amounts.

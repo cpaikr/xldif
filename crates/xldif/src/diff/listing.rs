@@ -150,10 +150,16 @@ pub struct Listing {
     pub computed_listed: bool,
     /// Changes listed below.
     pub listed: usize,
-    /// Changes left out by the filter or limit, by sheet name and kind;
-    /// computed values the sheet and kind filters asked for but
-    /// `without_computed` left out count as `valueComputed`.
+    /// Changes left out by the filter or limit, by sheet name and the key
+    /// [`Counts`] uses (computed values as `valueComputed`, whatever left
+    /// them out), so for each key a sheet's listed changes plus its omitted
+    /// ones are its count.
     pub omitted: BTreeMap<String, BTreeMap<&'static str, usize>>,
+    /// Of the omitted computed values, those only `without_computed` left
+    /// out: what `--computed` would add, the limit permitting. Text views
+    /// name them apart; JSON readers have `computedListed`.
+    #[serde(skip)]
+    pub computed_unlisted: usize,
     /// Every workbook-level change by kind, listed or not.
     pub object_counts: Counts,
     pub sheets: Vec<SheetComparison>,
@@ -311,7 +317,7 @@ impl Comparison {
             fits
         };
 
-        let mut listed = 0;
+        let (mut listed, mut computed_unlisted) = (0, 0);
         let mut omitted: BTreeMap<String, BTreeMap<&'static str, usize>> = BTreeMap::new();
         let object_counts = counts(&self.objects);
         let mut sheets = Vec::new();
@@ -332,15 +338,17 @@ impl Comparison {
                 && !sheet.renamed
                 && !sheet.moved;
             for change in std::mem::take(&mut sheet.changes) {
-                // A computed value counts as `valueComputed` only when
-                // --computed alone would list it.
-                let asked = filter.asks(named, &change);
-                let left_computed = asked && filter.without_computed && change.computed;
-                if asked && !left_computed && fits(&change, place) {
+                // `omitted` uses the keys `counts` does, so for every sheet
+                // and key what is listed plus what is omitted is the count,
+                // whichever filter or the limit left a change out.
+                if filter.wants(named, &change) && fits(&change, place) {
                     listed += 1;
                     kept.push(change);
                 } else {
-                    let key = if left_computed { "valueComputed" } else { change.kind.as_str() };
+                    if filter.asks(named, &change) && filter.without_computed && change.computed {
+                        computed_unlisted += 1;
+                    }
+                    let key = count_key(change.kind, change.computed);
                     *omitted.entry(name.clone()).or_default().entry(key).or_default() += 1;
                 }
             }
@@ -355,7 +363,8 @@ impl Comparison {
                 listed += 1;
                 objects.push(change);
             } else {
-                *omitted.entry("(workbook)".to_owned()).or_default().entry(change.kind.as_str()).or_default() += 1;
+                let key = count_key(change.kind, change.computed);
+                *omitted.entry("(workbook)".to_owned()).or_default().entry(key).or_default() += 1;
             }
         }
         Listing {
@@ -366,6 +375,7 @@ impl Comparison {
             computed_listed: !filter.without_computed,
             listed,
             omitted,
+            computed_unlisted,
             object_counts,
             sheets,
             objects,

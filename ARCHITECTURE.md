@@ -167,9 +167,16 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   including one whose changes are all computed values, and no changes, so
   it grows with the sheets, not the changes. With `-o`, stdout carries the
   `--summary` result plus `written`, `bytes`, and, for a listing, `listed`.
+  For `--format html` that result always counts formatting
+  (`formatsCompared: true`), because the report holds it behind a filter
+  whatever `--formats` says, so it can name a sheet whose only changes are
+  formatting where `--summary` without `--formats` would not.
   A sheet's `counts` and `objectCounts` count every change by kind,
   whatever a listing leaves out, with value changes on cells a formula
-  fills apart as `valueComputed`. `--limit` (default 100) is shared across
+  fills apart as `valueComputed`. `omitted` uses the same keys, whichever
+  filter or the limit left a change out, so for every sheet and key the
+  changes listed (a computed value carries `computed: true`) plus those
+  omitted are the count. `--limit` (default 100) is shared across
   buckets of one sheet's, or the workbook's, changes of one kind
   ([`fair_shares`](crates/xldif/src/diff/listing.rs)): equal shares, what a
   bucket does not need shared again, and the remainder one at a time in a

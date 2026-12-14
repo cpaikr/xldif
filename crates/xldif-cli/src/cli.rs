@@ -135,10 +135,12 @@ Reading the result:
   so a listing samples every sheet: each sheet's changes of one kind (and
   the workbook's) get an equal share, what a share does not need goes to
   the others, and the rest goes to formulas, external links, names, sheets,
-  rows, columns, and values first. `listed` and `omitted` say what the
-  filters and --limit left out, by sheet and kind (valueComputed for values
-  a formula fills, which --computed lists). With -o, stdout carries the
-  --summary result plus `written`, `bytes`, and `listed`. Each change has
+  rows, columns, and values first. `listed` counts the changes listed, and
+  `omitted` what the filters and --limit left out, by sheet and the keys
+  counts uses (valueComputed for values a formula fills, whatever left them
+  out), so for every sheet and key, listed plus omitted is the count. With
+  -o, stdout carries the --summary result plus `written`, `bytes`, and, for
+  a listing (not --summary), `listed`. Each change has
   a stable id, a kind (value, formula, format, row, column, merge, comment, validation,
   conditional-format, hyperlink, sheet, name, theme, external-link), a status (changed, onlyBase, onlyOther, moved), base
   and other locations, and a numeric delta. A
@@ -160,7 +162,9 @@ Reading the result:
   summary.valueComputed and in omitted as valueComputed, and computedListed
   says whether they are listed. An HTML report holds every change behind
   filters: typed values and formulas shown at first, values a formula
-  fills hidden, formatting shown only with --formats.")]
+  fills hidden, formatting shown only with --formats. Its stdout result
+  counts formatting either way (formatsCompared is true), since the report
+  holds it.")]
     Compare {
         /// The earlier workbook (left side).
         base: PathBuf,

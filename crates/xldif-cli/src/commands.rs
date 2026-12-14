@@ -141,8 +141,11 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 // in the state --formats asks for.
                 let (listing, mut overview) =
                     comparison.list_with_overview(&Filter { sheet, kinds, all: true, ..Filter::default() });
-                // stdout names the sheets --summary would, not every sheet the
-                // report draws.
+                // stdout names every sheet that differs (every sheet with
+                // --all), not every sheet the report draws. Its counts include
+                // formatting, which the report holds, so formatsCompared is
+                // true and, unlike --summary without --formats, a sheet whose
+                // only changes are formatting is named.
                 overview.sheets.retain(|s| all || s.status != Status::Same);
                 let html = xldif::html::render_html(&listing, &b, &o, &report_warnings, formats);
                 let path = output.expect("checked above");
@@ -545,7 +548,7 @@ fn compare_text(l: &Listing, warnings: &[Warning]) -> String {
     write_summary(&mut out, &l.base, &l.other, &l.summary, l.formats_compared);
     // Computed values --computed would list are said apart from what
     // --sheet, --kind, and --limit left out.
-    let computed: usize = l.omitted.values().filter_map(|k| k.get("valueComputed")).sum();
+    let computed = l.computed_unlisted;
     if computed > 0 {
         let _ = writeln!(out, "{computed} value change(s) on cells a formula fills not listed (add --computed)");
     }
