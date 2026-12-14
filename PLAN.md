@@ -522,8 +522,9 @@ darty's upgrade without its installers and receipts.
 - **Tests.** Debug builds honor `XLDIF_FIXTURE_ARCHIVE_TARGET` and
   `XLDIF_FIXTURE_VERSION` so `tests/upgrade.rs` can run a copied test
   executable as an older archive build against a local origin. Passed on
-  Linux (2026-12-14); not yet run on Windows, where the running executable
-  is renamed aside rather than hard-linked.
+  Linux and in CI on Windows (windows-2025, 2026-12-14), where the running
+  executable is renamed aside rather than hard-linked. A real replacement
+  of one published release by the next is still to be seen.
 
 ## HTML report
 
