@@ -65,8 +65,10 @@ Status:
 | Fixtures | Synthetic workbooks written by `rust_xlsxwriter` with explicit formula results, plus hand-made Excel-saved files with invented content | rust_xlsxwriter stores 0 as every formula result unless told otherwise. Shared formulas, threaded comments, dynamic arrays, and real style inheritance only come from Excel |
 | Oracles | openpyxl for values and formulas; Excel COM on Windows for display strings (`Range.Text`) and for the cell's own format (`Range.Font`, `Interior`, `Borders`, alignment, protection) | Independent checks of the reader, not of xldif against itself. The format check reads the cell's own format, not `DisplayFormat`, which adds conditional formatting and table styles that xldif compares as rules or not at all. Theme and indexed colours stay symbolic in xldif and are not compared. Two cells share an edge and Excel reports one border for it, so a border agrees when it is the cell's own or its written neighbour's. On the private corpus (2026-11-13): 69,788 properties over 3,686 distinct formats agree, none differ |
 | Excel's role | A converter for inputs the reader rejects and a test oracle; never the reader | Reviewed 2026-11-11 with Excel on every machine that runs xldif: Excel reads formats one cell at a time through COM, which is far too slow, recalculates on open, and cannot run in CI. The reader's stored values stay the basis of a comparison |
+| Excel conversions | Excel opens the file with calculation set to manual, so the copy holds the values as last saved. Excel gets the larger of 180 s and 60 s plus 10 s a MiB of the file; `XLDIF_EXCEL_TIMEOUT` (whole seconds) overrides it. Past the limit the command fails with `excel_timeout`, and the hidden Excel xldif started, which the script names by process id before opening the workbook, is ended, and reported as ended only once it has exited; one that had already exited is not claimed, and no other Excel is touched. Converted copies are never cached between runs (2026-12-14, issue #36) | A fixed 180 s was too short for a large `.xlsb` (issue #36), was reported as `unsupported_format` (so an agent concluded the file could never be read), and left the hidden Excel running to slow later runs. Manual calculation, observed 2026-12-14 with one Excel build (`calcId` 191029) on synthetic Excel-saved `.xlsb` files with 4,000 `SUMPRODUCT` formulas over 20,000 rows: a workbook with a volatile formula converted in 6.8-9.3 s instead of 19.4-24.6 s, one without in 7.5-11.4 s instead of 12.7-18.7 s (three runs each). The copy kept the workbook's own mode (`auto` stayed `auto`, `manual` stayed `manual`) and a `=RAND()` cell's saved value, now asserted for `.xls` and `.xlsb` in `tests/excel.rs`; a manual-calculation `.xls` is unverified. No cache: the workbooks are confidential client files, so no copy outlives the command |
 | Open workbooks | Read as last saved, with an `open_in_another_program` warning; `--unsaved` reads a copy the running Excel makes with `SaveCopyAs` | The saved file is what anyone else would get, so it stays the default. The copy leaves the open workbook unsaved and untouched. The workbook is found among registered running objects, never asked for by name, which would make Excel load a file that is not open. Not handled: a workbook opened from OneDrive or SharePoint (Excel knows it by its web address), Protected View, and Excel while a cell is being edited; each fails with `excel_failed` and a hint |
 | Release checks | `xldif version [--check]`; release builds add an `update_available` advisory to a successful JSON envelope when a newer release is published. Evidence is the latest release's `release-manifest.json` through GitHub's latest-release download link, cached a day (an hour after a failure), fetched within 1.5 seconds. Only a known update is reported unasked; `version --check` reports missing or stale evidence and why. `XLDIF_NO_UPDATE_CHECK=1` turns checks off. The cache is read only when it is a regular file, and a command that reads or writes the cache file itself (possible only with `XLDIF_CACHE_DIR`) does not check. The advisory names `xldif upgrade` for a release archive build and the `cargo install` command for a source build (2026-12-07; upgrade 2026-12-14) | Follows darty's CLI version checking, smaller: xldif runs offline beside Excel, often on networks that block GitHub, so an advisory on every command saying it could not look would be noise. The request carries only the version in the user agent. Development builds never look on their own, so tests and smoke runs stay offline. `upgrade` waited until releases were in use; v0.1.0 was, and pptdif's upgrade had proven itself on a real release |
+| Progressive compare output | `compare --summary` counts changes by sheet and kind without listing them; every sheet gains `counts` and the result `objectCounts`. `--limit` drops from 500 to 100 and is shared fairly: each (sheet, kind) and (workbook, kind) bucket gets an equal share, unused shares are shared again, and the remainder goes in a fixed materiality order (formula, externalLink, name, sheet, row, column, value, computed value, comment, validation, conditionalFormat, merge, hyperlink, theme, format), then sheet order. No denser text listing: `--summary --format text` and `--sheet`/`--kind` narrowing replace it. `--summary` refuses `--kind` (its counts already cover every kind) and `--format html`. Contract stays 1: fields were only added, and `omitted` already says what a lower limit cuts. `omitted` uses the keys `counts` does, whatever left a change out, so listed plus omitted is each sheet's count per key; under `--computed` a computed value the limit cuts therefore counts as `valueComputed`, no longer `value`. dsdai has no summary mode to align with (2026-12-14, issue #20) | A listing of 500 changes was over 100 KB on a large workbook, filled in sheet order so the first busy sheet starved every later sheet and the workbook objects, and gave no way to see where changes were without reading it. An agent now reads a few KB of counts first and lists only what matters |
 | Confidentiality | Same rule as dsdai: real workbooks only under git-ignored `fixtures/private/`. Their contents, file names, and derived values never appear in tests, docs, or commits | Real inputs are audit workpapers |
 
 ## Architecture
@@ -178,8 +180,9 @@ Based on dsdai's contract version 1:
   bounds violations, as in dsdai), `invalid_xml`, `invalid_argument`,
   `output_exists`, and `io_error`, plus `unsupported_format`, which is new
   for `.xlsb` and `.xls` where Excel cannot convert them, `excel_failed`
-  for `--unsaved` when Excel does not hand the workbook over, and
-  `internal_error` for a panic. `upgrade` adds its own (see "Upgrade").
+  for `--unsaved` when Excel does not hand the workbook over,
+  `excel_timeout` when Excel does not finish either within its time limit,
+  and `internal_error` for a panic. `upgrade` adds its own (see "Upgrade").
 - `metadata.contract` starts at 1; new fields are added without removing old
   ones.
 
@@ -189,10 +192,24 @@ Commands:
   sheets (order, visibility, used range, cell, formula, and comment counts),
   defined names, calculation settings, date system, the files external
   links name, and reader warnings.
+- `xldif cells BOOK [--sheet NAME] [--range A1:F40] [--limit N (default
+  1000)]` lists cells with content and what each shows, with its number
+  format code and whether its row or column is hidden. Without `--sheet` it
+  lists every worksheet in one read (`result.sheets`, hidden ones included,
+  chartsheets left out); `--range` applies to each sheet and `--limit` to
+  the total, with `omitted` per sheet. Decided 2026-12-14 (issue #35): an
+  agent looking up figures across a workbook otherwise read it once per
+  sheet, and inferred percentages from `display`.
 - `xldif compare BASE OTHER [--format json|text|html] [-o FILE] [--sheet NAME]
-  [--kind KIND,...] [--formats] [--computed] [--limit N (default 500)] [--all]
-  [--tolerance X] [--align content|position] [--force]`
-  - HTML requires `-o`. With `-o`, stdout carries a summary envelope.
+  [--kind KIND,...] [--formats] [--computed] [--limit N (default 100)]
+  [--summary] [--all] [--tolerance X] [--align content|position] [--force]`
+  - `--summary` gives each changed sheet's status and counts by kind and no
+    changes: the overview an agent reads first. Not with `--kind` or
+    `--format html`.
+  - HTML requires `-o`. With `-o`, stdout carries the `--summary` result
+    plus `written`, `bytes`, and, for a listing, `listed`. For HTML that
+    result counts formatting whatever `--formats` says
+    (`formatsCompared: true`), since the report holds it behind a filter.
   - Formatting is compared only with `--formats` or `--kind format`;
     `formatsCompared`, beside `summary`, says which. Without it, `format`
     changes and `row`/`column` changes that are only a size or style are
@@ -202,8 +219,9 @@ Commands:
     only with `--computed`, decided 2026-12-09 to match the report's
     default: one edit can recalculate thousands of cells and push the
     edits past `--limit`. Unlike formatting they are compared, so the
-    summary counts them; `omitted` counts them as `valueComputed` and
-    `computedListed` says whether they are listed; a sheet whose changes
+    summary counts them; `omitted`, keyed as `counts` is, counts them as
+    `valueComputed` whatever left them out, and `computedListed` says
+    whether they are listed; a sheet whose changes
     are all computed values is left out of `sheets` unless `--all`. The
     report lists them regardless, behind its Calculated filter.
   - `--all` also lists sheets that are the same.
@@ -232,6 +250,7 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
     "id": "s0",                      // sheet-pair index: base order first, then only-other sheets
     "status": "changed",             // same | changed | onlyBase | onlyOther
     "base": "BS", "other": "BS", "renamed": false, "moved": false,
+    "counts": {"value": 9, "valueComputed": 3, "formula": 1, "format": 1, "row": 1},
     "alignment": {
       "method": "content",           // content | position (fallback, with a warning)
       "rows": [[1,1,40],[41,null,1],[42,41,60]],   // runs of [base start, other start, length]
@@ -253,6 +272,7 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
       {"id": "s0:row:-:41", "kind": "row", "status": "onlyOther", "other": {"row": 41}}
     ]
   }],
+  "objectCounts": {"name": 1},
   "objects": [{"id": "name:TaxRate:workbook", "kind": "name", "status": "changed",
                "base": {"refersTo": "Inputs!$B$2"}, "other": {"refersTo": "Inputs!$B$3"}}]
 }
@@ -271,9 +291,13 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
   change becomes a single change with a range. This applies to formats and
   to formulas adjusted by structure, so restyling a 50k-cell table is one
   entry.
-- **Limits:** `--limit` caps the listed changes. `omitted` counts
-  what was cut for each sheet and kind, so an agent knows where to narrow
-  with `--sheet` and `--kind`.
+- **Limits:** `--limit` (default 100) caps the listed changes and is
+  shared across sheets and kinds (see the decision above), so a first
+  listing samples every sheet and the workbook objects, the most material
+  kinds first. `omitted` counts what was cut for each sheet under the keys
+  `counts` uses, so listed plus omitted is each count, and
+  `counts` and `--summary` say where every change is, so an agent knows
+  where to narrow with `--sheet` and `--kind`.
 
 ## Alignment
 
@@ -602,9 +626,9 @@ darty's upgrade without its installers and receipts.
 ## Agent skill
 
 `skills/xldif/SKILL.md`, structured like dsdai's `dart-dsd`:
-- `SKILL.md` covers when to use the tool, `inspect` first, filtering by
-  `--sheet` and `--kind` using `omitted`, reading the envelope, and
-  handing people the HTML.
+- `SKILL.md` covers when to use the tool, `compare --summary` first, then
+  narrowing with `--sheet` and `--kind`, reading the envelope, and handing
+  people the HTML.
 - A reference file explains the change kinds and how alignment can mislead:
   position fallback, `adjusted` formulas, and stale cached
   values.

@@ -15,20 +15,24 @@
 //! counted as adjusted, not listed. Runs of the same formula change filled
 //! down or across a column fold into one change with a range.
 //!
-//! This module holds the result types, the comparison of two workbooks, and
-//! the listing a command prints. [`grid`] turns a sheet into what alignment
-//! reads, [`axis`] aligns one sheet pair, and [`cells`] lists that pair's
-//! changes; formats and objects are in `diff_objects`.
+//! This module holds the result types and the comparison of two workbooks.
+//! [`grid`] turns a sheet into what alignment reads, [`axis`] aligns one
+//! sheet pair, and [`cells`] lists that pair's changes; formats and objects
+//! are in `diff_objects`. [`listing`] chooses what a command prints.
 
 mod axis;
 mod cells;
 mod grid;
+mod listing;
 
 pub use axis::Axis;
 use axis::{Aligned, align_grids};
 use cells::{Shared, date_offset, order_key, sheet_changes};
 use grid::{Grid, Reading, fnv, value_bytes};
 pub use grid::{label_key, numeric_text};
+pub use listing::{
+    AlignmentBrief, Counts, Filter, Listing, MATERIALITY, Overview, SheetOverview, count_key, fair_shares,
+};
 
 use std::collections::{HashMap, HashSet};
 
@@ -429,6 +433,8 @@ pub struct SheetComparison {
     pub renamed: bool,
     /// Its position among the paired sheets changed.
     pub moved: bool,
+    /// Every change of the sheet by kind, whatever a listing leaves out.
+    pub counts: Counts,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub alignment: Option<AlignmentView>,
     /// The pairing `alignment` summarizes, in full, for a renderer that
@@ -614,6 +620,7 @@ pub fn compare(
             other: Some(o.name.clone()),
             renamed: *renamed,
             moved: is_moved,
+            counts: listing::counts(&changes),
             alignment: Some(al.view()),
             axes: Some(SheetAxes { rows: al.rows.clone(), cols: al.cols.clone() }),
             changes,
@@ -738,6 +745,7 @@ fn lone_sheet(id: String, status: Status, name: &str) -> SheetComparison {
         other,
         renamed: false,
         moved: false,
+        counts: Counts::new(),
         alignment: None,
         axes: None,
         changes: Vec::new(),
@@ -820,144 +828,6 @@ fn moved_sheets(pairs: &[(usize, usize, bool)]) -> HashSet<usize> {
     let order: Vec<usize> = pairs.iter().map(|p| p.1).collect();
     let keep: HashSet<usize> = align::longest_increasing(&order).into_iter().collect();
     pairs.iter().enumerate().filter(|(k, _)| !keep.contains(k)).map(|(_, p)| p.0).collect()
-}
-
-/// What to list from a comparison; the summary counts everything except
-/// what `without_formatting` leaves out.
-#[derive(Debug, Clone, Default)]
-pub struct Filter {
-    /// Leave formatting out as if it were not compared: changes that
-    /// [`Change::is_formatting`] are dropped from the listing and the
-    /// summary, and a sheet whose only changes they were is the same.
-    pub without_formatting: bool,
-    /// Leave value changes a formula produced ([`Change::computed`]) out of
-    /// the listing. Unlike formatting they were compared: the summary
-    /// still counts them, and `omitted` counts them as `valueComputed`.
-    pub without_computed: bool,
-    /// Only the sheet with this name on either side.
-    pub sheet: Option<String>,
-    /// Only these kinds; empty means all.
-    pub kinds: Vec<Kind>,
-    /// At most this many changes in total; `None` lists all.
-    pub limit: Option<usize>,
-    /// Also list sheets that are the same.
-    pub all: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Listing {
-    pub base: Side,
-    pub other: Side,
-    pub summary: Summary,
-    /// Whether formatting was compared; when false, `summary.format` is 0
-    /// and no row or column changes only by its size or style.
-    pub formats_compared: bool,
-    /// Whether value changes a formula produced are listed; when false,
-    /// `summary.valueComputed` still counts them.
-    pub computed_listed: bool,
-    /// Changes listed below.
-    pub listed: usize,
-    /// Changes left out by the filter or limit, by sheet name and kind;
-    /// computed values the sheet and kind filters asked for but
-    /// `without_computed` left out count as `valueComputed`.
-    pub omitted: std::collections::BTreeMap<String, std::collections::BTreeMap<&'static str, usize>>,
-    pub sheets: Vec<SheetComparison>,
-    /// Workbook-level changes (defined names, theme); left out when
-    /// `--sheet` is given.
-    pub objects: Vec<Change>,
-}
-
-impl Comparison {
-    /// The comparison as if formatting had not been compared.
-    fn without_formatting(mut self) -> Self {
-        for sheet in &mut self.sheets {
-            sheet.changes.retain(|c| !c.is_formatting());
-            if sheet.status == Status::Changed && sheet.changes.is_empty() && !sheet.renamed && !sheet.moved {
-                sheet.status = Status::Same;
-            }
-        }
-        // Formatting never touches values, formulas, or workbook objects, so
-        // the counts only the sheets give are taken again and the rest kept.
-        let old = &self.summary;
-        self.summary = Summary {
-            formulas_adjusted: old.formulas_adjusted,
-            value_input: old.value_input,
-            value_computed: old.value_computed,
-            objects: old.objects,
-            ..summarize(&self.sheets)
-        };
-        self
-    }
-
-    pub fn list(self, filter: &Filter) -> Listing {
-        let this = if filter.without_formatting { self.without_formatting() } else { self };
-        this.list_all(filter)
-    }
-
-    fn list_all(self, filter: &Filter) -> Listing {
-        let mut listed = 0;
-        let mut omitted: std::collections::BTreeMap<String, std::collections::BTreeMap<&'static str, usize>> =
-            std::collections::BTreeMap::new();
-        let mut sheets = Vec::new();
-        for mut sheet in self.sheets {
-            let name = sheet.other.clone().or_else(|| sheet.base.clone()).unwrap_or_default();
-            let named =
-                filter.sheet.as_ref().is_none_or(|n| Some(n) == sheet.base.as_ref() || Some(n) == sheet.other.as_ref());
-            let mut kept = Vec::new();
-            // A sheet whose changes are all computed values left out reads
-            // as the edits do: unchanged, though `omitted` counts them. Only
-            // in the overview: a sheet asked for by name stays, and --kind
-            // already lists changed sheets whose changes it leaves out.
-            let only_computed = filter.without_computed
-                && filter.sheet.is_none()
-                && filter.kinds.is_empty()
-                && !sheet.changes.is_empty()
-                && sheet.changes.iter().all(|c| c.computed)
-                && sheet.status == Status::Changed
-                && !sheet.renamed
-                && !sheet.moved;
-            for change in std::mem::take(&mut sheet.changes) {
-                // A computed value counts as `valueComputed` only when
-                // --computed alone would list it.
-                let asked = named && (filter.kinds.is_empty() || filter.kinds.contains(&change.kind));
-                let left_computed = asked && filter.without_computed && change.computed;
-                let wanted = asked && !left_computed;
-                if wanted && filter.limit.is_none_or(|l| listed < l) {
-                    listed += 1;
-                    kept.push(change);
-                } else {
-                    let key = if left_computed { "valueComputed" } else { change.kind.as_str() };
-                    *omitted.entry(name.clone()).or_default().entry(key).or_default() += 1;
-                }
-            }
-            sheet.changes = kept;
-            if named && (filter.all || (sheet.status != Status::Same && !only_computed)) {
-                sheets.push(sheet);
-            }
-        }
-        let mut objects = Vec::new();
-        for change in self.objects {
-            let wanted = filter.sheet.is_none() && (filter.kinds.is_empty() || filter.kinds.contains(&change.kind));
-            if wanted && filter.limit.is_none_or(|l| listed < l) {
-                listed += 1;
-                objects.push(change);
-            } else {
-                *omitted.entry("(workbook)".to_owned()).or_default().entry(change.kind.as_str()).or_default() += 1;
-            }
-        }
-        Listing {
-            base: self.base,
-            other: self.other,
-            summary: self.summary,
-            formats_compared: !filter.without_formatting,
-            computed_listed: !filter.without_computed,
-            listed,
-            omitted,
-            sheets,
-            objects,
-        }
-    }
 }
 
 #[cfg(test)]

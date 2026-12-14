@@ -5,8 +5,8 @@ use std::path::Path;
 
 use serde_json::Value;
 use xldif::cellref::Range;
-use xldif::diff::{self, AlignMode, Change, CompareOptions, Filter, Listing, Location};
-use xldif::views::{self, Cells, Inspection, JsonValue};
+use xldif::diff::{self, AlignMode, Change, CompareOptions, Counts, Filter, Listing, Location, Overview, Status};
+use xldif::views::{self, AllCells, CellView, Cells, Inspection, JsonValue};
 use xldif::{Error, ErrorCode};
 
 use crate::cli::{Align, Command, CompareFormat, Format, Kind};
@@ -59,6 +59,7 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
             formats,
             computed,
             limit,
+            summary,
             all,
             tolerance,
             align,
@@ -70,6 +71,19 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 return Err(Error::new(ErrorCode::InvalidArgument, "--format html needs -o FILE")
                     .with_hint("for example: xldif compare a.xlsx b.xlsx --format html -o report.html")
                     .into());
+            }
+            if summary && format == CompareFormat::Html {
+                return Err(Error::new(ErrorCode::InvalidArgument, "--summary does not apply to --format html")
+                    .with_hint("the report holds every change; use --summary with --format json or text")
+                    .into());
+            }
+            if summary && !kind.is_empty() {
+                return Err(Error::new(
+                    ErrorCode::InvalidArgument,
+                    "--summary counts every kind; --kind narrows a listing",
+                )
+                .with_hint("read the counts with --summary, then list one kind with --kind and no --summary")
+                .into());
             }
             if !(tolerance >= 0.0 && tolerance.is_finite()) {
                 return Err(
@@ -125,49 +139,54 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 // silently hide changes from a reader who cannot see it.
                 // It always holds formatting, behind a toggle that starts
                 // in the state --formats asks for.
-                let listing = comparison.list(&Filter { sheet, kinds, all: true, ..Filter::default() });
+                let (listing, mut overview) =
+                    comparison.list_with_overview(&Filter { sheet, kinds, all: true, ..Filter::default() });
+                // stdout names every sheet that differs (every sheet with
+                // --all), not every sheet the report draws. Its counts include
+                // formatting, which the report holds, so formatsCompared is
+                // true and, unlike --summary without --formats, a sheet whose
+                // only changes are formatting is named.
+                overview.sheets.retain(|s| all || s.status != Status::Same);
                 let html = xldif::html::render_html(&listing, &b, &o, &report_warnings, formats);
                 let path = output.expect("checked above");
                 write_output(&path, html.as_bytes(), &[&base, &other], force)?;
-                let result = serde_json::json!({
-                    "written": path.display().to_string(),
-                    "bytes": html.len(),
-                    "summary": listing.summary,
-                    "formatsCompared": listing.formats_compared,
-                    "listed": listing.listed,
+                return Ok(Output::Json {
+                    result: written(&overview, &path, html.len(), Some(listing.listed)),
+                    warnings,
                 });
-                return Ok(Output::Json { result, warnings });
             }
-            let listing = comparison.list(&Filter {
+            let filter = Filter {
                 sheet,
                 kinds,
                 limit: (limit > 0).then_some(limit),
                 all,
                 without_formatting: !formats,
                 without_computed: !computed,
-            });
-            let rendered = match format {
-                CompareFormat::Text => Output::Text(compare_text(&listing, &warnings)),
-                _ => Output::Json { result: json(&listing), warnings: warnings.clone() },
             };
-            match (output, rendered) {
-                (None, rendered) => Ok(rendered),
-                (Some(path), Output::Text(text)) => {
-                    write_output(&path, text.as_bytes(), &[&base, &other], force)?;
-                    Ok(Output::Json {
-                        result: serde_json::json!({"written": path.display().to_string(), "bytes": text.len()}),
-                        warnings,
-                    })
+            let (rendered, overview, listed) = if summary {
+                let overview = comparison.overview(&filter);
+                let rendered = match format {
+                    CompareFormat::Text => Output::Text(summary_text(&overview, &warnings)),
+                    _ => Output::Json { result: json(&overview), warnings: warnings.clone() },
+                };
+                (rendered, overview, None)
+            } else {
+                let (listing, overview) = comparison.list_with_overview(&filter);
+                let rendered = match format {
+                    CompareFormat::Text => Output::Text(compare_text(&listing, &warnings)),
+                    _ => Output::Json { result: json(&listing), warnings: warnings.clone() },
+                };
+                (rendered, overview, Some(listing.listed))
+            };
+            let Some(path) = output else { return Ok(rendered) };
+            let text = match rendered {
+                Output::Text(text) => text,
+                Output::Json { result, .. } => {
+                    serde_json::to_string_pretty(&result).expect("JSON values always serialize")
                 }
-                (Some(path), Output::Json { result, warnings }) => {
-                    let text = serde_json::to_string_pretty(&result).expect("JSON values always serialize");
-                    write_output(&path, text.as_bytes(), &[&base, &other], force)?;
-                    Ok(Output::Json {
-                        result: serde_json::json!({"written": path.display().to_string(), "bytes": text.len()}),
-                        warnings,
-                    })
-                }
-            }
+            };
+            write_output(&path, text.as_bytes(), &[&base, &other], force)?;
+            Ok(Output::Json { result: written(&overview, &path, text.len(), listed), warnings })
         }
         Command::Series { folder, recursive, min_edits, tolerance, format } => {
             crate::series::run(&folder, recursive, min_edits, tolerance, format, unsaved)
@@ -182,15 +201,35 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 })
                 .transpose()?;
             let wb = crate::excel::read(&book, unsaved)?;
-            let found = views::find_sheet(&wb, &sheet)?;
-            let listed = views::cells(&wb, found, range, (limit > 0).then_some(limit));
+            let limit = (limit > 0).then_some(limit);
             let warnings: Vec<Warning> = wb.warnings.iter().cloned().map(Warning::from).collect();
+            let Some(sheet) = sheet else {
+                let listed = views::all_cells(&wb, range, limit);
+                return Ok(match format {
+                    Format::Json => Output::Json { result: json(&listed), warnings },
+                    Format::Text => Output::Text(all_cells_text(&listed, &warnings)),
+                });
+            };
+            let listed = views::cells(&wb, views::find_sheet(&wb, &sheet)?, range, limit);
             Ok(match format {
                 Format::Json => Output::Json { result: json(&listed), warnings },
                 Format::Text => Output::Text(cells_text(&listed, &warnings)),
             })
         }
     }
+}
+
+/// What stdout carries when a comparison goes to a file: the overview
+/// `--summary` prints, plus where the file is, its size, and how many
+/// changes it lists.
+fn written(overview: &Overview, path: &Path, bytes: usize, listed: Option<usize>) -> Value {
+    let mut result = json(overview);
+    result["written"] = Value::from(path.display().to_string());
+    result["bytes"] = Value::from(bytes);
+    if let Some(listed) = listed {
+        result["listed"] = Value::from(listed);
+    }
+    result
 }
 
 /// Writes a report through a temporary file and a rename, refusing to
@@ -302,7 +341,52 @@ pub(crate) fn escape(text: &str) -> String {
 
 fn cells_text(c: &Cells, warnings: &[Warning]) -> String {
     let mut out = String::new();
-    for cell in &c.cells {
+    write_cells(&mut out, &c.cells);
+    if c.cells.is_empty() && c.omitted == 0 {
+        out.push_str("(no cells)\n");
+    }
+    if c.omitted > 0 {
+        let _ = writeln!(out, "... {} more cells (raise --limit, or 0 for all)", c.omitted);
+    }
+    write_warnings(&mut out, warnings);
+    out
+}
+
+/// Every worksheet under a `[name]` heading (with its visibility when not
+/// visible), then the lines `cells_text` prints for one sheet.
+fn all_cells_text(c: &AllCells, warnings: &[Warning]) -> String {
+    let mut out = String::new();
+    for (i, sheet) in c.sheets.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let visibility = match sheet.visibility {
+            xldif::model::Visibility::Visible => "",
+            xldif::model::Visibility::Hidden => " hidden",
+            xldif::model::Visibility::VeryHidden => " very hidden",
+        };
+        let _ = writeln!(out, "[{}]{visibility}", escape(&sheet.sheet));
+        write_cells(&mut out, &sheet.cells);
+        if sheet.cells.is_empty() && sheet.omitted == 0 {
+            out.push_str("(no cells)\n");
+        }
+        if sheet.omitted > 0 {
+            let _ = writeln!(out, "... {} more cells", sheet.omitted);
+        }
+    }
+    if c.sheets.is_empty() {
+        out.push_str("(no worksheets)\n");
+    }
+    if c.omitted > 0 {
+        let _ = writeln!(out, "\n... {} more cells in all (raise --limit, or 0 for all)", c.omitted);
+    }
+    write_warnings(&mut out, warnings);
+    out
+}
+
+/// One line per cell: address, type, value, what it shows, and formula.
+fn write_cells(out: &mut String, cells: &[CellView]) {
+    for cell in cells {
         let value = match &cell.value {
             None => String::new(),
             Some(JsonValue::Number(n)) => n.to_string(),
@@ -318,14 +402,6 @@ fn cells_text(c: &Cells, warnings: &[Warning]) -> String {
         }
         out.push('\n');
     }
-    if c.cells.is_empty() && c.omitted == 0 {
-        out.push_str("(no cells)\n");
-    }
-    if c.omitted > 0 {
-        let _ = writeln!(out, "... {} more cells (raise --limit, or 0 for all)", c.omitted);
-    }
-    write_warnings(&mut out, warnings);
-    out
 }
 
 fn value_text(v: Option<&JsonValue>) -> String {
@@ -385,14 +461,14 @@ fn change_text(c: &Change) -> String {
     line
 }
 
-fn compare_text(l: &Listing, warnings: &[Warning]) -> String {
-    let mut out = String::new();
-    let s = &l.summary;
+/// The files and every count in one line, then whether formatting was
+/// compared.
+fn write_summary(out: &mut String, base: &diff::Side, other: &diff::Side, s: &diff::Summary, formats_compared: bool) {
     let _ = writeln!(
         out,
         "{} → {}: {} sheet(s) changed, {} only in base, {} only in other, {} renamed; rows +{} -{} moved {} restyled {}; columns +{} -{} moved {} restyled {}; {} value, {} formula, {} format, {} object change(s)",
-        escape(&l.base.file),
-        escape(&l.other.file),
+        escape(&base.file),
+        escape(&other.file),
         s.sheets_changed,
         s.sheets_only_base,
         s.sheets_only_other,
@@ -410,29 +486,82 @@ fn compare_text(l: &Listing, warnings: &[Warning]) -> String {
         s.format,
         s.objects
     );
-    if !l.formats_compared {
+    if !formats_compared {
         out.push_str("formatting not compared (add --formats)\n");
     }
+}
+
+/// Counts by kind, the most material first: `2 formula, 5 value`.
+fn counts_text(counts: &Counts) -> String {
+    diff::MATERIALITY
+        .iter()
+        .map(|&(kind, computed)| diff::count_key(kind, computed))
+        .filter_map(|key| counts.get(key).map(|n| format!("{n} {key}")))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A sheet's line: `[name] status`, both names when renamed, then its
+/// counts after a tab.
+fn sheet_heading(
+    base: Option<&String>,
+    other: Option<&String>,
+    status: Status,
+    moved: bool,
+    counts: &Counts,
+) -> String {
+    let name = match (base, other) {
+        (Some(b), Some(o)) if b != o => format!("{} → {}", escape(b), escape(o)),
+        (Some(n), _) | (None, Some(n)) => escape(n),
+        (None, None) => String::new(),
+    };
+    let moved = if moved { ", moved" } else { "" };
+    let mut line = format!("[{name}] {}{moved}", status.as_str());
+    if !counts.is_empty() {
+        let _ = write!(line, "\t{}", counts_text(counts));
+    }
+    line
+}
+
+/// `--summary --format text`: the summary line, then one line per sheet and
+/// one for workbook objects, each with its counts by kind.
+fn summary_text(o: &Overview, warnings: &[Warning]) -> String {
+    let mut out = String::new();
+    write_summary(&mut out, &o.base, &o.other, &o.summary, o.formats_compared);
+    if !o.sheets.is_empty() || !o.object_counts.is_empty() {
+        out.push('\n');
+    }
+    for sheet in &o.sheets {
+        let heading =
+            sheet_heading(sheet.base.as_ref(), sheet.other.as_ref(), sheet.status, sheet.moved, &sheet.counts);
+        let _ = writeln!(out, "{heading}");
+    }
+    if !o.object_counts.is_empty() {
+        let _ = writeln!(out, "[workbook]\t{}", counts_text(&o.object_counts));
+    }
+    write_warnings(&mut out, warnings);
+    out
+}
+
+fn compare_text(l: &Listing, warnings: &[Warning]) -> String {
+    let mut out = String::new();
+    write_summary(&mut out, &l.base, &l.other, &l.summary, l.formats_compared);
     // Computed values --computed would list are said apart from what
     // --sheet, --kind, and --limit left out.
-    let computed: usize = l.omitted.values().filter_map(|k| k.get("valueComputed")).sum();
+    let computed = l.computed_unlisted;
     if computed > 0 {
         let _ = writeln!(out, "{computed} value change(s) on cells a formula fills not listed (add --computed)");
     }
     for sheet in &l.sheets {
-        let name = match (&sheet.base, &sheet.other) {
-            (Some(b), Some(o)) if b != o => format!("{} → {}", escape(b), escape(o)),
-            (Some(n), _) | (None, Some(n)) => escape(n),
-            (None, None) => String::new(),
-        };
-        let moved = if sheet.moved { ", moved" } else { "" };
-        let _ = writeln!(out, "\n[{name}] {}{moved}", sheet.status.as_str());
+        let heading =
+            sheet_heading(sheet.base.as_ref(), sheet.other.as_ref(), sheet.status, sheet.moved, &sheet.counts);
+        let _ = writeln!(out, "\n{heading}");
         for c in &sheet.changes {
             let _ = writeln!(out, "{}", change_text(c));
         }
     }
     if !l.objects.is_empty() {
-        out.push_str("\n[workbook]\n");
+        let _ = writeln!(out, "\n[workbook]\t{}", counts_text(&l.object_counts));
         for c in &l.objects {
             // Workbook objects have no cell; their id names them (name:Rate).
             let _ = writeln!(out, "{}\t{}", escape(&c.id), change_text(c));

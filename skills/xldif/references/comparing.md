@@ -11,13 +11,18 @@ themselves. Add `--computed` when the question is about a figure a formula
 produces, such as a total or a valuation result; each such change carries
 `computed: true`.
 
-Start broad, then narrow:
+Start with the counts, then list only what matters:
 
-1. `xldif compare BASE OTHER --format text` for an overview: the header line
-   counts every change by kind, then each changed sheet lists its changes.
-2. `xldif compare BASE OTHER --sheet NAME --kind value,formula` (JSON) to
-   work with one sheet's figures. `--limit 0` lists everything the options ask for; the default
-   lists 500 changes and `omitted` counts the rest by sheet and kind.
+1. `xldif compare BASE OTHER --summary --format text`: the header line
+   counts every change by kind, then one line per changed sheet gives its
+   status and counts by kind, and one line the workbook objects. Nothing is
+   listed yet.
+2. Pick the sheets and kinds the question needs (formulas and typed values
+   first), then `xldif compare BASE OTHER --sheet NAME --kind formula,value`.
+   A listing holds at most 100 changes (`--limit`), shared across sheets
+   and kinds; `omitted` counts the rest. For more, write the full listing
+   to a file (`--limit 0 -o changes.json`) and search it rather than read
+   it whole.
 3. `xldif cells OTHER --sheet NAME --range B10:F30 --format text` to read the
    surroundings of a change.
 4. `xldif compare BASE OTHER --format html -o REPORT.html`: by default
@@ -39,11 +44,13 @@ asks about formatting. Hidden rows and columns are always reported.
 `.xls`, `.xlsb`, and password-protected workbooks work where Excel is
 installed (Windows): xldif reads a copy Excel saves as `.xlsx`, which takes
 about fifteen seconds a file, and says so in a `converted_by_excel` warning.
-Values are then as Excel calculated them on opening, and font and colour
-differences against a file that was not converted may come from the
+Excel does not recalculate the copy, so values are as last saved; font and
+colour differences against a file that was not converted may come from the
 conversion. A password to open goes in the `XLDIF_PASSWORD` environment
 variable; ask the user to set it rather than putting a password on a command
-line.
+line. Excel gets at least three minutes a file, more for a large one; past
+that the command fails with `excel_timeout`, and retrying often works. For a
+very large workbook, set `XLDIF_EXCEL_TIMEOUT` to a number of seconds.
 
 A workbook that is open in Excel is read as last saved, with an
 `open_in_another_program` warning. When the user wants what is on their

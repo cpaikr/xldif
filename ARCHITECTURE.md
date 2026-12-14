@@ -41,14 +41,16 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     those objects compared through the alignment;
   - [html.rs](crates/xldif/src/html.rs): the self-contained side-by-side
     report, built from a comparison listing and the two workbooks;
-  - [diff.rs](crates/xldif/src/diff.rs): the comparison's result types,
-    sheet pairing, and the `compare` listing, over
+  - [diff.rs](crates/xldif/src/diff.rs): the comparison's result types and
+    sheet pairing, over
     [diff/grid.rs](crates/xldif/src/diff/grid.rs) (a sheet's content rows
     and columns, their labels and tokens),
     [diff/axis.rs](crates/xldif/src/diff/axis.rs) (column-then-row alignment
-    of one sheet pair), and
+    of one sheet pair),
     [diff/cells.rs](crates/xldif/src/diff/cells.rs) (value and formula
-    changes, folding);
+    changes, folding), and
+    [diff/listing.rs](crates/xldif/src/diff/listing.rs) (the `compare`
+    listing and overview, and how a limit is shared);
   - [series.rs](crates/xldif/src/series.rs): file names grouped into
     version series by their `_YYMMDD_HHMM` stamp, what counts as an edit,
     and the walk that decides which versions to keep (reading through a
@@ -88,14 +90,26 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
 - **Excel converts; it never reads.** Where a workbook reaches the reader
   only through Excel, Excel saves a copy and that copy goes through the same
   reader as any other file, in a scratch directory removed before the
-  command returns. A warning names the route (`converted_by_excel`,
-  `unsaved_state`), because Excel recalculates on opening and rewrites
-  fonts. An open workbook is looked up among the objects running programs
-  have registered and copied with `SaveCopyAs`; it is never saved, closed,
-  or loaded by xldif. Excel is asked for a conversion only when the reader
-  has already rejected the file as a compound or binary workbook, and the
-  copy is refused unless Excel reports one of its own workbook formats: it
-  would otherwise open any file as text.
+  command returns; copies are never kept for a later run. A warning names
+  the route (`converted_by_excel`, `unsaved_state`), because Excel rewrites
+  fonts, and an open workbook holds what the running Excel last
+  calculated. A conversion opens the file with calculation set to manual,
+  so the copy holds the values as last saved. An open workbook is looked
+  up among the objects running programs have registered and copied with
+  `SaveCopyAs`; it is never saved, closed, or loaded by xldif. Excel is
+  asked for a conversion only when the reader has already rejected the
+  file as a compound or binary workbook, and the copy is refused unless
+  Excel reports one of its own workbook formats: it would otherwise open
+  any file as text.
+- **Excel gets a time limit, and xldif ends only its own Excel.** The
+  limit is three minutes, or a minute plus ten seconds a MiB of the file,
+  unless `XLDIF_EXCEL_TIMEOUT` sets one in whole seconds; another value
+  fails with `invalid_argument` before Excel starts
+  ([excel.rs](crates/xldif-cli/src/excel.rs)).
+  A conversion's script names the process of the Excel it started before
+  opening the workbook; past the limit xldif ends PowerShell and then that
+  process, through `taskkill` filtered to `EXCEL.EXE`. A snapshot asks the
+  user's running Excel, which is never ended.
 - **Deterministic results.** Content hashes are fixed (FNV-1a) and every
   alignment tie breaks by index, so the same inputs always give the same
   changes and ids. Change ids derive from locations, never from list order.
@@ -138,10 +152,46 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   `error.code` (`file_not_found`, `invalid_archive`, `unsupported_format`,
   `invalid_xml`, `invalid_argument`, `output_exists`, `io_error`,
   `excel_failed` when Excel would not hand over an open workbook,
+  `excel_timeout` when Excel did not finish a conversion or hand over an
+  open workbook within its time limit,
   `internal_error` for a panic, which is a bug, and `upgrade`'s own codes,
   listed in [PLAN.md](PLAN.md#upgrade)); 2 is an invalid invocation
   (`invalid_invocation`). A stdout write that fails for another reason than
   a closed pipe exits 1.
+- `compare` has three result shapes, all with `base`, `other`, `summary`,
+  `formatsCompared`, `computedListed`, and `objectCounts` (workbook objects
+  by kind). The listing adds `listed`, `omitted`, `sheets` with their
+  `changes` and alignment runs, and `objects`. `--summary` has only
+  `sheets`, each `{id, status, base, other, renamed, moved, counts,
+  alignment: {method, fellBack}}`: every sheet that is not the same,
+  including one whose changes are all computed values, and no changes, so
+  it grows with the sheets, not the changes. With `-o`, stdout carries the
+  `--summary` result plus `written`, `bytes`, and, for a listing, `listed`.
+  For `--format html` that result always counts formatting
+  (`formatsCompared: true`), because the report holds it behind a filter
+  whatever `--formats` says, so it can name a sheet whose only changes are
+  formatting where `--summary` without `--formats` would not.
+  A sheet's `counts` and `objectCounts` count every change by kind,
+  whatever a listing leaves out, with value changes on cells a formula
+  fills apart as `valueComputed`. `omitted` uses the same keys, whichever
+  filter or the limit left a change out, so for every sheet and key the
+  changes listed (a computed value carries `computed: true`) plus those
+  omitted are the count. `--limit` (default 100) is shared across
+  buckets of one sheet's, or the workbook's, changes of one kind
+  ([`fair_shares`](crates/xldif/src/diff/listing.rs)): equal shares, what a
+  bucket does not need shared again, and the remainder one at a time in a
+  fixed order of kinds (formula, externalLink, name, sheet, row, column,
+  value, computed value, comment, validation, conditionalFormat, merge,
+  hyperlink, theme, format), then sheet order. Inside a bucket the first
+  changes in document order are listed.
+- `cells` has two result shapes. With `--sheet`, `{sheet, range, cells,
+  omitted}`. Without it, `{range, sheets: [{sheet, visibility, cells,
+  omitted}], omitted}`: every worksheet in workbook order (chartsheets and
+  other sheets without cells are left out), `--limit` counted over the
+  total, and the top-level `omitted` the sum of each sheet's. Each cell may
+  carry `numberFormat` (the code `display` follows, absent for General;
+  for a built-in id without a code in the file, the code xldif renders it
+  with) and `hiddenRow` / `hiddenColumn` (only when true).
 - Bare `xldif` prints exactly `xldif --help`.
 - `metadata` is `{tool: "xldif", version, contract}`.
 - A success may add `advisories`, notices about xldif itself kept apart
@@ -207,7 +257,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - [`scripts/check.py`](scripts/check.py) runs fmt, clippy, tests, a CLI smoke
   run, parity over the public fixtures and, when present, the private corpus,
   and a corpus compare smoke run: every workbook against itself must show no
-  changes, and consecutive versions must compare, counting pairs that do not
-  mirror when swapped (counts only). Where Excel is installed it also runs
+  changes, and consecutive versions must compare, with `--summary` counts
+  that add up to the summary, counting pairs that do not mirror when
+  swapped (counts only). Where Excel is installed it also runs
   the display probe and the format check on the Excel-saved fixtures;
   `--excel` adds the private corpus to both.

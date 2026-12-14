@@ -4,8 +4,9 @@ use serde::Serialize;
 
 use crate::cellref::{Range, cell_name};
 use crate::model::{
-    BookFormat, Calculation, DefinedName, FormulaKind, Sheet, SheetKind, Value, Visibility, Warning, Workbook,
+    BookFormat, Calculation, DefinedName, FormulaKind, Sheet, SheetKind, Value, Visibility, Warning, Workbook, line_at,
 };
+use crate::numfmt::Formats;
 use crate::{Error, ErrorCode};
 
 #[derive(Debug, Serialize)]
@@ -158,6 +159,15 @@ pub struct CellView {
     /// The range a shared or array formula's anchor covers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub formula_range: Option<String>,
+    /// The number format code `display` follows; absent for General.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number_format: Option<String>,
+    /// The cell's row is hidden; absent when it is not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_row: bool,
+    /// The cell's column is hidden; absent when it is not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden_column: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -186,16 +196,75 @@ pub fn find_sheet<'a>(book: &'a Workbook, name: &str) -> Result<&'a Sheet, Error
 /// Cells with content in `sheet`, row by row, optionally inside `range`,
 /// at most `limit` of them (`None` lists all).
 pub fn cells(book: &Workbook, sheet: &Sheet, range: Option<Range>, limit: Option<usize>) -> Cells {
-    let formats = crate::numfmt::Formats::new(&book.styles, book.date1904);
+    let formats = Formats::new(&book.styles, book.date1904);
+    let mut room = limit;
+    let (cells, omitted) = list_sheet(&formats, sheet, range, &mut room);
+    Cells { sheet: sheet.name.clone(), range: range.map(|r| r.name()), cells, omitted }
+}
+
+/// One worksheet's cells in an every-sheet listing.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetCells {
+    pub sheet: String,
+    pub visibility: Visibility,
+    pub cells: Vec<CellView>,
+    /// This sheet's cells left out by the limit.
+    pub omitted: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AllCells {
+    pub range: Option<String>,
+    /// Every worksheet, hidden ones included, in workbook order.
+    pub sheets: Vec<SheetCells>,
+    /// Cells left out by the limit, over all sheets.
+    pub omitted: usize,
+}
+
+/// Cells with content in every worksheet, in workbook order, each sheet
+/// optionally limited to `range`. `limit` caps the total, filled sheet by
+/// sheet. Chartsheets and other non-worksheets hold no cells and are left
+/// out; hidden worksheets are listed with their visibility.
+pub fn all_cells(book: &Workbook, range: Option<Range>, limit: Option<usize>) -> AllCells {
+    let formats = Formats::new(&book.styles, book.date1904);
+    let mut room = limit;
+    let sheets: Vec<SheetCells> = book
+        .sheets
+        .iter()
+        .filter(|s| s.kind == SheetKind::Worksheet)
+        .map(|sheet| {
+            let (cells, omitted) = list_sheet(&formats, sheet, range, &mut room);
+            SheetCells { sheet: sheet.name.clone(), visibility: sheet.visibility, cells, omitted }
+        })
+        .collect();
+    let omitted = sheets.iter().map(|s| s.omitted).sum();
+    AllCells { range: range.map(|r| r.name()), sheets, omitted }
+}
+
+/// One sheet's cells, taking from `room` (the cells still allowed; `None`
+/// for no limit), and how many it left out.
+fn list_sheet(
+    formats: &Formats<'_>,
+    sheet: &Sheet,
+    range: Option<Range>,
+    room: &mut Option<usize>,
+) -> (Vec<CellView>, usize) {
     let mut out = Vec::new();
     let mut omitted = 0;
+    let hidden = |lines: &[crate::model::LineProps], n: u32| line_at(lines, n).is_some_and(|l| l.hidden);
     for (row, cell) in sheet.cells().filter(|(_, c)| c.has_content()) {
         if range.is_some_and(|r| !r.contains(row, cell.col)) {
             continue;
         }
-        if limit.is_some_and(|l| out.len() >= l) {
-            omitted += 1;
-            continue;
+        match room {
+            Some(0) => {
+                omitted += 1;
+                continue;
+            }
+            Some(n) => *n -= 1,
+            None => {}
         }
         let value = json_value(&cell.value);
         let formula = cell.formula.as_ref();
@@ -208,7 +277,10 @@ pub fn cells(book: &Workbook, sheet: &Sheet, range: Option<Range>, limit: Option
             formula: formula.map(|f| f.text.clone()),
             formula_kind: formula.map(|f| f.kind),
             formula_range: formula.and_then(|f| f.range.clone()),
+            number_format: formats.code(cell.style),
+            hidden_row: hidden(&sheet.layout.rows, row),
+            hidden_column: hidden(&sheet.layout.cols, cell.col),
         });
     }
-    Cells { sheet: sheet.name.clone(), range: range.map(|r| r.name()), cells: out, omitted }
+    (out, omitted)
 }

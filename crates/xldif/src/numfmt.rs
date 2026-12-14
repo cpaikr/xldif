@@ -410,6 +410,18 @@ impl<'a> Formats<'a> {
         f.display(v, self.date1904)
     }
 
+    /// The code `display` renders `style` with, or `None` when that is
+    /// General. A built-in id without a code in the file is named by the
+    /// code it renders with (`yyyy-mm-dd` for the short date 14), and an id
+    /// with no known code, an empty code, or one past Excel's length limit
+    /// is General, as display treats it.
+    pub fn code(&self, style: u32) -> Option<String> {
+        if self.get(style).is_general() {
+            return None;
+        }
+        Some(rendered_code(&self.styles.display_number_format(style)).to_owned())
+    }
+
     /// A date-formatted number as ISO text.
     pub fn iso_date(&self, style: u32, v: &Value) -> Option<String> {
         let Value::Number(n) = v else { return None };
@@ -1344,6 +1356,20 @@ mod tests {
 
     fn show(code: &str, v: f64) -> String {
         Format::parse(code).display(&Value::Number(v), false)
+    }
+
+    #[test]
+    fn codes_are_the_ones_display_follows() {
+        let xml = r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+          <numFmts count="1"><numFmt numFmtId="164" formatCode="0.0%"/></numFmts>
+          <cellXfs count="6"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="10"/><xf numFmtId="14"/>
+            <xf numFmtId="5"/><xf numFmtId="60"/></cellXfs>
+        </styleSheet>"#;
+        let styles = crate::styles::parse_styles(xml, "styles.xml", &mut 1000).unwrap();
+        let formats = Formats::new(&styles, false);
+        let codes: Vec<Option<String>> = (0..6).map(|s| formats.code(s)).collect();
+        let want = [None, Some("0.0%"), Some("0.00%"), Some("yyyy-mm-dd"), Some(locale_builtin(5)), None];
+        assert_eq!(codes, want.map(|c| c.map(str::to_owned)));
     }
 
     #[test]

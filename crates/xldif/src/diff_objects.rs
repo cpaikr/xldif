@@ -10,7 +10,7 @@ use crate::cellref::{Range, cell_name, col_name};
 use crate::diff::{Change, Kind, Location, Place, Property, Status};
 use crate::formula::{SheetMap, map_range};
 use crate::links::LinkMap;
-use crate::model::{LineProps, RangeRule, Sheet};
+use crate::model::{LineProps, RangeRule, Sheet, line_at};
 use crate::styles::Styles;
 
 /// One side of a sheet pair.
@@ -45,13 +45,6 @@ fn effective_style(sheet: &Sheet, row: u32, col: u32) -> u32 {
         return style;
     }
     line_at(&sheet.layout.cols, col).and_then(|l| l.style).unwrap_or(0)
-}
-
-/// The record covering `n`: the reader leaves records sorted and disjoint,
-/// so it is the last one starting at or before `n`, if it reaches `n`.
-fn line_at(records: &[LineProps], n: u32) -> Option<&LineProps> {
-    let k = records.partition_point(|l| l.index <= n);
-    k.checked_sub(1).map(|k| &records[k]).filter(|l| l.last >= n)
 }
 
 /// Property changes between two styles: `(property, base, other)`.
