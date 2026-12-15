@@ -18,6 +18,10 @@ milestones; this file holds what is left. Remove an item when it lands.
 
 ## Verification
 
+- `xldif upgrade` replacing one published release by the next on Windows
+  (passed for pptdif's copy). `crates/xldif-cli/tests/upgrade.rs` passes
+  in CI on Windows, where the running executable is renamed aside.
+
 Facts from memory that need an Excel-saved file before they count as
 verified. See [PLAN.md](PLAN.md#risks-to-watch) for details:
 

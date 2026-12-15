@@ -23,9 +23,13 @@ CLI. See [PLAN.md](PLAN.md).
 - `xldif inspect BOOK` shows sheets (kind, visibility, used range, cell and
   formula counts), defined names, calculation settings, the date system, and
   the files external links name. It prints no cell contents.
-- `xldif compare BASE OTHER [--sheet NAME] [--kind value,formula,format,...]
+- `xldif compare BASE OTHER [--summary] [--sheet NAME] [--kind value,formula,format,...]
   [--formats] [--computed] [--limit N] [--all] [--tolerance X] [--align content|position]` reports
-  what changed. Rows and columns pair by their labels and values, so an
+  what changed. `--summary` counts the changes of each changed sheet by
+  kind without listing them, so an agent sees where they are before
+  narrowing with `--sheet` and `--kind`. A listing shows at most `--limit`
+  changes (default 100, 0 for all), shared across sheets and kinds with
+  formulas, links, names, and structure first, and counts the rest. Rows and columns pair by their labels and values, so an
   inserted row is one `row` change; each change has a stable id, base and
   other locations, and a numeric delta (also for numbers stored as text).
   Formulas are compared after Excel's own
@@ -44,11 +48,15 @@ CLI. See [PLAN.md](PLAN.md).
   on at first, Calculated (`C`, value changes on cells a formula fills)
   off, so it opens on the edits themselves, and Formats (`F`) on only with
   `--formats`.
-- `xldif cells BOOK --sheet NAME [--range A1:F40] [--limit N]` lists cells
+- `xldif cells BOOK [--sheet NAME] [--range A1:F40] [--limit N]` lists cells
   with a value or formula: address, type, stored value, formula text, the
-  text the cell shows when its number format changes it (`display`), and
-  date-formatted numbers as ISO dates (`date`). Value changes in `compare`
-  carry the same two fields.
+  text the cell shows when its number format changes it (`display`),
+  date-formatted numbers as ISO dates (`date`), the number format code
+  (`numberFormat`, absent for General), and `hiddenRow` / `hiddenColumn`
+  when the cell's row or column is hidden. Value changes in `compare` carry
+  `display` and `date` too. Without `--sheet` it lists every worksheet,
+  hidden ones included, under `result.sheets`; `--range` applies to each
+  sheet and `--limit` to the total.
 - `xldif series FOLDER [--recursive] [--min-edits N]` sorts saved versions
   (`.xlsx`/`.xlsm` names that differ only by a `_YYMMDD_HHMM` stamp) into
   series and suggests which to keep: the first, the newest, unreadable ones,
@@ -62,12 +70,22 @@ CLI. See [PLAN.md](PLAN.md).
 
 All accept `--format text`. Run `xldif <command> --help` for details.
 
+- `xldif version [--check]` reports this executable's version and how it
+  was installed; with `--check`, how it compares with the latest release.
+- `xldif upgrade [--check]` replaces a release archive's `xldif.exe` with
+  the latest release, after checking its SHA-256 and version. A build from
+  source fails with `unmanaged_installation`; update it with cargo. See
+  [installation](skills/xldif/references/installation.md#updating).
+
 Excel, where installed (Windows), is used for two things, each reported in a
 warning:
 
 - A `.xls`, `.xlsb`, or password-protected workbook is read through a copy
-  that a hidden Excel saves as `.xlsx` (about fifteen seconds a file). Set
-  `XLDIF_PASSWORD` for a password to open.
+  that a hidden Excel saves as `.xlsx` without recalculating it (about
+  fifteen seconds a file). Set `XLDIF_PASSWORD` for a password to open.
+  Excel gets three minutes, or a minute plus ten seconds a MiB for a larger
+  file; `XLDIF_EXCEL_TIMEOUT` sets another limit in seconds. Past the limit
+  the command fails with `excel_timeout` and the hidden Excel is ended.
 - A workbook that is open in Excel is read as last saved. `--unsaved` reads
   what Excel holds now instead, unsaved edits included; the open workbook is
   not saved, closed, or changed.
@@ -114,6 +132,17 @@ when it cannot tell. Set `XLDIF_NO_UPDATE_CHECK=1` to turn checks off.
 
 Values are the results Excel last saved; xldif never recalculates. Warnings
 say when they may be stale.
+
+## Demo report
+
+```bash
+cargo run -p xldif-fixtures --example write_demo -- target/demo
+cargo run -p xldif-cli -- compare target/demo/demo-v1.xlsx target/demo/demo-v2.xlsx --format html -o target/demo/report.html
+```
+
+writes a report on an invented pair of workbooks. The `demo-report` entry
+in `.claude/launch.json` serves `target/demo` on `127.0.0.1:8765`, so the
+Claude desktop app's browser can open `report.html`.
 
 ## Checks
 

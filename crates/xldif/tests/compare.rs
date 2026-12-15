@@ -115,7 +115,7 @@ fn renumbered_and_respaced_labels_still_pair() {
     let expected: Vec<String> =
         (2..=4).flat_map(|r| [format!("value Changed A{r}→A{r}"), format!("value Changed B{r}→B{r}")]).collect();
     assert_eq!(brief(sheet(&c, "S")), expected);
-    assert!(sheet(&c, "S").alignment.as_ref().unwrap().rows == [[1, 1, 4]]);
+    assert_eq!(sheet(&c, "S").alignment.as_ref().unwrap().rows, [[1, 1, 4]]);
 }
 
 #[test]

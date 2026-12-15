@@ -51,6 +51,9 @@
   tags pushed by `sjunepark` (the maintainer); change its `if:` to add
   others. Never push tags or create releases as part of ordinary
   implementation work.
+- To release: set the version in `Cargo.toml`, run `cargo update
+  --workspace` so `Cargo.lock` carries it (the workflow builds with
+  `--locked`), commit both, then push the `v*` tag for that commit.
 
 ## Validation
 
@@ -58,7 +61,7 @@
   (pedantic, warnings denied), `test`, a CLI smoke run, and reader parity
   against openpyxl on the public fixtures. When `fixtures/private/` exists it
   also runs parity and a compare smoke run (self-compares, swapped version
-  pairs, HTML reports) over the private corpus, printing counts only.
+  pairs, `--summary` counts, HTML reports) over the private corpus, printing counts only.
   Parity needs `openpyxl`. On Windows with Excel and `pywin32` it also
   checks display text against Excel on a synthetic probe and resolved cell
   formats against Excel on the Excel-saved fixtures, and runs the tests

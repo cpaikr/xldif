@@ -65,6 +65,31 @@ fn powershell(script: &Path) -> Command {
     command
 }
 
+/// Has Excel open `book`, put `=RAND()` in Z1 of its first sheet, and save
+/// it as `.xls` (56) and `.xlsb` (50), the two formats the reader rejects.
+/// Both copies hold the same random number.
+fn excel_saves(work: &Work, book: &Path) -> (PathBuf, PathBuf) {
+    let (xls, xlsb) = (work.0.join("basic.xls"), work.0.join("basic.xlsb"));
+    let script = work.0.join("save.ps1");
+    std::fs::write(
+        &script,
+        "$xl = New-Object -ComObject Excel.Application\n\
+         try { $xl.DisplayAlerts = $false; $wb = $xl.Workbooks.Open($env:XLDIF_T_IN)\n\
+         $wb.Worksheets.Item(1).Range('Z1').Formula = '=RAND()'\n\
+         $wb.SaveAs($env:XLDIF_T_XLS, 56); $wb.SaveAs($env:XLDIF_T_XLSB, 50); $wb.Close($false) }\n\
+         finally { $xl.Quit() }\n",
+    )
+    .unwrap();
+    let saved = powershell(&script)
+        .env("XLDIF_T_IN", book)
+        .env("XLDIF_T_XLS", &xls)
+        .env("XLDIF_T_XLSB", &xlsb)
+        .status()
+        .unwrap();
+    assert!(saved.success() && xls.is_file() && xlsb.is_file(), "Excel wrote the two test workbooks");
+    (xls, xlsb)
+}
+
 #[test]
 fn legacy_and_binary_workbooks_are_read_through_excel() {
     if !excel_tests_enabled() {
@@ -72,32 +97,18 @@ fn legacy_and_binary_workbooks_are_read_through_excel() {
     }
     let work = Work::new("convert");
     let book = work.basic("basic.xlsx");
-    let (xls, xlsb) = (work.0.join("basic.xls"), work.0.join("basic.xlsb"));
-    // Excel itself writes the two formats the reader rejects (56 and 50).
-    let script = work.0.join("save.ps1");
-    std::fs::write(
-        &script,
-        "$xl = New-Object -ComObject Excel.Application\n\
-         try { $xl.DisplayAlerts = $false; $wb = $xl.Workbooks.Open($env:XLDIF_T_IN)\n\
-         $wb.SaveAs($env:XLDIF_T_XLS, 56); $wb.SaveAs($env:XLDIF_T_XLSB, 50); $wb.Close($false) }\n\
-         finally { $xl.Quit() }\n",
-    )
-    .unwrap();
-    let saved = powershell(&script)
-        .env("XLDIF_T_IN", &book)
-        .env("XLDIF_T_XLS", &xls)
-        .env("XLDIF_T_XLSB", &xlsb)
-        .status()
-        .unwrap();
-    assert!(saved.success() && xls.is_file() && xlsb.is_file(), "Excel wrote the two test workbooks");
+    let (xls, xlsb) = excel_saves(&work, &book);
 
     let env = ok(&["inspect", s(&xls)]);
     assert_eq!(warning_codes(&env)[0], "converted_by_excel");
     let names: Vec<&str> =
         env["result"]["sheets"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["BS", "Notes"]);
+    // The copy keeps the workbook's own calculation mode.
+    assert_eq!(env["result"]["calculation"]["mode"], "auto", "{}", env["result"]["calculation"]);
 
-    // The same figures and formulas come back from both formats.
+    // The same figures and formulas come back from both formats, the random
+    // number included: Excel converts without recalculating.
     let env = ok(&["compare", s(&xls), s(&xlsb)]);
     let summary = &env["result"]["summary"];
     assert_eq!((summary["value"].clone(), summary["formula"].clone()), (0.into(), 0.into()), "{summary}");
@@ -216,4 +227,59 @@ fn an_unsaved_edit_in_a_workbook_that_is_read_only_on_disk_is_read() {
     assert!(warning_codes(&env).contains(&"unsaved_state"), "{:?}", env["warnings"]);
     // The edit, the total it feeds, and the other sheet's reference to that.
     assert_eq!(env["result"]["summary"]["value"], 3, "{}", env["result"]["summary"]);
+}
+
+/// The process ids of the running `EXCEL.EXE` processes.
+fn excel_processes() -> Vec<u32> {
+    let out = Command::new("tasklist.exe")
+        .args(["/FI", "IMAGENAME eq EXCEL.EXE", "/NH", "/FO", "CSV"])
+        .stderr(Stdio::null())
+        .output()
+        .unwrap();
+    // `"EXCEL.EXE","1234",...` per process, or a notice when there is none.
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.strip_prefix("\"EXCEL.EXE\",\"")?.split('"').next()?.parse().ok())
+        .collect()
+}
+
+#[test]
+fn a_conversion_past_its_time_limit_fails_and_ends_the_excel_it_started() {
+    if !excel_tests_enabled() {
+        return;
+    }
+    let work = Work::new("timeout");
+    let book = work.basic("basic.xlsx");
+    let (_, xlsb) = excel_saves(&work, &book);
+
+    // Starting Excel alone takes longer than a second, so the limit always
+    // passes first; xldif then waits for the Excel to be named and ends it.
+    let before = excel_processes();
+    let out = Command::new(env!("CARGO_BIN_EXE_xldif"))
+        .args(["inspect", s(&xlsb)])
+        .env("XLDIF_EXCEL_TIMEOUT", "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.code() == Some(1) && out.stderr.is_empty(), "{stdout}");
+    let env: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(env["error"]["code"], "excel_timeout", "{env}");
+    let message = env["error"]["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Excel did not finish converting ") && message.contains(" within 1 second;"),
+        "{message}"
+    );
+    assert!(env["error"]["hint"].as_str().unwrap().contains("XLDIF_EXCEL_TIMEOUT"), "{env}");
+    let pid: u32 = message
+        .split("(process ")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .and_then(|pid| pid.parse().ok())
+        .unwrap_or_else(|| panic!("names the Excel it ended: {message}"));
+
+    // That Excel was started by xldif, not one already running (the user's,
+    // or another test's), and it is gone already: xldif says it ended it
+    // only once it has seen it exit.
+    assert!(!before.contains(&pid), "{pid} was running before");
+    assert!(!excel_processes().contains(&pid), "Excel {pid} is still running");
 }

@@ -1,5 +1,5 @@
 //! Whether a newer xldif release is published: cached, advisory, never an
-//! installer.
+//! installer (`xldif upgrade`, in `upgrade.rs`, installs on request).
 //!
 //! The latest release's `release-manifest.json` is fetched through GitHub's
 //! documented latest-release asset link, which is served by github.com and
@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const CURRENT_VERSION: &str = crate::VERSION;
+pub const CURRENT_VERSION: &str = crate::VERSION;
 
 /// The release target this build is published as, if it is one.
 pub const TARGET: Option<&str> = if cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")) {
@@ -28,9 +28,11 @@ pub const TARGET: Option<&str> = if cfg!(all(target_os = "windows", target_arch 
     None
 };
 
+pub const REPOSITORY: &str = "https://github.com/cpaikr/xldif";
 const RELEASE_ORIGIN: &str = "https://github.com";
-const LATEST_MANIFEST_PATH: &str = "/cpaikr/xldif/releases/latest/download/release-manifest.json";
-const RELEASE_PAGE_PREFIX: &str = "https://github.com/cpaikr/xldif/releases/tag/";
+pub const LATEST_MANIFEST_PATH: &str = "/cpaikr/xldif/releases/latest/download/release-manifest.json";
+pub const RELEASE_PAGE_PREFIX: &str = "https://github.com/cpaikr/xldif/releases/tag/";
+pub const DOWNLOAD_PATH_PREFIX: &str = "/cpaikr/xldif/releases/download/";
 const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/cpaikr/xldif/releases/download/";
 const CACHE_FILE: &str = "release-check-v1.json";
 const OPT_OUT: &str = "XLDIF_NO_UPDATE_CHECK";
@@ -130,6 +132,10 @@ struct LatestRelease {
 #[serde(rename_all = "camelCase")]
 struct CacheRecord {
     target: Option<String>,
+    /// The release origin a debug build was pointed at, absent for GitHub:
+    /// a test origin's evidence must not answer for the real one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<String>,
     evidence: Option<Evidence>,
     last_failure_at: Option<i64>,
 }
@@ -161,6 +167,8 @@ enum Mode {
 struct Settings {
     disabled: Option<String>,
     manifest_url: String,
+    /// A debug build's test origin, recorded with the evidence it produced.
+    origin: Option<String>,
     cache_directory: Result<PathBuf, String>,
 }
 
@@ -168,6 +176,7 @@ impl Settings {
     fn from_environment(mode: Mode) -> Self {
         let opted_out = std::env::var_os(OPT_OUT).is_some_and(|v| !v.is_empty() && v != "0");
         let origin = release_origin(mode);
+        let test_origin = origin.as_deref().filter(|o| *o != RELEASE_ORIGIN).map(str::to_owned);
         let disabled = if opted_out {
             Some(format!("release checks are disabled by {OPT_OUT}"))
         } else {
@@ -176,6 +185,7 @@ impl Settings {
         Self {
             disabled,
             manifest_url: format!("{}{LATEST_MANIFEST_PATH}", origin.unwrap_or_default()),
+            origin: test_origin,
             cache_directory: cache_directory(),
         }
     }
@@ -186,15 +196,27 @@ impl Settings {
 /// so test suites and smoke runs stay offline; `XLDIF_RELEASE_ORIGIN` points
 /// them at a test server instead, and is ignored by release builds.
 fn release_origin(mode: Mode) -> Option<String> {
-    if cfg!(debug_assertions) {
-        if let Some(origin) = std::env::var("XLDIF_RELEASE_ORIGIN").ok().filter(|o| !o.is_empty()) {
-            return Some(origin.trim_end_matches('/').to_owned());
-        }
-        if mode == Mode::Incidental {
-            return None;
-        }
+    if let Some(origin) = origin_override() {
+        return Some(origin);
+    }
+    if cfg!(debug_assertions) && mode == Mode::Incidental {
+        return None;
     }
     Some(RELEASE_ORIGIN.to_owned())
+}
+
+/// A debug build's local test origin from `XLDIF_RELEASE_ORIGIN`.
+fn origin_override() -> Option<String> {
+    std::env::var("XLDIF_RELEASE_ORIGIN")
+        .ok()
+        .filter(|origin| cfg!(debug_assertions) && !origin.is_empty())
+        .map(|origin| origin.trim_end_matches('/').to_owned())
+}
+
+/// Where `xldif upgrade` looks for releases, and whether requests there must
+/// stay on HTTPS (only a debug build's test origin is plain HTTP).
+pub fn upgrade_origin() -> (String, bool) {
+    origin_override().map_or_else(|| (RELEASE_ORIGIN.to_owned(), true), |origin| (origin, false))
 }
 
 fn cache_directory() -> Result<PathBuf, String> {
@@ -224,10 +246,25 @@ fn unix_now() -> i64 {
 }
 
 /// The advisory to attach to a successful command's envelope, if any.
-pub fn incidental_advisory() -> Option<Value> {
+/// `files` are the files the command read or wrote: when one of them is the
+/// cache file (a cache directory override pointed at the user's files), the
+/// check stays away rather than replace it.
+pub fn incidental_advisory(files: &[PathBuf]) -> Option<Value> {
     let settings = Settings::from_environment(Mode::Incidental);
     if settings.disabled.is_some() {
         return None;
+    }
+    if let Ok(directory) = &settings.cache_directory {
+        let cache = directory.join(CACHE_FILE);
+        // Comparing identities opens the cache, so only a regular file is
+        // compared; `load` reports anything else without opening it.
+        let regular = std::fs::metadata(&cache).is_ok_and(|metadata| metadata.is_file());
+        if files
+            .iter()
+            .any(|file| file == &cache || (regular && same_file::is_same_file(file, &cache).unwrap_or(false)))
+        {
+            return None;
+        }
     }
     run_check(&settings, Mode::Incidental, unix_now()).advisory()
 }
@@ -251,7 +288,7 @@ fn run_check(settings: &Settings, mode: Mode, now: i64) -> ReleaseCheck {
     };
     let mut record = directory
         .map(|directory| {
-            load(directory).unwrap_or_else(|problem| {
+            load(directory, settings.origin.as_deref()).unwrap_or_else(|problem| {
                 problems.push(problem);
                 CacheRecord::default()
             })
@@ -267,13 +304,14 @@ fn run_check(settings: &Settings, mode: Mode, now: i64) -> ReleaseCheck {
         // request.
         let attempt = CacheRecord {
             target: TARGET.map(str::to_owned),
+            origin: settings.origin.clone(),
             evidence: record.evidence.clone(),
             last_failure_at: Some(now),
         };
         let persisted = directory.is_some_and(|d| save(d, &attempt).map_err(|p| problems.push(p)).is_ok());
         if persisted || mode == Mode::Explicit {
             record = attempt;
-            refresh(&settings.manifest_url, directory.filter(|_| persisted), &mut record, &mut problems, now);
+            refresh(settings, directory.filter(|_| persisted), &mut record, &mut problems, now);
         }
     }
     // Report by the clock after any fetch: evidence another process saved
@@ -282,13 +320,13 @@ fn run_check(settings: &Settings, mode: Mode, now: i64) -> ReleaseCheck {
 }
 
 fn refresh(
-    manifest_url: &str,
+    settings: &Settings,
     directory: Option<&Path>,
     record: &mut CacheRecord,
     problems: &mut Vec<String>,
     now: i64,
 ) {
-    match fetch_within_budget(manifest_url, now) {
+    match fetch_within_budget(&settings.manifest_url, now) {
         Ok(evidence) => {
             record.evidence = Some(evidence);
             record.last_failure_at = None;
@@ -301,7 +339,7 @@ fn refresh(
             // by `now`, which would take it for a time in the future.
             let after = now.max(unix_now());
             if let Some(directory) = directory
-                && let Ok(current) = load(directory)
+                && let Ok(current) = load(directory, settings.origin.as_deref())
                 && current.evidence.as_ref().is_some_and(|e| within(e.observed_at, after, REFRESH_INTERVAL_SECONDS))
             {
                 *record = current;
@@ -364,19 +402,27 @@ fn report(record: Option<&CacheRecord>, now: i64, problems: Vec<String>) -> Rele
 }
 
 impl ReleaseCheck {
-    /// How to update, when a newer release is known.
+    /// How to update, when a newer release is known: `xldif upgrade` for a
+    /// release archive build, cargo for a source build.
     pub fn update_help(&self) -> Option<String> {
+        self.update_help_for(crate::upgrade::archive_target().is_some())
+    }
+
+    fn update_help_for(&self, archive_build: bool) -> Option<String> {
         if self.comparison != Some(Comparison::Newer) {
             return None;
         }
         let latest = self.latest_version.map(|v| v.to_string()).unwrap_or_default();
-        Some(match &self.archive_url {
-            Some(archive) => format!(
-                "xldif {latest} is available; this is {CURRENT_VERSION}. Download {archive} and replace this xldif executable with the one inside."
+        let url = self.release_url.as_deref().unwrap_or_default();
+        Some(match (archive_build, &self.archive_url) {
+            (true, Some(_)) => {
+                format!("xldif {latest} is available; this is {CURRENT_VERSION}. Run `xldif upgrade` to install it.")
+            }
+            (true, None) => format!(
+                "xldif {latest} is available at {url}; this is {CURRENT_VERSION}. It has no archive for this platform yet: keep this version until it does."
             ),
-            None => format!(
-                "xldif {latest} is available at {}; this is {CURRENT_VERSION}. It has no archive for this platform: build it from source.",
-                self.release_url.as_deref().unwrap_or_default()
+            (false, _) => format!(
+                "xldif {latest} is available at {url}; this is {CURRENT_VERSION}, built from source. Update it with `cargo install --locked --force --git {REPOSITORY} --tag v{latest} xldif-cli`."
             ),
         })
     }
@@ -423,15 +469,8 @@ fn over_budget() -> String {
 }
 
 fn fetch_evidence(manifest_url: &str, now: i64) -> Result<Evidence, String> {
-    let config = ureq::Agent::config_builder()
-        .timeout_global(Some(REFRESH_BUDGET))
-        .http_status_as_error(false)
-        // Never follow a redirect off TLS; only test origins are plain HTTP.
-        .https_only(!cfg!(debug_assertions))
-        .user_agent(concat!("xldif/", env!("CARGO_PKG_VERSION")))
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-        .build();
-    let agent = ureq::Agent::new_with_config(config);
+    // Never follow a redirect off TLS; only test origins are plain HTTP.
+    let agent = crate::http::agent(!cfg!(debug_assertions), REFRESH_BUDGET);
     let mut response = agent.get(manifest_url).call().map_err(|e| match e {
         ureq::Error::Timeout(_) => over_budget(),
         e => format!("the release manifest request failed: {e}"),
@@ -467,8 +506,12 @@ fn assess(manifest: &Manifest, target: Option<&str>) -> Result<LatestRelease, St
 }
 
 /// An unreadable or corrupt cache is reported and treated as absent.
-fn load(directory: &Path) -> Result<CacheRecord, String> {
+fn load(directory: &Path, origin: Option<&str>) -> Result<CacheRecord, String> {
     let path = directory.join(CACHE_FILE);
+    // Only a regular file is read: opening a named pipe would block.
+    if std::fs::metadata(&path).is_ok_and(|metadata| !metadata.is_file()) {
+        return Err(format!("ignored the release check cache {}: it is not a regular file", path.display()));
+    }
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(CacheRecord::default()),
@@ -476,8 +519,13 @@ fn load(directory: &Path) -> Result<CacheRecord, String> {
     };
     let record: CacheRecord = serde_json::from_slice(&bytes)
         .map_err(|_| format!("ignored a corrupt release check cache {}; it will be replaced", path.display()))?;
-    // Evidence assessed for another target says nothing about this one.
-    Ok(if record.target.as_deref() == TARGET { record } else { CacheRecord::default() })
+    // Evidence assessed for another target or origin says nothing about this
+    // one.
+    Ok(if record.target.as_deref() == TARGET && record.origin.as_deref() == origin {
+        record
+    } else {
+        CacheRecord::default()
+    })
 }
 
 /// Atomic replace: concurrent processes may refresh redundantly but never
@@ -533,12 +581,16 @@ mod tests {
 
     #[test]
     fn the_manifest_release_yml_writes_parses() {
-        // The shape the "Write the release manifest" step produces.
-        let text = r#"{"version":"0.0.2","tag":"v0.0.2","targets":[{"target":"x86_64-pc-windows-msvc","archive":"xldif-v0.0.2-x86_64-pc-windows-msvc.zip"}]}"#;
-        let manifest: Manifest = serde_json::from_str(text).unwrap();
-        let release = assess(&manifest, Some("x86_64-pc-windows-msvc")).unwrap();
-        assert_eq!(release.version, Version(0, 0, 2));
-        assert!(release.archive_url.unwrap().ends_with("/v0.0.2/xldif-v0.0.2-x86_64-pc-windows-msvc.zip"));
+        // The shape the "Write the release manifest" step produces, and the
+        // shape v0.1.0 published before it carried digests.
+        let current = r#"{"version":"0.0.2","tag":"v0.0.2","sourceRevision":"abc123","targets":[{"target":"x86_64-pc-windows-msvc","archive":"xldif-v0.0.2-x86_64-pc-windows-msvc.zip","sha256":"98ea6e4f216f2fb4b69fff9b3a44842c38686ca685f3f55dc48c5d3fb1107be4"}]}"#;
+        let first = r#"{"version":"0.0.2","tag":"v0.0.2","targets":[{"target":"x86_64-pc-windows-msvc","archive":"xldif-v0.0.2-x86_64-pc-windows-msvc.zip"}]}"#;
+        for text in [current, first] {
+            let manifest: Manifest = serde_json::from_str(text).unwrap();
+            let release = assess(&manifest, Some("x86_64-pc-windows-msvc")).unwrap();
+            assert_eq!(release.version, Version(0, 0, 2));
+            assert!(release.archive_url.unwrap().ends_with("/v0.0.2/xldif-v0.0.2-x86_64-pc-windows-msvc.zip"));
+        }
     }
 
     fn record(observed_at: i64, version: Option<&str>) -> CacheRecord {
@@ -552,7 +604,7 @@ mod tests {
                     archive_url: Some("https://example.invalid/a.zip".to_owned()),
                 }),
             }),
-            last_failure_at: None,
+            ..CacheRecord::default()
         }
     }
 
@@ -587,6 +639,25 @@ mod tests {
     }
 
     #[test]
+    fn the_update_help_names_the_way_this_build_updates() {
+        let now = 10 * REFRESH_INTERVAL_SECONDS;
+        let newer = report(Some(&record(now, Some("999.0.0"))), now, vec![]);
+        let archive = newer.update_help_for(true).unwrap();
+        assert!(archive.starts_with("xldif 999.0.0 is available") && archive.contains("`xldif upgrade`"), "{archive}");
+        let source = newer.update_help_for(false).unwrap();
+        assert!(
+            source.contains("cargo install --locked --force --git") && source.contains("--tag v999.0.0"),
+            "{source}"
+        );
+        let incomplete =
+            LatestRelease { archive_url: None, ..record(now, Some("999.0.0")).evidence.unwrap().latest.unwrap() };
+        let mut record = record(now, None);
+        record.evidence.as_mut().unwrap().latest = Some(incomplete);
+        let incomplete = report(Some(&record), now, vec![]).update_help_for(true).unwrap();
+        assert!(incomplete.contains("no archive for this platform yet"), "{incomplete}");
+    }
+
+    #[test]
     fn refresh_waits_for_the_interval_and_the_failure_cooldown() {
         let now = 10 * REFRESH_INTERVAL_SECONDS;
         assert!(refresh_due(&CacheRecord::default(), now));
@@ -616,23 +687,25 @@ mod tests {
             disabled: None,
             // Not a URL: the fetch fails at once.
             manifest_url: "http://[::1".to_owned(),
+            origin: None,
             cache_directory: Ok(directory.clone()),
         };
         let check = run_check(&settings, Mode::Explicit, started);
         assert_eq!(check.freshness, Freshness::Fresh);
         assert_eq!(check.latest_version, Version::parse("1.2.3"));
         assert!(check.age_seconds.is_some_and(|age| age >= 5));
-        assert_eq!(load(&directory).unwrap().evidence, saved.evidence);
+        assert_eq!(load(&directory, None).unwrap().evidence, saved.evidence);
 
         // `refresh` itself: this process loaded no evidence and recorded its
         // attempt; the other process's save lands while the fetch runs.
-        let attempt = CacheRecord { target: TARGET.map(str::to_owned), evidence: None, last_failure_at: Some(started) };
+        let attempt =
+            CacheRecord { target: TARGET.map(str::to_owned), last_failure_at: Some(started), ..CacheRecord::default() };
         save(&directory, &saved).unwrap();
         let (mut record, mut problems) = (attempt, Vec::new());
-        refresh(&settings.manifest_url, Some(&directory), &mut record, &mut problems, started);
+        refresh(&settings, Some(&directory), &mut record, &mut problems, started);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(record.evidence, saved.evidence);
-        assert_eq!(load(&directory).unwrap(), saved, "the failure did not overwrite it");
+        assert_eq!(load(&directory, None).unwrap(), saved, "the failure did not overwrite it");
         assert_eq!(report(Some(&record), started.max(unix_now()), problems).freshness, Freshness::Fresh);
         std::fs::remove_dir_all(&directory).unwrap();
     }
@@ -641,12 +714,32 @@ mod tests {
     fn a_corrupt_cache_is_a_problem_and_saves_round_trip() {
         let directory = std::env::temp_dir().join(format!("xldif-release-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
-        assert_eq!(load(&directory).unwrap(), CacheRecord::default());
+        assert_eq!(load(&directory, None).unwrap(), CacheRecord::default());
         let saved = record(42, Some("1.2.3"));
         save(&directory, &saved).unwrap();
-        assert_eq!(load(&directory).unwrap(), saved);
+        assert_eq!(load(&directory, None).unwrap(), saved);
         std::fs::write(directory.join(CACHE_FILE), b"{not json").unwrap();
-        assert!(load(&directory).unwrap_err().contains("corrupt"));
+        assert!(load(&directory, None).unwrap_err().contains("corrupt"));
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn evidence_from_a_test_origin_does_not_answer_for_github() {
+        let directory = std::env::temp_dir().join(format!("xldif-release-origin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let saved = CacheRecord { origin: Some("http://127.0.0.1:1".to_owned()), ..record(42, Some("1.2.3")) };
+        save(&directory, &saved).unwrap();
+        assert_eq!(load(&directory, Some("http://127.0.0.1:1")).unwrap(), saved);
+        assert_eq!(load(&directory, None).unwrap(), CacheRecord::default());
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_cache_that_is_not_a_regular_file_is_not_read() {
+        let directory = std::env::temp_dir().join(format!("xldif-release-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(directory.join(CACHE_FILE)).unwrap();
+        assert!(load(&directory, None).unwrap_err().contains("not a regular file"));
         std::fs::remove_dir_all(&directory).unwrap();
     }
 }

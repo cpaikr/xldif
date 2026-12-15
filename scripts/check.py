@@ -169,6 +169,28 @@ def parity() -> None:
             print(f"ok   parity {label}")
 
 
+def counts_agree(overview: dict) -> bool:
+    """A --summary result's counts by sheet and kind add up to its summary,
+    and it lists no changes."""
+    total: dict[str, int] = {}
+    for counts in [overview["objectCounts"], *(s["counts"] for s in overview["sheets"])]:
+        for key, n in counts.items():
+            total[key] = total.get(key, 0) + n
+    summary = overview["summary"]
+    lines = {
+        "row": ("rowsOnlyBase", "rowsOnlyOther", "rowsMoved", "rowsChanged"),
+        "column": ("columnsOnlyBase", "columnsOnlyOther", "columnsMoved", "columnsChanged"),
+    }
+    cells = {"value": "valueInput", "valueComputed": "valueComputed", "formula": "formula", "format": "format"}
+    objects = sum(n for key, n in total.items() if key not in cells and key not in lines)
+    return (
+        all(total.get(key, 0) == summary[field] for key, field in cells.items())
+        and all(total.get(key, 0) == sum(summary[f] for f in fields) for key, fields in lines.items())
+        and objects == summary["objects"]
+        and all("changes" not in s for s in overview["sheets"])
+    )
+
+
 def compare_smoke() -> None:
     """On the private corpus: every workbook compared with itself shows no
     changes, and each pair of consecutive versions in a series compares
@@ -179,8 +201,8 @@ def compare_smoke() -> None:
     if not books:
         return
 
-    def run(a: Path, b: Path) -> dict | None:
-        proc = subprocess.run([str(EXE), "compare", str(a), str(b), "--limit", "1"], capture_output=True)
+    def run(a: Path, b: Path, *flags: str) -> dict | None:
+        proc = subprocess.run([str(EXE), "compare", str(a), str(b), "--limit", "1", *flags], capture_output=True)
         try:
             env = json.loads(proc.stdout.decode("utf-8"))
         except ValueError:
@@ -195,7 +217,7 @@ def compare_smoke() -> None:
     for b in books:
         by_series.setdefault(b.parent, []).append(b)
     pairs = [(s[i], s[i + 1]) for s in by_series.values() for i in range(len(s) - 1)]
-    failed = asymmetric = 0
+    failed = asymmetric = miscounted = 0
     mirror = {
         "rowsOnlyBase": "rowsOnlyOther",
         "columnsOnlyBase": "columnsOnlyOther",
@@ -209,6 +231,9 @@ def compare_smoke() -> None:
             failed += 1
         elif any(ab["summary"][k] != ba["summary"][v] for k, v in mirror.items()):
             asymmetric += 1
+        overview = run(a, b, "--summary")
+        if overview is None or not counts_agree(overview):
+            miscounted += 1
     # Every version pair also renders as an HTML report (written to the
     # target directory, never printed).
     reports = TARGET / "xldif-corpus-reports"
@@ -225,6 +250,8 @@ def compare_smoke() -> None:
         fail(f"compare smoke: {html_failed} of {len(pairs)} HTML report(s) failed")
     if failed:
         fail(f"compare smoke: {failed} of {len(pairs)} version pair(s) failed to compare")
+    if miscounted:
+        fail(f"compare smoke: {miscounted} of {len(pairs)} --summary result(s) disagree with their summary")
     if len(errors) == before:
         print(f"ok   compare smoke ({len(books)} self-compares, {len(pairs)} version pairs, "
               f"{asymmetric} not mirrored when swapped)")

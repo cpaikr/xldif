@@ -45,6 +45,13 @@ Status:
   as converter and oracle, the smaller defects).
 - v0.1.0, the first release, was published on 2026-12-07. Next features
   are in [TODO.md](TODO.md#features).
+- `xldif upgrade` (2026-12-14; see "Upgrade"), ported from pptdif, where
+  it replaced v0.0.2 with v0.0.3 on Windows, first ships in the release
+  after v0.1.0. v0.1.0 has neither the command nor archive digests in its
+  manifest, so its users replace `xldif.exe` by hand once.
+- v0.2.0 (2026-12-14) is the second release: `upgrade`, the size-based
+  Excel conversion time limit and `excel_timeout`, `cells` across every
+  sheet, and `compare --summary` with per-sheet counts and a shared limit.
 
 ## Decisions
 
@@ -61,8 +68,10 @@ Status:
 | Fixtures | Synthetic workbooks written by `rust_xlsxwriter` with explicit formula results, plus hand-made Excel-saved files with invented content | rust_xlsxwriter stores 0 as every formula result unless told otherwise. Shared formulas, threaded comments, dynamic arrays, and real style inheritance only come from Excel |
 | Oracles | openpyxl for values and formulas; Excel COM on Windows for display strings (`Range.Text`) and for the cell's own format (`Range.Font`, `Interior`, `Borders`, alignment, protection) | Independent checks of the reader, not of xldif against itself. The format check reads the cell's own format, not `DisplayFormat`, which adds conditional formatting and table styles that xldif compares as rules or not at all. Theme and indexed colours stay symbolic in xldif and are not compared. Two cells share an edge and Excel reports one border for it, so a border agrees when it is the cell's own or its written neighbour's. On the private corpus (2026-11-13): 69,788 properties over 3,686 distinct formats agree, none differ |
 | Excel's role | A converter for inputs the reader rejects and a test oracle; never the reader | Reviewed 2026-11-11 with Excel on every machine that runs xldif: Excel reads formats one cell at a time through COM, which is far too slow, recalculates on open, and cannot run in CI. The reader's stored values stay the basis of a comparison |
+| Excel conversions | Excel opens the file with calculation set to manual, so the copy holds the values as last saved. Excel gets the larger of 180 s and 60 s plus 10 s a MiB of the file; `XLDIF_EXCEL_TIMEOUT` (whole seconds) overrides it. Past the limit the command fails with `excel_timeout`, and the hidden Excel xldif started, which the script names by process id before opening the workbook, is ended, and reported as ended only once it has exited; one that had already exited is not claimed, and no other Excel is touched. Converted copies are never cached between runs (2026-12-14, issue #36) | A fixed 180 s was too short for a large `.xlsb` (issue #36), was reported as `unsupported_format` (so an agent concluded the file could never be read), and left the hidden Excel running to slow later runs. Manual calculation, observed 2026-12-14 with one Excel build (`calcId` 191029) on synthetic Excel-saved `.xlsb` files with 4,000 `SUMPRODUCT` formulas over 20,000 rows: a workbook with a volatile formula converted in 6.8-9.3 s instead of 19.4-24.6 s, one without in 7.5-11.4 s instead of 12.7-18.7 s (three runs each). The copy kept the workbook's own mode (`auto` stayed `auto`, `manual` stayed `manual`) and a `=RAND()` cell's saved value, now asserted for `.xls` and `.xlsb` in `tests/excel.rs`; a manual-calculation `.xls` is unverified. No cache: the workbooks are confidential client files, so no copy outlives the command |
 | Open workbooks | Read as last saved, with an `open_in_another_program` warning; `--unsaved` reads a copy the running Excel makes with `SaveCopyAs` | The saved file is what anyone else would get, so it stays the default. The copy leaves the open workbook unsaved and untouched. The workbook is found among registered running objects, never asked for by name, which would make Excel load a file that is not open. Not handled: a workbook opened from OneDrive or SharePoint (Excel knows it by its web address), Protected View, and Excel while a cell is being edited; each fails with `excel_failed` and a hint |
-| Release checks | `xldif version [--check]`; release builds add an `update_available` advisory to a successful JSON envelope when a newer release is published. Evidence is the latest release's `release-manifest.json` through GitHub's latest-release download link, cached a day (an hour after a failure), fetched within 1.5 seconds. Only a known update is reported unasked; `version --check` reports missing or stale evidence and why. `XLDIF_NO_UPDATE_CHECK=1` turns checks off. No self-install (2026-12-07) | Follows darty's CLI version checking, smaller: xldif runs offline beside Excel, often on networks that block GitHub, so an advisory on every command saying it could not look would be noise. The request carries only the version in the user agent. Development builds never look on their own, so tests and smoke runs stay offline. `upgrade` waits until releases are in use |
+| Release checks | `xldif version [--check]`; release builds add an `update_available` advisory to a successful JSON envelope when a newer release is published. Evidence is the latest release's `release-manifest.json` through GitHub's latest-release download link, cached a day (an hour after a failure), fetched within 1.5 seconds. Only a known update is reported unasked; `version --check` reports missing or stale evidence and why. `XLDIF_NO_UPDATE_CHECK=1` turns checks off. The cache is read only when it is a regular file, and a command that reads or writes the cache file itself (possible only with `XLDIF_CACHE_DIR`) does not check. The advisory names `xldif upgrade` for a release archive build and the `cargo install` command for a source build (2026-12-07; upgrade 2026-12-14) | Follows darty's CLI version checking, smaller: xldif runs offline beside Excel, often on networks that block GitHub, so an advisory on every command saying it could not look would be noise. The request carries only the version in the user agent. Development builds never look on their own, so tests and smoke runs stay offline. `upgrade` waited until releases were in use; v0.1.0 was, and pptdif's upgrade had proven itself on a real release |
+| Progressive compare output | `compare --summary` counts changes by sheet and kind without listing them; every sheet gains `counts` and the result `objectCounts`. `--limit` drops from 500 to 100 and is shared fairly: each (sheet, kind) and (workbook, kind) bucket gets an equal share, unused shares are shared again, and the remainder goes in a fixed materiality order (formula, externalLink, name, sheet, row, column, value, computed value, comment, validation, conditionalFormat, merge, hyperlink, theme, format), then sheet order. No denser text listing: `--summary --format text` and `--sheet`/`--kind` narrowing replace it. `--summary` refuses `--kind` (its counts already cover every kind) and `--format html`. Contract stays 1: fields were only added, and `omitted` already says what a lower limit cuts. `omitted` uses the keys `counts` does, whatever left a change out, so listed plus omitted is each sheet's count per key; under `--computed` a computed value the limit cuts therefore counts as `valueComputed`, no longer `value`. dsdai has no summary mode to align with (2026-12-14, issue #20) | A listing of 500 changes was over 100 KB on a large workbook, filled in sheet order so the first busy sheet starved every later sheet and the workbook objects, and gave no way to see where changes were without reading it. An agent now reads a few KB of counts first and lists only what matters |
 | Confidentiality | Same rule as dsdai: real workbooks only under git-ignored `fixtures/private/`. Their contents, file names, and derived values never appear in tests, docs, or commits | Real inputs are audit workpapers |
 
 ## Architecture
@@ -158,8 +167,8 @@ them, including what the first plan named and the code does not do.
   prints its own text listing.
 
 The CLI owns argument parsing, the envelope, the text listings, exit codes,
-refusing to overwrite files, and the release check (`version --check` and
-update advisories). There is no `upgrade` command.
+refusing to overwrite files, the release check (`version --check` and
+update advisories), and `upgrade`.
 
 ## Process contract
 
@@ -174,8 +183,9 @@ Based on dsdai's contract version 1:
   bounds violations, as in dsdai), `invalid_xml`, `invalid_argument`,
   `output_exists`, and `io_error`, plus `unsupported_format`, which is new
   for `.xlsb` and `.xls` where Excel cannot convert them, `excel_failed`
-  for `--unsaved` when Excel does not hand the workbook over, and
-  `internal_error` for a panic.
+  for `--unsaved` when Excel does not hand the workbook over,
+  `excel_timeout` when Excel does not finish either within its time limit,
+  and `internal_error` for a panic. `upgrade` adds its own (see "Upgrade").
 - `metadata.contract` starts at 1; new fields are added without removing old
   ones.
 
@@ -185,10 +195,24 @@ Commands:
   sheets (order, visibility, used range, cell, formula, and comment counts),
   defined names, calculation settings, date system, the files external
   links name, and reader warnings.
+- `xldif cells BOOK [--sheet NAME] [--range A1:F40] [--limit N (default
+  1000)]` lists cells with content and what each shows, with its number
+  format code and whether its row or column is hidden. Without `--sheet` it
+  lists every worksheet in one read (`result.sheets`, hidden ones included,
+  chartsheets left out); `--range` applies to each sheet and `--limit` to
+  the total, with `omitted` per sheet. Decided 2026-12-14 (issue #35): an
+  agent looking up figures across a workbook otherwise read it once per
+  sheet, and inferred percentages from `display`.
 - `xldif compare BASE OTHER [--format json|text|html] [-o FILE] [--sheet NAME]
-  [--kind KIND,...] [--formats] [--computed] [--limit N (default 500)] [--all]
-  [--tolerance X] [--align content|position] [--force]`
-  - HTML requires `-o`. With `-o`, stdout carries a summary envelope.
+  [--kind KIND,...] [--formats] [--computed] [--limit N (default 100)]
+  [--summary] [--all] [--tolerance X] [--align content|position] [--force]`
+  - `--summary` gives each changed sheet's status and counts by kind and no
+    changes: the overview an agent reads first. Not with `--kind` or
+    `--format html`.
+  - HTML requires `-o`. With `-o`, stdout carries the `--summary` result
+    plus `written`, `bytes`, and, for a listing, `listed`. For HTML that
+    result counts formatting whatever `--formats` says
+    (`formatsCompared: true`), since the report holds it behind a filter.
   - Formatting is compared only with `--formats` or `--kind format`;
     `formatsCompared`, beside `summary`, says which. Without it, `format`
     changes and `row`/`column` changes that are only a size or style are
@@ -198,8 +222,9 @@ Commands:
     only with `--computed`, decided 2026-12-09 to match the report's
     default: one edit can recalculate thousands of cells and push the
     edits past `--limit`. Unlike formatting they are compared, so the
-    summary counts them; `omitted` counts them as `valueComputed` and
-    `computedListed` says whether they are listed; a sheet whose changes
+    summary counts them; `omitted`, keyed as `counts` is, counts them as
+    `valueComputed` whatever left them out, and `computedListed` says
+    whether they are listed; a sheet whose changes
     are all computed values is left out of `sheets` unless `--all`. The
     report lists them regardless, behind its Calculated filter.
   - `--all` also lists sheets that are the same.
@@ -228,6 +253,7 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
     "id": "s0",                      // sheet-pair index: base order first, then only-other sheets
     "status": "changed",             // same | changed | onlyBase | onlyOther
     "base": "BS", "other": "BS", "renamed": false, "moved": false,
+    "counts": {"value": 9, "valueComputed": 3, "formula": 1, "format": 1, "row": 1},
     "alignment": {
       "method": "content",           // content | position (fallback, with a warning)
       "rows": [[1,1,40],[41,null,1],[42,41,60]],   // runs of [base start, other start, length]
@@ -249,6 +275,7 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
       {"id": "s0:row:-:41", "kind": "row", "status": "onlyOther", "other": {"row": 41}}
     ]
   }],
+  "objectCounts": {"name": 1},
   "objects": [{"id": "name:TaxRate:workbook", "kind": "name", "status": "changed",
                "base": {"refersTo": "Inputs!$B$2"}, "other": {"refersTo": "Inputs!$B$3"}}]
 }
@@ -267,9 +294,13 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
   change becomes a single change with a range. This applies to formats and
   to formulas adjusted by structure, so restyling a 50k-cell table is one
   entry.
-- **Limits:** `--limit` caps the listed changes. `omitted` counts
-  what was cut for each sheet and kind, so an agent knows where to narrow
-  with `--sheet` and `--kind`.
+- **Limits:** `--limit` (default 100) caps the listed changes and is
+  shared across sheets and kinds (see the decision above), so a first
+  listing samples every sheet and the workbook objects, the most material
+  kinds first. `omitted` counts what was cut for each sheet under the keys
+  `counts` uses, so listed plus omitted is each count, and
+  `counts` and `--summary` say where every change is, so an agent knows
+  where to narrow with `--sheet` and `--kind`.
 
 ## Alignment
 
@@ -297,9 +328,11 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
    so an inserted column cannot break row matching.
 4. **Matching each axis.** Two items are the same row or column to the
    degree their similarity says (bigram label likeness averaged with token
-   Jaccard). An alignment is the set of pairs, never crossing, with the
-   greatest total similarity; a pair below 0.5 is never made. Two steps
-   find it without comparing every item with every other:
+   Jaccard). Within each gap between anchors, the pairs chosen never
+   cross and have the greatest total similarity: the optimum given the
+   anchors, not over every possible pairing. A pair below 0.5 is made only
+   by position (below). Two steps find it without comparing every item
+   with every other:
    - **Anchors.** Items whose whole content (label plus tokens) occurs once
      on each side of a region are candidates to pair, and so are items
      whose label does: a statement line keeps its name while its figures
@@ -327,7 +360,8 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
      either side of an edge differ as tokens; their row then pairs on the
      rest of its content.
 5. **Moves.** Unpaired items with the same key and the same tokens, unique
-   on each side, are moves (`rowMoves`, `colMoves`).
+   on each side, are moves (`rowMoves`, `colMoves`). A row with a label
+   and nothing else (a heading) can move too; one with neither cannot.
 6. **Determinism and symmetry.** Hashes are fixed (FNV-1a) and every tie
    breaks by index, never by hash order. Ties broken by index would depend
    on which file is the base, so each sheet pair is aligned in a fixed
@@ -468,6 +502,57 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
   - Merged ranges, data validation (type, operator, formulas, list), and
     hyperlinks.
 
+## Upgrade
+
+`xldif upgrade [--check]` is pptdif's upgrade (`cpaikr/pptdif`,
+`crates/pptdif-cli/src/upgrade.rs`) ported on 2026-12-14, itself modeled on
+darty's upgrade without its installers and receipts.
+
+- **Ownership.** xldif has no installer, so the build records its origin:
+  the release workflow sets `XLDIF_ARCHIVE_TARGET` when it builds the
+  archive, and only an executable built with it replaces itself. A source
+  build (`cargo install`, a checkout) fails with `unmanaged_installation`
+  before any request, so `upgrade` never fights cargo over an executable.
+  `xldif version` reports `installation: release_archive | source`. An
+  archive's `xldif.exe` may be moved anywhere and still upgrades in place.
+- **Release discovery and trust.** The same latest-release manifest as the
+  check (15 s timeout), then
+  `releases/download/<tag>/xldif-<tag>-<target>.zip` (at most 64 MiB,
+  300 s). The manifest's archive name must be exactly that and its
+  `sha256` must match the bytes; the archive must hold exactly
+  `xldif-<tag>-<target>/{xldif.exe, README.md, LICENSE.md}` as regular
+  files; the staged executable must print `xldif <version>` for
+  `--version` within 10 seconds. GitHub immutable releases are not
+  enabled, so trust rests on these checks and the maintainer-only release
+  workflow.
+- **Replacement.** Stage as `.xldif-new-<pid>.exe` beside the executable
+  and refuse when its canonical path leaves the directory (a packaged
+  app's shell redirecting writes). Windows renames the running executable
+  aside to `.xldif-old-<pid>.exe` and moves the new one in; Unix keeps a
+  hard-link backup and renames over it. A failed move restores the old
+  executable, or fails with `upgrade_recovery_required` naming the rename
+  that restores it. The next upgrade removes leftovers.
+- **Concurrency.** `.xldif-upgrade.lock` beside the executable, held with
+  `File::try_lock` (Rust 1.89, the reason for the toolchain bump) before
+  the manifest is read, so an upgrade that waited on another never
+  installs an older release than that one did; a second upgrade fails with
+  `upgrade_in_progress`. The lock file stays after the upgrade.
+- **Output.** One envelope; `result` is `{status, currentVersion,
+  latestVersion, target, releaseUrl, executable}` with `status`
+  `up_to_date`, `ahead`, `update_available` or `incomplete_distribution`
+  (`--check` only), or `upgraded`. `--check` downloads no archive. Failure
+  codes: `unmanaged_installation`, `release_unavailable`,
+  `release_invalid`, `release_incomplete` (no archive for this target),
+  `verification_failed`, `upgrade_in_progress`, `upgrade_failed`,
+  `upgrade_recovery_required`, and `version_uncomparable`. stderr stays
+  empty (no progress lines). `XLDIF_NO_UPDATE_CHECK` does not apply.
+- **Tests.** Debug builds honor `XLDIF_FIXTURE_ARCHIVE_TARGET` and
+  `XLDIF_FIXTURE_VERSION` so `tests/upgrade.rs` can run a copied test
+  executable as an older archive build against a local origin. Passed on
+  Linux and in CI on Windows (windows-2025, 2026-12-14), where the running
+  executable is renamed aside rather than hard-linked. A real replacement
+  of one published release by the next is still to be seen.
+
 ## HTML report
 
 - **Format:** one self-contained file with no external assets, rendered in
@@ -481,7 +566,9 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
   - Previous and next change buttons (`N`/`P`/`J`/`K`). Past a sheet's
     last mark they open the next sheet with changes at its first mark
     (going back, the previous one at its last), skipping unchanged
-    sheets and wrapping at the ends.
+    sheets and wrapping at the ends. With Shift (2026-12-14, from pptdif)
+    they go straight to the first mark of the next or previous changed
+    sheet, so a sheet with hundreds of marks need not be stepped through.
   - A "changes only" checkbox; a "Show" group of four filters, one per
     kind of cell change: Inputs (`V`, typed values), Calculated (`C`,
     values a formula recalculated), Formulas (`X`), and Formats (`F`).
@@ -517,6 +604,11 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     through, the added parts after them. Otherwise the base's side sits
     under the base pane and the other's under the other pane, each
     coloured whole. The grid marks the cell, not parts of its text.
+    Outside formulas a number with its separators is one word and counts
+    as one unit, so `18,400원 → 17,250원` is marked whole and a label
+    whose figure alone changed (`성장률 4.5% → 4.7%`) reads as one line;
+    in a formula a comma is an argument separator, so `A1,100` stays
+    split (2026-12-14, from pptdif).
   - Cell text uses the display string; fonts and fills are drawn lightly.
 - **Size:** the report draws what changed, so that a workbook of large
   sheets still opens and responds in a browser. Drawing every sheet whole
@@ -537,9 +629,9 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
 ## Agent skill
 
 `skills/xldif/SKILL.md`, structured like dsdai's `dart-dsd`:
-- `SKILL.md` covers when to use the tool, `inspect` first, filtering by
-  `--sheet` and `--kind` using `omitted`, reading the envelope, and
-  handing people the HTML.
+- `SKILL.md` covers when to use the tool, `compare --summary` first, then
+  narrowing with `--sheet` and `--kind`, reading the envelope, and handing
+  people the HTML.
 - A reference file explains the change kinds and how alignment can mislead:
   position fallback, `adjusted` formulas, and stale cached
   values.
@@ -599,8 +691,7 @@ is proven on real files before the full reader is built.
   - The skill with its evals.
   - A Windows x64 release (`.github/workflows/release.yml`). Other targets
     were built at first and dropped: nobody uses them.
-  - `version --check` and update advisories (done); `upgrade` only if
-    distribution needs it.
+  - `version --check` and update advisories, and `upgrade` (done).
 
 ## Risks to watch
 

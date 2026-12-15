@@ -10,7 +10,10 @@
 # XLDIF_PASSWORD    optional, to open a password-protected workbook
 #                   (convert only).
 #
-# Prints one line: "ok", or "<reason><tab><message>" with reason one of
+# In convert mode the first line is "pid<tab><n>", the process id of the
+# Excel this script started, written before the workbook is opened, so that
+# xldif can end that Excel if the conversion does not finish in time.
+# The last line is "ok", or "<reason><tab><message>" with reason one of
 # not_open, busy, failed. ASCII only: Windows PowerShell reads a script
 # without a byte-order mark in the system code page.
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
@@ -78,19 +81,52 @@ public static class XldifRunning {
     exit 0
 }
 
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class XldifWindow {
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+}
+"@
 $xl = $null
+$excel = $null
+$books = $null
+$blank = $null
 $wb = $null
 try {
     $xl = New-Object -ComObject Excel.Application
+    # Excel's main window belongs to the process this script started.
+    # $PID is PowerShell's own, hence another name.
+    $excelPid = [uint32]0
+    [void][XldifWindow]::GetWindowThreadProcessId([IntPtr][int]$xl.Hwnd, [ref]$excelPid)
+    [Console]::Out.WriteLine("pid`t$excelPid")
+    [Console]::Out.Flush()
+    # Held from here on, the handle names this Excel even after it exits,
+    # so ending it below can never reach another process.
+    try {
+        $excel = [Diagnostics.Process]::GetProcessById([int]$excelPid)
+        if ($excel.ProcessName -ne 'EXCEL') { $excel = $null }
+    } catch { $excel = $null }
     $xl.Visible = $false
+    $xl.ScreenUpdating = $false
     $xl.DisplayAlerts = $false
     $xl.AskToUpdateLinks = $false
     $xl.EnableEvents = $false
     $xl.AutomationSecurity = 3   # macros stay disabled
+    # Manual calculation keeps Excel from recalculating the workbook as it
+    # opens, which took most of the time on a heavy synthetic model. Excel
+    # takes the mode from the first workbook it opens, so a blank one comes
+    # first, and the mode can only be set once a workbook is open. The copy
+    # still records the workbook's own mode, not this one (observed
+    # 2026-12-14), and holds the values as last saved.
+    $books = $xl.Workbooks
+    $blank = $books.Add()
+    $xl.Calculation = -4135      # xlCalculationManual
+    $xl.CalculateBeforeSave = $false
     $missing = [Type]::Missing
     $password = if ($env:XLDIF_PASSWORD) { $env:XLDIF_PASSWORD } else { '' }
     # UpdateLinks 0, ReadOnly; a wrong or missing password fails instead of asking.
-    $wb = $xl.Workbooks.Open($in, 0, $true, $missing, $password)
+    $wb = $books.Open($in, 0, $true, $missing, $password)
     # Excel opens nearly any file, as text if nothing else. Only its own
     # workbook formats count: .xlsx 51 and its Strict form 61, .xlsm 52,
     # .xlsb 50, .xls 56 and -4143, and the older .xls of Excel 5 and 95
@@ -104,10 +140,19 @@ try {
     Fail 'failed' $_.Exception.Message
 } finally {
     if ($null -ne $wb) { try { $wb.Close($false) } catch {} }
+    if ($null -ne $blank) { try { $blank.Close($false) } catch {} }
     if ($null -ne $xl) { try { $xl.Quit() } catch {} }
     Release $wb
+    Release $blank
+    Release $books
     Release $xl
     [GC]::Collect()
     [GC]::WaitForPendingFinalizers()
+    # Excel leaves once nothing holds it, normally at once. One that stays
+    # would slow every later conversion, so after a while it is ended.
+    if ($null -ne $excel) {
+        if (-not $excel.WaitForExit(10000)) { try { $excel.Kill() } catch {} }
+        $excel.Dispose()
+    }
 }
 [Console]::Out.WriteLine('ok')
