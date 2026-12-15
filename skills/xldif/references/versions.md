@@ -50,29 +50,36 @@ whose revisions are a handful of figures.
 
 When the user asks to archive, prune, or tidy old versions:
 
-1. Run `xldif series FOLDER --format text` once (see above) and keep its
-   output.
-2. Treat `remove` verdicts as archive candidates, not the final list. Exclude
-   and name:
-   - versions with a suffix (`_vReview`, `_vPTR`, `_vShare`, `_final`,
-     `_formatted`): a person named them, often as a milestone;
-   - versions the project's notes cite by stamp, such as a final version or
-     a result baseline: grep the project docs (`CLAUDE.md`, `AGENTS.md`,
-     memos) for each candidate's `YYMMDD_HHMM`;
-   - versions whose formats or objects changed a lot while `edits` stayed
-     low: a formatting pass may still matter.
-3. Present the counts (kept, candidates, excluded, size freed) and the
-   excluded files with the reason for each, and let the user decide.
-   Archiving workpapers is theirs to approve.
-4. On approval, move the candidates (never delete) to an `archive` subfolder
-   beside them, and write a manifest there (for example
-   `_archived_YYMMDD.txt`) listing every moved file. Recount after the
-   exclusions and report the number of files actually moved: count files,
-   not stamps, since two files can share one stamp.
+1. Record paths, sizes, and modification times before scanning. Save the
+   JSON from `xldif series FOLDER` once. Exclude existing archive folders
+   when reviewing recursive results. The report can omit `bytes` and
+   doesn't include modification times.
+2. Start with files marked `keep: false`. Set aside these files for review:
+   - versions with a suffix such as `_review`, `_final`, or `_formatted`;
+   - stamps cited in project instructions, memos, or other project records
+     as a milestone or a baseline;
+   - versions with substantial format or object changes despite few edits;
+   - open files and comparisons with `not_compared` warnings, since the
+     saved data or the comparison may miss important changes.
 
-Leave `skipped` files (no stamp, such as `name - Copy.xlsx`) where they are.
-When the run warns `not_compared`, charts, pivots, or tables were not read,
-so a low `edits` count may miss changes to them; say so when proposing.
+   Series warnings may name only the first affected file followed by
+   “and N more”. If a warning could apply to a candidate or its baseline,
+   check that pair with `xldif compare COMPARED_WITH FILE --summary`.
+   Keep both in place if the warning persists or the result is uncertain.
+3. Show the proposed files with their stamps, edits, and total bytes, plus
+   the kept and excluded counts and the reason for each exclusion. Moving
+   files into a sibling folder on the same drive frees no disk space.
+   Obtain approval for the list before moving workpapers.
+4. Move only approved files into an `archive` subfolder beside the originals.
+   Recheck each file and its baseline against the recorded metadata first.
+   Skip and report missing, changed, open, or unverifiable files. Check that
+   the destination resolves inside the intended folder and never overwrite
+   an existing file or manifest. Record each successful move in a
+   new manifest with the original and destination paths. Verify the files at
+   their destinations and report the actual file count, since two files can
+   share a stamp.
+
+Leave all `skipped` entries in place, including lock files and unstamped copies.
 
 ## Other choices
 
