@@ -62,7 +62,8 @@ to update ([installation](references/installation.md), "Updating"). Run
 - Only the shape of one workbook (sheets, used ranges, counts, names):
   `xldif inspect BOOK`.
 - A folder of many saved versions (`name_YYMMDD_HHMM.xlsx`), which ones are
-  worth keeping, or freeing space: read [versions](references/versions.md).
+  worth keeping, archiving old versions, or freeing space: read
+  [versions](references/versions.md).
 
 ## Universal rules
 

@@ -18,8 +18,9 @@ deletes a file.
    was measured from: `xldif compare COMPARED_WITH FILE --summary --format
    text`, then narrow as in [comparing](comparing.md).
 
-A large workbook takes seconds to compare, so a folder of dozens of
-versions takes minutes; run it once and work from its output.
+A large workbook takes seconds to compare, so a folder of dozens of large
+versions can take ten minutes or more. Run it once in the background, save
+its output to a file, and work from that file.
 
 ## How versions are judged
 
@@ -45,17 +46,46 @@ The default of 200 edits suits a working model saved every few minutes:
 small saves fold into the next real revision. Lower it for small workbooks
 whose revisions are a handful of figures.
 
-## Before anything is deleted
+## Archiving old versions
 
-- Present the suggested removals with their stamps, edits, and the total
-  size, and let the user decide. Deleting workpapers is theirs to confirm,
-  file by file or as a list they approve.
-- Prefer the Recycle Bin or an archive folder over permanent deletion.
+When the user asks to archive, prune, or tidy old versions:
+
+1. Record paths, sizes, and modification times before scanning. Save the
+   JSON from `xldif series FOLDER` once. Exclude existing archive folders
+   when reviewing recursive results. The report can omit `bytes` and
+   doesn't include modification times.
+2. Start with files marked `keep: false`. Set aside these files for review:
+   - versions with a suffix such as `_review`, `_final`, or `_formatted`;
+   - stamps cited in project instructions, memos, or other project records
+     as a milestone or a baseline;
+   - versions with substantial format or object changes despite few edits;
+   - open files and comparisons with `not_compared` warnings, since the
+     saved data or the comparison may miss important changes.
+
+   Series warnings may name only the first affected file followed by
+   “and N more”. If a warning could apply to a candidate or its baseline,
+   check that pair with `xldif compare COMPARED_WITH FILE --summary`.
+   Keep both in place if the warning persists or the result is uncertain.
+3. Show the proposed files with their stamps, edits, and total bytes, plus
+   the kept and excluded counts and the reason for each exclusion. Moving
+   files into a sibling folder on the same drive frees no disk space.
+   Obtain approval for the list before moving workpapers.
+4. Move only approved files into an `archive` subfolder beside the originals.
+   Recheck each file and its baseline against the recorded metadata first.
+   Skip and report missing, changed, open, or unverifiable files. Check that
+   the destination resolves inside the intended folder and never overwrite
+   an existing file or manifest. Record each successful move in a
+   new manifest with the original and destination paths. Verify the files at
+   their destinations and report the actual file count, since two files can
+   share a stamp.
+
+Leave all `skipped` entries in place, including lock files and unstamped copies.
+
+## Other choices
+
 - Raise or lower `--min-edits` and rerun when the user wants fewer or more
   versions kept; each threshold gives its own chain of comparisons.
-- Point out versions with a suffix (`_review`, `_final`, `_formatted`) before
-  suggesting their removal: a person named them, often as a milestone.
-- Mention versions whose formats or objects changed a lot while `edits` stayed
-  low: a formatting pass may still matter to the user.
+- When the user wants files deleted rather than archived, prefer the
+  Recycle Bin over permanent deletion, and confirm the list first.
 - A version that is open in Excel (`open_in_another_program`) was judged as
   last saved; `--unsaved` reads it as Excel holds it now.
