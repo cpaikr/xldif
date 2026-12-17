@@ -44,10 +44,11 @@ CLI. See [PLAN.md](PLAN.md).
   listing opens on the edits themselves. `--format html -o FILE`
   writes the side-by-side report instead (it never replaces a compared
   workbook, and replaces another file only with `--force`). The report
-  has one filter per kind of cell change: Inputs (`V`) and Formulas (`X`)
-  on at first, Calculated (`C`, value changes on cells a formula fills)
-  off, so it opens on the edits themselves, and Formats (`F`) on only with
-  `--formats`.
+  looks and works like pptdif's, with Korean labels. It has one filter per
+  kind of cell change: 입력값 (`V`) and 수식 (`X`) on at first, 계산값
+  (`C`, value changes on cells a formula fills) off, so it opens on the
+  edits themselves, and 서식 (`F`) on only with `--formats`. A change
+  between two plain numbers shows its difference and percentage change.
 - `xldif cells BOOK [--sheet NAME] [--range A1:F40] [--limit N]` lists cells
   with a value or formula: address, type, stored value, formula text, the
   text the cell shows when its number format changes it (`display`),

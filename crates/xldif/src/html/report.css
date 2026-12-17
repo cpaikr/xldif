@@ -34,6 +34,8 @@
 }
 
 * { box-sizing: border-box; }
+/* Classes below set `display`; `hidden` must still win. */
+[hidden] { display: none !important; }
 html, body { height: 100%; }
 /* The page never scrolls: the grids do, so the band and the line stay. */
 body {
@@ -197,6 +199,13 @@ nav details.run > summary:hover, nav details.run[open] > summary { color: var(--
 .keys dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: baseline; margin: 0; }
 .keys dt { white-space: nowrap; }
 .keys dd { margin: 0; }
+/* What each cue on a changed cell means. */
+.keys dl.cues { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.cue { display: inline-block; width: 26px; height: 14px; vertical-align: -2px; background: color-mix(in srgb, var(--changed) 20%, var(--paper)); font-size: 10px; line-height: 14px; text-align: center; color: var(--ink); position: relative; }
+.cue.v { font-weight: 700; }
+.cue.f { box-shadow: inset 0 -2px 0 var(--changed); }
+.cue.m { outline: 1px dashed var(--changed); outline-offset: -3px; }
+.cue.o::after { content: ""; position: absolute; top: 0; right: 0; border: 3px solid transparent; border-top-color: var(--changed); border-right-color: var(--changed); }
 /* No keyboard to speak of, or no height to spare beside the list. */
 @media (pointer: coarse), (max-height: 559.98px) { .keys { display: none; } }
 
@@ -292,7 +301,9 @@ table.grid { border-collapse: separate; border-spacing: 0; font-size: 12px; tabl
    a format outlined in dashes, an object (comment, validation, link) with
    a corner mark, as Excel marks a comment. */
 .grid td { --c: var(--changed); }
-.grid td[data-c]:is(:not(.h), body.fmt .g1, body.res .g2, body.inp .g4, body.frm .g8) {
+/* `:where` keeps this at the weight of `.grid td[data-c]`, so hover and
+   selection below still outrank it. */
+.grid td[data-c]:where(:not(.h), body.fmt .g1, body.res .g2, body.inp .g4, body.frm .g8) {
   background-color: color-mix(in srgb, var(--c) 20%, var(--paper));
   cursor: pointer;
 }
@@ -303,9 +314,9 @@ body.frm .grid td.kf { box-shadow: inset 0 -2px 0 var(--c, var(--changed)); }
 body.fmt .grid td.km { outline: 1px dashed var(--c, var(--changed)); outline-offset: -3px; }
 .grid td.ko { position: relative; }
 .grid td.ko::after { content: ""; position: absolute; top: 0; right: 0; border: 4px solid transparent; border-top-color: var(--c, var(--changed)); border-right-color: var(--c, var(--changed)); }
-.grid td.hov, .grid th.hov { background-color: color-mix(in srgb, var(--c, var(--changed)) 40%, var(--paper)); }
+.grid td[data-c].hov, .grid th.hov { background-color: color-mix(in srgb, var(--c, var(--changed)) 40%, var(--paper)); }
 /* The current change: a navy outline that settles into place. */
-.grid td.hot, .grid th.hot {
+.grid td.hot, .grid td[data-c].hot, .grid th.hot {
   outline: 3px solid var(--sign) !important;
   outline-offset: -3px !important;
   background-color: color-mix(in srgb, var(--c, var(--changed)) 40%, var(--paper));

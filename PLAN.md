@@ -29,8 +29,8 @@ Status:
   the alignment), and the theme, all mapped through the alignment.
 - M4 is done: `compare --format html -o FILE` writes one self-contained
   report (aligned grids side by side, inserted/deleted/moved rows and
-  columns marked, cells colored by change kind, next/previous navigation,
-  sheet tabs, details panel, "changes only" view, large sheets trimmed to
+  columns marked, cells colored by status, next/previous navigation,
+  a sheet list, a tooltip for the selected change, "changes only" view, large sheets trimmed to
   changed rows and their context, long added or removed runs folded). Checked in a browser on a synthetic
   demo pair (`cargo run -p xldif-fixtures --example write_demo -- DIR`).
 - M5 is done except publishing: the `xldif` agent skill (`skills/xldif`,
@@ -558,11 +558,13 @@ darty's upgrade without its installers and receipts.
 - **Format:** one self-contained file with no external assets, rendered in
   Rust as static HTML plus a small inline script, the way dsdai's
   `render_html` is.
-- **Layout:** the functions of dsdai's report, in a look of its own
-  (2026-12-07, chosen through the Impeccable skill; the direction and its
-  reasons are in `.impeccable/surfaces/` and [PRODUCT.md](PRODUCT.md)).
-  - A top bar with the two file names, a one-line tally of the change
-    counts, and the comparison's warnings under it.
+- **Layout:** the functions of dsdai's report in pptdif's look and
+  behaviour (2026-12-17, the user's decision, replacing xldif's own
+  "Reviewed Workpaper" look of 2026-12-07): one reviewer reads both tools'
+  reports the same way. [DESIGN.md](DESIGN.md) owns the look. Labels are
+  in Korean, as in pptdif.
+  - A navy sign band with the two file names, the change counts, the
+    ride through the changes, the toggles, and the comparison's warnings.
   - Previous and next change buttons (`N`/`P`/`J`/`K`). Past a sheet's
     last mark they open the next sheet with changes at its first mark
     (going back, the previous one at its last), skipping unchanged
@@ -578,26 +580,43 @@ darty's upgrade without its installers and receipts.
     checkbox names one kind (a reader found "Formula results" beside
     "Formats" unclear), and typed values have their own box so hiding
     recalculation never hides a hardcoded edit. Rows, columns, and objects
-    always show. A details toggle (`I`). A computed value is
-    `Change::computed`, so the report and the JSON agree on it.
-  - Sheet tabs along the bottom, as in Excel, each with its change count.
-  - Two panes side by side, scrolling together, each named after its file.
-  - Colour means a change kind or a side and nothing else: red for the
-    base side and removals, green for the other side and additions, ochre
-    for moves, violet for formulas, slate for formatting.
+    always show. A computed value is `Change::computed`, so the report
+    and the JSON agree on it.
+  - The sheet list beside the grids, drawn as pptdif's metro line, each
+    station with its change count; the workbook's own changes are a last
+    station with their list.
+  - One sheet at a time: two panes side by side, scrolling together, each
+    labelled with its file and sheet. Unlike pptdif's stacked slides the
+    page does not scroll, since a sheet's grid can be thousands of rows.
+  - Colour means status, as in pptdif: orange changed, green added, red
+    removed, blue moved. The kind of a cell change has a shape cue instead
+    (bold value, underlined formula, dashed format, corner-marked object).
 - **Grid:**
   - Each pane shows its own row numbers and column letters.
   - Every column has the same width, so that as many as possible fit in a
     pane; a cell too narrow for its text shows all of it as a tooltip.
   - Inserted and deleted rows and columns appear as blank placeholder rows
     and columns opposite them, and moved rows are marked.
-  - A changed row carries a review mark (a tick) in its row number, and a
-    changed column in its header, coloured by what changed there.
-  - Cells are coloured by change kind.
-  - Clicking a cell shows its details under the panes: for each change a
-    heading line (kind, status, location, and `delta`), then its old and new value or formula (with `expected`) and
-    changed format properties, then the cell's address, formula, and shown
-    text where the heading and value do not already say them.
+  - A changed row carries a station in its row number, and a changed
+    column in its header, shaped by status.
+  - Selecting a change (N/P or a click) pins pptdif's tooltip by it, and
+    hovering another shows that one until the pointer leaves; Esc closes
+    it. For each change: kind, status, and location, then its old and new
+    value or formula (with `expected`) and changed properties, then the
+    cell's address and formula where the head and values do not already
+    say them, and what the cell shows when no value says it (a changed
+    formula's result). A number shows as its cell shows it; when the two
+    read alike the stored values follow.
+  - A value change between two plain numbers also shows its difference
+    and rate (2026-12-17): 차이, the comparison's `delta`, signed, in the
+    other cell's number format (a percentage format's in `%p`, and in
+    General when the format would round it to 0), and 증감률, `delta` over
+    the base value's magnitude, absent for a base of 0. A difference the
+    format would show as 0 is written in General, in the cell's own units
+    even under a scaling format such as `#,##0,`. Plain means both
+    cells hold a number and neither shows it as a date, time, or duration;
+    numbers stored as text keep only their JSON `delta`. Computed in Rust
+    (`number_dif`), so the report cannot disagree with the comparison.
   - A changed text or formula whose two sides share at least half the
     words of the shorter one (by length) and at least three tokens,
     compared word by word, reads as one line: the removed parts struck
@@ -609,13 +628,13 @@ darty's upgrade without its installers and receipts.
     whose figure alone changed (`성장률 4.5% → 4.7%`) reads as one line;
     in a formula a comma is an argument separator, so `A1,100` stays
     split (2026-12-14, from pptdif).
-  - Cell text uses the display string; fonts and fills are drawn lightly.
+  - Cell text uses the display string; fonts and fills are not drawn.
 - **Size:** the report draws what changed, so that a workbook of large
   sheets still opens and responds in a browser. Drawing every sheet whole
   made a report too heavy to use (seen on a real pair, 2026-11-13).
   - A sheet with no changes has no grid, and neither has one whose changes
     touch none of its rows (a sheet property, an object, the format of an
-    empty column); those are listed in the details.
+    empty column); those are listed under the grids.
   - A changed sheet of up to 20,000 cells is drawn whole, and "changes
     only" hides its unchanged rows. A larger one has only its changed rows
     and two rows of context each way.

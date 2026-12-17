@@ -636,18 +636,29 @@ fn number_dif(c: &Change, sheets: [&Sheet; 2], formats: [&Formats; 2]) -> Option
     };
     let (base, _) = number(0, c.base.as_ref())?;
     let (_, style) = number(1, c.other.as_ref())?;
-    let mut text = formats[1].shown(style, &Value::Number(delta.abs()));
+    let shown = |v: f64| formats[1].shown(style, &Value::Number(v));
+    let mut text = shown(delta.abs());
     // A difference the format rounds away (0.004 under `#,##0`) or hides
-    // (`;;;`) is written in General, so that a change never reads as none.
-    if !text.bytes().any(|b| matches!(b, b'1'..=b'9')) {
-        text = crate::numfmt::general(delta.abs());
+    // (`;;;`) reads as 0 does: it is written in General instead, so that a
+    // change never reads as none, as a percentage under a percentage
+    // format. (Under a scaling format such as `#,##0,` this General text
+    // is in the cell's own units, not the thousands it shows.)
+    if text == shown(0.0) {
+        text = if shown(1.0).ends_with('%') {
+            format!("{}%", crate::numfmt::general(delta.abs() * 100.0))
+        } else {
+            crate::numfmt::general(delta.abs())
+        };
     }
     // A difference between two percentages is in percentage points.
     if text.ends_with('%') {
         text.push('p');
     }
+    // The sign is ours; a format's own literal `+` would double it.
+    let text = text.trim_start_matches('+');
     let sign = if delta > 0.0 { '+' } else { '-' };
-    Some(Dif { text: format!("{sign}{text}"), pct: (base != 0.0).then(|| percent(delta / base.abs() * 100.0)) })
+    let ratio = delta / base.abs() * 100.0;
+    Some(Dif { text: format!("{sign}{text}"), pct: (base != 0.0 && ratio.is_finite()).then(|| percent(ratio)) })
 }
 
 /// A signed percentage with thousands separators: one decimal place, or
@@ -847,7 +858,7 @@ pub fn render_html(
             cmp.objects.len()
         );
     }
-    out.push_str("</nav><div class=\"keys\" role=\"group\" aria-label=\"단축키\"><dl><dt><kbd>N</kbd></dt><dd>다음 변경</dd><dt><kbd>P</kbd></dt><dd>이전 변경</dd><dt><kbd>Shift</kbd> + <kbd>N</kbd></dt><dd>다음 변경 시트</dd><dt><kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>이전 변경 시트</dd><dt><kbd>V</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>F</kbd></dt><dd>입력값, 계산값, 수식, 서식 표시</dd><dt><kbd>Esc</kbd></dt><dd>설명 닫기</dd></dl></div></div><div id=\"work\">");
+    out.push_str("</nav><div class=\"keys\" role=\"group\" aria-label=\"단축키\"><dl><dt><kbd>N</kbd></dt><dd>다음 변경</dd><dt><kbd>P</kbd></dt><dd>이전 변경</dd><dt><kbd>Shift</kbd> + <kbd>N</kbd></dt><dd>다음 변경 시트</dd><dt><kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>이전 변경 시트</dd><dt><kbd>V</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>F</kbd></dt><dd>입력값, 계산값, 수식, 서식 표시</dd><dt><kbd>Esc</kbd></dt><dd>설명 닫기</dd></dl><dl class=\"cues\"><dt><span class=\"cue v\">12</span></dt><dd>값 변경</dd><dt><span class=\"cue f\">12</span></dt><dd>수식 변경</dd><dt><span class=\"cue m\">12</span></dt><dd>서식 변경</dd><dt><span class=\"cue o\">12</span></dt><dd>메모, 유효성 등 개체 변경</dd></dl></div></div><div id=\"work\">");
 
     let find = |book: &'_ Workbook, name: &Option<String>| -> Option<usize> {
         name.as_ref().and_then(|n| book.sheets.iter().position(|s| &s.name == n))

@@ -171,7 +171,7 @@
       var td = tr.children[stop.col];
       if (!td || td.classList.contains('void') || tr.classList.contains('fold')) return;
       var head = tr.closest('table').tHead.rows[0].children[stop.col];
-      sides[tr.closest('.pane').classList.contains('b') ? 'b' : 'o'] = { at: head.textContent + tr.firstChild.textContent, formula: formulaOf(td) };
+      sides[tr.closest('.pane').classList.contains('b') ? 'b' : 'o'] = { at: head.textContent + tr.firstChild.textContent, formula: formulaOf(td), text: td.textContent };
     });
     if (!sides.b && !sides.o) return;
     function get(side, key) { return sides[side] ? blank(sides[side][key]) : '—'; }
@@ -183,6 +183,10 @@
     if (((sides.b && sides.b.formula) || (sides.o && sides.o.formula)) && !vf.some(function (c) { return isFormula(c) && blank(val(c.base)) === get('b', 'formula') && blank(val(c.other)) === get('o', 'formula'); })) {
       prop(table, '수식', get('b', 'formula'), get('o', 'formula'), true);
     }
+    // What the cell shows, when no value above says it: a changed
+    // formula's result.
+    var tb = get('b', 'text'), to = get('o', 'text');
+    if ((tb !== '—' || to !== '—') && !vf.some(function (c) { return blank(val(c.base)) === tb && blank(val(c.other)) === to; })) prop(table, '표시', tb, to);
     if (!table.rows.length) return;
     var wrap = el('div', 'tip-cell');
     wrap.appendChild(table);
@@ -193,13 +197,22 @@
   function fill(ids, s, stop) {
     tip.textContent = '';
     var list = s < 0 ? data.objects : data.sheets[s] ? data.sheets[s].changes : [];
-    ids.slice(0, 4).forEach(function (i) { describe(list[i], s, i, tip); });
-    if (ids.length > 4) tip.appendChild(el('div', 'tip-more', '외 ' + (ids.length - 4) + '건'));
+    // A hover shows a few; the pinned tooltip scrolls, so it holds more.
+    var room = tip.classList.contains('pinned') ? 50 : 4;
+    ids.slice(0, room).forEach(function (i) { describe(list[i], s, i, tip); });
+    if (ids.length > room) tip.appendChild(el('div', 'tip-more', '외 ' + (ids.length - room) + '건' + (room < 50 ? ' (클릭하면 더 보입니다)' : '')));
     if (s >= 0) cell(stop, ids.map(function (i) { return list[i]; }), tip);
   }
   function place(anchor) {
-    tip.hidden = false;
     var r = anchor.getBoundingClientRect();
+    // An anchor scrolled out of its pane takes its tooltip with it, which
+    // would otherwise float over the band and block its controls.
+    var pane = anchor.closest('.pane, ul.off');
+    if (pane) {
+      var p = pane.getBoundingClientRect();
+      if (r.bottom <= p.top || r.top >= p.bottom || r.right <= p.left || r.left >= p.right) { tip.hidden = true; return; }
+    }
+    tip.hidden = false;
     var w = tip.offsetWidth, h = tip.offsetHeight;
     var x = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
     var y = r.bottom + 8;
@@ -317,7 +330,7 @@
   }
   function follow(src, dst) {
     src.addEventListener('scroll', function () {
-      if (pinned && !tip.hidden) place(pinned);
+      if (pinned) place(pinned);
       var echo = src.echo; src.echo = null;
       if (echo && echo[0] === src.scrollTop && echo[1] === src.scrollLeft) return;
       if (dst.scrollTop !== src.scrollTop || dst.scrollLeft !== src.scrollLeft) { dst.scrollTop = src.scrollTop; dst.scrollLeft = src.scrollLeft; dst.echo = [dst.scrollTop, dst.scrollLeft]; }

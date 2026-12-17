@@ -893,7 +893,7 @@ fn dates_in_different_date_systems_compare_by_the_date_they_show() {
 fn the_report_gives_a_difference_only_between_plain_numbers() {
     use xldif_fixtures::rust_xlsxwriter::{Format, Workbook};
     // Each row: its number format, then the base and other values.
-    let rows: [(&str, f64, f64); 7] = [
+    let rows: [(&str, f64, f64); 9] = [
         ("#,##0;(#,##0)", 1_234_567.0, 1_300_000.0),
         ("0.0%", 0.125, 0.14),
         ("yyyy-mm-dd", 45_292.0, 45_293.0),
@@ -901,6 +901,8 @@ fn the_report_gives_a_difference_only_between_plain_numbers() {
         ("General", 0.0, 10.0),
         ("#,##0", 100.0, 100.004),
         ("General", -200.0, -150.0),
+        ("0%", 0.5, 0.500_04),
+        ("+#,##0", 100.0, 150.0),
     ];
     let book = |side: usize| {
         let mut book = Workbook::new();
@@ -913,8 +915,8 @@ fn the_report_gives_a_difference_only_between_plain_numbers() {
                 .unwrap();
         }
         // A number stored as text is not a plain number.
-        sheet.write_string(7, 0, "code").unwrap();
-        sheet.write_string(7, 1, if side == 0 { "0042" } else { "0043" }).unwrap();
+        sheet.write_string(9, 0, "code").unwrap();
+        sheet.write_string(9, 1, if side == 0 { "0042" } else { "0043" }).unwrap();
         read_bytes(book.save_to_buffer().unwrap()).unwrap()
     };
     let (b, o) = (book(0), book(1));
@@ -948,7 +950,11 @@ fn the_report_gives_a_difference_only_between_plain_numbers() {
         ("B6", r#""+0.004" "+0.0040%""#),
         // The percentage is over the base's magnitude: -200 to -150 rose.
         ("B7", r#""+50" "+25.0%""#),
-        ("B8", "none"),
+        // Under a percentage format, in percentage points even then.
+        ("B8", r#""+0.004%p" "+0.0080%""#),
+        // A format's own plus sign is not doubled.
+        ("B9", r#""+50" "+50.0%""#),
+        ("B10", "none"),
     ];
     assert_eq!(difs, want.map(|(cell, text)| (cell.to_owned(), text.to_owned())));
 }
