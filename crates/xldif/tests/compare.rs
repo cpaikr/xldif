@@ -394,7 +394,7 @@ fn the_report_draws_the_rows_the_comparison_paired() {
     assert_eq!((axes.rows.pairs, axes.rows.lone_base, axes.rows.lone_other), (vec![(1, 1), (2, 2)], vec![], vec![]));
     let listing = c.list(&Filter { all: true, ..Filter::default() });
     let html = xldif::html::render_html(&listing, &book(), &book(), &[], true);
-    assert!(html.contains("This sheet has no changes.") && !html.contains("<tr class=\"r"));
+    assert!(html.contains("이 시트는 바뀐 곳이 없습니다.") && !html.contains("<tr class=\"r"));
     // With a change on the sheet its grid is drawn, and the row is in neither.
     let changed = read_bytes(
         xldif_fixtures::raw::RawBook::new().sheet("S", &xml.replacen("<v>100</v>", "<v>101</v>", 1)).build(),
@@ -452,7 +452,7 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     // two rows of context above it: 5 + 2 + 5 + 1 + 5, on each side.
     let [base_rows, other_rows] = pane_rows(&html);
     assert_eq!((base_rows.len(), &base_rows), (18, &other_rows), "the panes draw the same rows");
-    assert!(html.contains("This sheet has no changes."));
+    assert!(html.contains("이 시트는 바뀐 곳이 없습니다."));
     // The row that stands for the hidden ones carries their change, and its
     // place on the other side is empty.
     // It is near a change in every view, so "changes only" keeps it.
@@ -463,11 +463,11 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     let hidden: Vec<&Change> = ids.split(' ').map(|i| &changes[i.parse::<usize>().unwrap()]).collect();
     assert!(hidden.len() == 290 && hidden.iter().all(|c| c.kind == Kind::Row), "one change for each hidden row");
     assert!(
-        rest.starts_with("><th class=\"rn\">⋮</th><td colspan=\"40\">290 more rows between 1006 and 1295, not drawn<"),
+        rest.starts_with("><th class=\"rn\">⋮</th><td colspan=\"40\">1006–1295행 사이 290개 행은 그리지 않았습니다<"),
         "the fold says what it hides"
     );
     assert!(html.contains("fold\" data-i=\"1005\"><th class=\"rn\"></th><td class=\"void\" colspan=\"40\">"));
-    assert!(html.contains("only changed rows and their neighbours are shown"));
+    assert!(html.contains("큰 시트라 바뀐 행과 그 앞뒤 행만 그렸습니다."));
     assert!(!html.contains("account 300<") && html.contains("account 700<"));
     assert!(html.len() < 200_000, "{} bytes", html.len());
     // Removed rows fold the same way.
@@ -475,7 +475,7 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &o, &b, &[], true);
     let [base_rows, other_rows] = pane_rows(&html);
     assert_eq!((base_rows.len(), &base_rows), (18, &other_rows));
-    assert!(html.contains("<td colspan=\"40\">290 more rows between 1006 and 1295, not drawn<"));
+    assert!(html.contains("<td colspan=\"40\">1006–1295행 사이 290개 행은 그리지 않았습니다<"));
 }
 
 #[test]
@@ -497,7 +497,7 @@ fn the_report_folds_only_long_runs_of_added_rows() {
     // 21 fold to five at each end and one row for the other eleven.
     let html = report(21);
     assert_eq!(pane_rows(&html)[1].len(), 3 + 5 + 1 + 5);
-    assert!(html.contains(">11 more rows between 9 and 19, not drawn<"));
+    assert!(html.contains(">9–19행 사이 11개 행은 그리지 않았습니다<"));
 }
 
 #[test]
@@ -523,16 +523,18 @@ fn the_report_draws_a_small_changed_sheet_whole() {
     let columns = "<colgroup><col style=\"width:60px\"><col span=\"2\" style=\"width:92px\"></colgroup>";
     assert_eq!(html.matches(columns).count(), 2);
     assert_eq!(html.matches("<table class=\"grid\" style=\"width:244px\">").count(), 2);
-    // Each sheet waits in a template until it is opened.
-    assert_eq!(html.matches("<section class=\"sheet\" data-s=\"0\"><template>").count(), 1);
+    // Each sheet waits in a template until it is opened; its heading does
+    // not.
+    assert!(html.contains("<section class=\"sheet changed\" data-s=\"0\"><h2>"));
+    assert_eq!(html.matches("</h2><template>").count(), 1);
 }
 
 #[test]
 fn the_report_holds_what_the_details_show_for_each_side() {
-    // The details panel reads the selected cell from the two grids: the
-    // column letter and row number from the headers (the row number also
-    // carries its review mark), the formula from the cell's title, and the
-    // shown text from the cell. The script that does it has no test here;
+    // The tooltip reads the selected cell from the two grids: the column
+    // letter and row number from the headers (the row number also carries
+    // its station), and a changed cell's formula from its `data-f` (not a
+    // title, whose browser tooltip would cover the report's). The script that does it has no test here;
     // this pins what each grid gives it.
     let book = |total: &str| {
         let last = ["Total", total];
@@ -548,7 +550,7 @@ fn the_report_holds_what_the_details_show_for_each_side() {
     for (pane, formula) in [(base, "=B1+B2"), (other, "=SUM(B1:B2)")] {
         assert!(pane.contains("<th class=\"ch\">A</th><th class=\"ch\">B</th>"), "column letters");
         let cell = format!(
-            "<th class=\"rn tk tx\">3</th><td class=\"\">Total</td><td class=\"kf h g8 num\" data-c=\"0\" data-a=\"B3\" title=\"{formula}\">300</td>"
+            "<th class=\"rn tk tx\">3</th><td class=\"\">Total</td><td class=\"kf h g8 num\" data-c=\"0\" data-a=\"B3\" data-f=\"{formula}\">300</td>"
         );
         assert!(pane.contains(&cell), "{formula} is not in its own pane");
     }
@@ -573,7 +575,9 @@ fn the_report_shows_inputs_and_formulas_and_hides_calculated_values_until_asked(
     assert!(html.contains("id=\"inpck\" checked>") && html.contains("id=\"frmck\" checked>"));
     assert!(html.contains("id=\"resck\">") && html.contains("id=\"fmtck\">"), "calculated values start off");
     // Each count sits behind its filter.
-    assert!(html.contains("<span class=\"f4\">1 input value</span><span class=\"f2\">2 calculated values</span>"));
+    assert!(html.contains(
+        "<span class=\"count changed f4\"><b>1</b> 입력값</span><span class=\"count changed f2\"><b>2</b> 계산값</span>"
+    ));
     assert!(html.contains("\"computed\":true"), "the script reads the flag from the changes");
     let (_, rest) = html.split_once("<div class=\"pane b\">").unwrap();
     let base = rest.split_once("<div class=\"pane o\">").unwrap().0;
@@ -583,11 +587,11 @@ fn the_report_shows_inputs_and_formulas_and_hides_calculated_values_until_asked(
     assert!(base.contains("<th class=\"rn tk tc\">3</th>"));
     assert!(base.contains("<td class=\"kv kc h g2 num\" data-c="));
     // A sheet with only results is clean without them, and says so.
-    assert!(html.contains("<a href=\"#\" class=\"c\" data-t=\"2\" title=\"T\"><span>T</span><b><i class=\"n\">0</i>"));
+    assert!(html.contains("<a href=\"#\" class=\"changed c\" data-t=\"2\" title=\"T\"><span class=\"no\">2</span><span class=\"t\">T</span><span class=\"n\"></span></a>"));
     assert!(
-        html.contains("<p class=\"lone g2\">This sheet's changes are all calculated values; turn on Calculated to")
+        html.contains("<p class=\"lone g2\">이 시트의 변경은 모두 계산값 변경입니다. 위의 계산값을 켜면 보입니다.</p>")
     );
-    assert!(html.contains("<span id=\"nsheets\" data-n=\"2\">1 sheet changed</span>"));
+    assert!(html.contains("<span class=\"count changed\" id=\"nsheets\" data-n=\"2\"><b>1</b> 시트 변경</span>"));
 }
 
 #[test]
@@ -883,4 +887,74 @@ fn dates_in_different_date_systems_compare_by_the_date_they_show() {
     // In one date system the serials are compared as before.
     let same = compare("base.xlsx", &b, "base.xlsx", &b, CompareOptions::default());
     assert!(same.sheets[0].changes.is_empty() && same.warnings.iter().all(|w| w.code != "date_system_mismatch"));
+}
+
+#[test]
+fn the_report_gives_a_difference_only_between_plain_numbers() {
+    use xldif_fixtures::rust_xlsxwriter::{Format, Workbook};
+    // Each row: its number format, then the base and other values.
+    let rows: [(&str, f64, f64); 9] = [
+        ("#,##0;(#,##0)", 1_234_567.0, 1_300_000.0),
+        ("0.0%", 0.125, 0.14),
+        ("yyyy-mm-dd", 45_292.0, 45_293.0),
+        ("[h]:mm", 1.5, 2.0),
+        ("General", 0.0, 10.0),
+        ("#,##0", 100.0, 100.004),
+        ("General", -200.0, -150.0),
+        ("0%", 0.5, 0.500_04),
+        ("+#,##0", 100.0, 150.0),
+    ];
+    let book = |side: usize| {
+        let mut book = Workbook::new();
+        let sheet = book.add_worksheet();
+        // Labels in column A pair the rows; the numbers are in B.
+        for (r, (code, b, o)) in (0u32..).zip(rows) {
+            sheet.write_string(r, 0, format!("line {r}")).unwrap();
+            sheet
+                .write_number_with_format(r, 1, if side == 0 { b } else { o }, &Format::new().set_num_format(code))
+                .unwrap();
+        }
+        // A number stored as text is not a plain number.
+        sheet.write_string(9, 0, "code").unwrap();
+        sheet.write_string(9, 1, if side == 0 { "0042" } else { "0043" }).unwrap();
+        read_bytes(book.save_to_buffer().unwrap()).unwrap()
+    };
+    let (b, o) = (book(0), book(1));
+    let c = compare("a", &b, "b", &o, CompareOptions::default());
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], false);
+    let json = html.split_once("id=\"data\">").unwrap().1.split_once("</script>").unwrap().0;
+    let data: serde_json::Value = serde_json::from_str(json).unwrap();
+    let sheet = &data["sheets"][0];
+    // The difference of each change, by its cell.
+    let difs: Vec<(String, String)> = sheet["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, change)| {
+            let dif = &sheet["dif"][i.to_string()];
+            let text = if dif.is_null() { "none".to_owned() } else { format!("{} {}", dif["text"], dif["pct"]) };
+            (change["other"]["cell"].as_str().unwrap().to_owned(), text)
+        })
+        .collect();
+    let want = [
+        ("B1", r#""+65,433" "+5.3%""#),
+        // Between percentages, in percentage points.
+        ("B2", r#""+1.5%p" "+12.0%""#),
+        // Days and durations are not amounts.
+        ("B3", "none"),
+        ("B4", "none"),
+        // No percentage of a base of 0.
+        ("B5", r#""+10" null"#),
+        // A difference the format would show as 0 is written in General.
+        ("B6", r#""+0.004" "+0.0040%""#),
+        // The percentage is over the base's magnitude: -200 to -150 rose.
+        ("B7", r#""+50" "+25.0%""#),
+        // Under a percentage format, in percentage points even then.
+        ("B8", r#""+0.004%p" "+0.0080%""#),
+        // A format's own plus sign is not doubled.
+        ("B9", r#""+50" "+50.0%""#),
+        ("B10", "none"),
+    ];
+    assert_eq!(difs, want.map(|(cell, text)| (cell.to_owned(), text.to_owned())));
 }

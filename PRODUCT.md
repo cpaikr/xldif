@@ -40,8 +40,10 @@ cannot disagree with the JSON.
   handed over by an agent.
 - Workbooks are audit workpapers with Korean and English text; amounts use
   accounting formats such as `(1,234)`.
-- Readers know Excel deeply: sheet tabs, row numbers, column letters, and
-  the grid are their native frame.
+- Readers know Excel deeply: row numbers, column letters, and the grid
+  are their native frame.
+- The same reviewers read pptdif's reports on PowerPoint decks; the two
+  reports look and work alike.
 
 ## Capabilities and Constraints
 
@@ -52,9 +54,11 @@ cannot disagree with the JSON.
   changes-only, the input, calculated, formula, and format filters, sheet list with
   counts, details for the selected change with marked text differences,
   warnings, workbook-level changes. The page structure itself may change.
-- Confirmed reader preferences (2026-12-07): the grid must still read as
-  Excel (grid, row numbers, column letters); colour means change kinds and
-  nothing decorative.
+- Confirmed reader preferences: the grid must still read as Excel (grid,
+  row numbers, column letters) (2026-12-07); the report follows pptdif's
+  report in design and behaviour, labels in Korean, colour meaning status
+  (2026-12-17); a change between two numbers shows its difference and
+  rate (2026-12-17).
 
 ## Evidence on Hand
 
@@ -67,6 +71,7 @@ reports use synthetic workbooks only.
 1. Every change is findable, and nothing unchanged looks changed.
 2. The grid is the reader's native frame; the report adds to Excel's
    vocabulary rather than replacing it.
-3. Colour carries meaning (change kind and side) and nothing else.
+3. Colour carries meaning (status: changed, added, removed, moved) and
+   nothing else.
 4. Density serves review: as many cells on screen as stay legible.
 5. The report never contradicts the comparison it was built from.

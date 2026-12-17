@@ -32,9 +32,11 @@ Start with the counts, then list only what matters:
    parts (their `_YYMMDD_HHMM` stamps when they have them). The report shows
    every change regardless of `--limit` and never replaces a compared
    workbook; `--force` replaces an existing file, so use it only for a
-   report this task wrote. The report filters each kind of cell change:
-   "Inputs" and "Formulas" start on, "Calculated" (values a formula
-   recalculated) off, and "Formats" off unless `--formats` was given.
+   report this task wrote. The report's labels are in Korean. It filters
+   each kind of cell change: 입력값 (typed values) and 수식 (formulas)
+   start on, 계산값 (values a formula recalculated) off, and 서식
+   (formats) off unless `--formats` was given. Selecting a change between
+   two numbers shows its difference (차이) and percentage change (증감률).
 
 Formatting is not compared unless asked: `formatsCompared` is false, and
 cell formats and row and column size or style changes are left out of the

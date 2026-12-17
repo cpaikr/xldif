@@ -14,6 +14,10 @@ colour only for change kinds and sides, every current function kept.
 
 ## Direction contract
 
+Superseded on 2026-12-17: the user chose to have the report follow
+pptdif's report ("The Metro Sign") in design and behaviour. DESIGN.md
+describes the current look; the contract below is the 2026-12-07 history.
+
 THESIS: The report reads like a reviewed workpaper: every change carries a review mark where an auditor would put one, in the row and column margins. It refuses the grey toolbar-and-chips diff tool and the coloured-box dashboard.
 
 OWN-WORLD: Paper-white grids on a warm light ground, graphite ink, Excel-grey headers. Pencil colours do all colour work: red for the base side and removals, green for the other side and additions, ochre for moves, violet for formulas, blue-slate for formatting. A drawn tickmark (authored SVG) in the row-number gutter and column header marks every changed row and column in its kind's colour. Controls are plain bordered buttons; no pills, no left bars.

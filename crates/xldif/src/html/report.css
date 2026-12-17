@@ -1,0 +1,429 @@
+/* xldif report, in pptdif's "Metro Sign" design: a navy sign band, a
+   metro line of sheets, four status colours, and a pinned tooltip. The
+   tokens match pptdif's DESIGN.md; xldif's own additions (the grid, the
+   filters) are in DESIGN.md here. */
+:root {
+  --ground: #eef0ec;
+  --surface: #f8f9f6;
+  --paper: #fff;
+  --ink: #1b2430;
+  --ink-soft: #4a5563;
+  --rule: #cfd4cc;
+  --gridline: #e1e5de;
+  --head: #f1f3ef;
+  --void: #e4e8e2;
+  --sign: #1f2a37;
+  --sign-ink: #f4f5f2;
+  --sign-soft: #b9c3cf;
+  --sign-raised: #2a3747;
+  --sign-edge: #44536a;
+  --sign-warn: #ffd2a8;
+  --changed: #e26b0a;
+  --added: #00a84d;
+  --removed: #d12c2c;
+  --moved: #2f6fd8;
+  --text-changed: #a94c00;
+  --text-added: #00753a;
+  --text-removed: #b01f1f;
+  --text-moved: #2257b0;
+  --track: #8b949e;
+  --mark: #ffd98a;
+  --font: system-ui, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --mono: ui-monospace, Consolas, monospace;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+/* Classes below set `display`; `hidden` must still win. */
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+/* The page never scrolls: the grids do, so the band and the line stay. */
+body {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font: 14px/1.5 var(--font);
+  background: var(--ground);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+::selection { background: var(--mark); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--moved); outline-offset: 2px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+code { font: 13px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--ink);
+  font: 600 11px/16px var(--font);
+  text-align: center;
+}
+
+/* The sign band: what is compared, the counts, the ride, the toggles. */
+header {
+  flex: none;
+  position: relative;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  grid-template-areas: "files ride toggles filters" "counts ride toggles filters" "warn warn warn warn";
+  column-gap: 28px;
+  row-gap: 4px;
+  align-items: center;
+  padding: 12px 20px;
+  background: var(--sign);
+  color: var(--sign-ink);
+  border-bottom: 4px solid var(--track);
+}
+.files { grid-area: files; display: flex; align-items: baseline; gap: 10px; min-width: 0; font-size: 16px; font-weight: 700; }
+.files .file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.files .arrow { color: var(--sign-soft); font-weight: 400; }
+.counts { grid-area: counts; display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--sign-soft); font-size: 13px; }
+.count { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.count::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--track); }
+.count b { color: var(--sign-ink); }
+.count.changed::before { background: var(--changed); }
+.count.added::before { background: var(--added); }
+.count.removed::before { background: transparent; box-shadow: inset 0 0 0 2px var(--removed); }
+.count.moved::before { background: var(--moved); border-radius: 2px; }
+body:not(.fmt) .count.f1, body:not(.res) .count.f2, body:not(.inp) .count.f4, body:not(.frm) .count.f8 { display: none; }
+.ride { grid-area: ride; display: flex; align-items: center; gap: 6px; }
+.ride button {
+  min-width: 64px;
+  padding: 7px 14px;
+  border: 1px solid var(--sign-edge);
+  border-radius: 6px;
+  background: var(--sign-raised);
+  color: var(--sign-ink);
+}
+.ride button:hover { background: #34445a; }
+.ride button:active { background: #233040; }
+#pos { min-width: 96px; text-align: center; font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.toggles, .filters { display: grid; gap: 2px 14px; font-size: 13px; color: var(--sign-soft); }
+.toggles { grid-area: toggles; }
+.filters { grid-area: filters; grid-template-columns: auto auto; }
+.toggles label, .filters label { display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.toggles input, .filters input { accent-color: var(--sign-ink); margin: 0; }
+.filters kbd { min-width: 16px; padding: 0 3px; border-color: var(--sign-edge); background: var(--sign-raised); color: var(--sign-soft); font-size: 10px; line-height: 14px; }
+.warns { grid-area: warn; max-height: 6.2em; overflow: auto; margin-top: 6px; font-size: 13px; color: var(--sign-warn); scrollbar-width: thin; }
+.warns p { margin: 0; }
+.warns b { font-weight: 600; margin-right: 6px; }
+
+main { flex: 1; min-height: 0; display: flex; }
+
+/* Beside the grids: the sheet list scrolls, the keys under it stay. */
+.side { flex: none; display: flex; flex-direction: column; width: 248px; min-height: 0; }
+/* The sheet list drawn as one line: a station per sheet. */
+nav {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 12px 24px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+nav a, nav summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px 30px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 30px;
+  padding-right: 6px;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 13px;
+}
+/* The track runs through every station. */
+nav a::before, nav summary::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--track);
+}
+/* The station: a small stop, a filled one where something changed. */
+nav a::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 0 0 2px var(--track);
+}
+nav a:is(.changed, .added, .removed, .moved):not(.c)::after { width: 14px; height: 14px; left: 7px; margin-top: -7px; }
+nav a.changed:not(.c)::after { background: var(--changed); box-shadow: 0 0 0 3px var(--surface), 0 0 0 4px var(--changed); }
+nav a.added:not(.c)::after { background: var(--added); box-shadow: 0 0 0 3px var(--surface), 0 0 0 4px var(--added); }
+nav a.removed:not(.c)::after { background: var(--surface); box-shadow: inset 0 0 0 3px var(--removed); }
+nav a.moved:not(.c)::after { border-radius: 3px; background: var(--moved); box-shadow: none; }
+nav a .no { grid-column: 2; color: var(--ink-soft); font-size: 12px; text-align: right; padding-right: 8px; }
+nav a .t { grid-column: 3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav a:is(.same, .c) .t { color: var(--ink-soft); }
+nav a .n {
+  grid-column: 4;
+  min-width: 22px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: var(--sign);
+  color: var(--sign-ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+nav a .n:empty { display: none; }
+nav a:hover .t { text-decoration: underline; text-underline-offset: 3px; }
+nav a.here { font-weight: 700; }
+nav a.here .no { color: var(--ink); }
+nav a.here::after { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--sign) !important; }
+/* A run of unchanged stations folds into one dashed segment. */
+nav details.run > summary { grid-template-columns: 28px minmax(0, 1fr) auto; list-style: none; cursor: pointer; color: var(--ink-soft); }
+nav details.run > summary::-webkit-details-marker { display: none; }
+nav details.run > summary::before { background: repeating-linear-gradient(var(--track) 0 4px, transparent 4px 8px); }
+nav details.run > summary .t { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+nav details.run > summary .n { grid-column: 3; color: var(--ink-soft); font-size: 12px; }
+nav details.run > summary:hover, nav details.run[open] > summary { color: var(--ink); }
+
+.keys { flex: none; padding: 12px; border-top: 1px solid var(--rule); color: var(--ink-soft); font-size: 12px; }
+.keys dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: baseline; margin: 0; }
+.keys dt { white-space: nowrap; }
+.keys dd { margin: 0; }
+/* What each cue on a changed cell means. */
+.keys dl.cues { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.cue { display: inline-block; width: 26px; height: 14px; vertical-align: -2px; background: color-mix(in srgb, var(--changed) 20%, var(--paper)); font-size: 10px; line-height: 14px; text-align: center; color: var(--ink); position: relative; }
+.cue.v { font-weight: 700; }
+.cue.f { box-shadow: inset 0 -2px 0 var(--changed); }
+.cue.m { outline: 1px dashed var(--changed); outline-offset: -3px; }
+.cue.o::after { content: ""; position: absolute; top: 0; right: 0; border: 3px solid transparent; border-top-color: var(--changed); border-right-color: var(--changed); }
+/* No keyboard to speak of, or no height to spare beside the list. */
+@media (pointer: coarse), (max-height: 559.98px) { .keys { display: none; } }
+
+/* One sheet pair at a time: its heading, its two grids, and the changes
+   with no place in a cell. */
+#work { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px 24px 16px 4px; }
+section.sheet { display: none; flex: 1; min-height: 0; flex-direction: column; }
+section.sheet.on { display: flex; }
+section.sheet h2 { flex: none; display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; font-size: 16px; font-weight: 700; min-width: 0; }
+section.sheet h2 .no { padding: 1px 8px; border-radius: 4px; background: var(--sign); color: var(--sign-ink); font-size: 13px; white-space: nowrap; }
+section.sheet h2 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+section.sheet h2 .status { color: var(--ink-soft); font-size: 13px; font-weight: 400; white-space: nowrap; }
+section.sheet.changed h2 .status { color: var(--text-changed); }
+section.sheet.added h2 .status { color: var(--text-added); }
+section.sheet.removed h2 .status { color: var(--text-removed); }
+section.sheet.moved h2 .status { color: var(--text-moved); }
+.lone, section.sheet p.warn { flex: none; margin: 0 0 10px; color: var(--ink-soft); font-size: 13px; }
+section.sheet p.warn { color: var(--text-changed); }
+.lone:is(body.fmt .g1, body.res .g2, body.inp .g4, body.frm .g8) { display: none; }
+
+.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.col { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane-label { flex: none; display: flex; gap: 8px; margin-bottom: 6px; font-size: 12px; color: var(--ink-soft); min-width: 0; }
+.pane-label .file { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane-label .no { flex-shrink: 0; }
+.pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgba(27, 36, 48, 0.12), 0 4px 14px rgba(27, 36, 48, 0.08);
+  scrollbar-width: thin;
+  scrollbar-color: var(--rule) transparent;
+}
+
+/* The grid keeps Excel's frame: column letters, row numbers, gridlines. */
+table.grid { border-collapse: separate; border-spacing: 0; font-size: 12px; table-layout: fixed; }
+.grid th, .grid td {
+  height: 22px;
+  padding: 0 6px;
+  border-right: 1px solid var(--gridline);
+  border-bottom: 1px solid var(--gridline);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #222;
+}
+.grid thead th { position: sticky; top: 0; z-index: 2; background: var(--head); border-color: var(--rule); font-weight: 400; color: var(--ink-soft); text-align: center; }
+.grid th.rn { position: sticky; left: 0; z-index: 1; background: var(--head); border-color: var(--rule); color: var(--ink-soft); font-weight: 400; text-align: right; }
+.grid thead th.rn { z-index: 3; }
+.grid td.num { text-align: right; }
+
+/* A changed row's number and a changed column's letter carry a station:
+   filled for changed and added, a ring for removed, a square for moved. */
+.grid th.tk::before, .grid thead th[data-c]::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--changed);
+}
+.grid th.tk::before { left: 6px; display: none; }
+.grid thead th[data-c]::after { right: 5px; }
+.grid th.tk:is(.tb, .to, .tm, .tj)::before, body.inp .grid th.tv::before, body.res .grid th.tc::before, body.frm .grid th.tx::before, body.fmt .grid th.tf::before { display: block; }
+.grid th.tk:is(.tb, .to, .tm, .tj), body.inp .grid th.tv, body.res .grid th.tc, body.frm .grid th.tx, body.fmt .grid th.tf { color: var(--ink); font-weight: 700; }
+.grid th.tb::before, .grid thead th.cb::after { background: transparent; box-shadow: inset 0 0 0 2px var(--removed); }
+.grid th.to::before, .grid thead th.co::after { background: var(--added); }
+.grid th.tm::before, .grid thead th.cm::after { background: var(--moved); border-radius: 2px; }
+.grid thead th[data-c] { color: var(--ink); font-weight: 700; cursor: pointer; }
+.grid thead th.h:not(:is(body.fmt .g1, body.res .g2, body.inp .g4, body.frm .g8)) { color: var(--ink-soft); font-weight: 400; cursor: auto; }
+.grid thead th.h:not(:is(body.fmt .g1, body.res .g2, body.inp .g4, body.frm .g8))::after { display: none; }
+.grid th.rn.h:not(:is(body.fmt .g1, body.res .g2, body.inp .g4, body.frm .g8)) { cursor: auto; }
+
+/* Inserted, deleted, and moved rows and columns: a tint by status, with a
+   hatch for removed and moved as a cue beyond colour. */
+.grid tr.rb td, .grid td.cb {
+  background-color: color-mix(in srgb, var(--removed) 10%, var(--paper));
+  background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, var(--removed) 16%, transparent) 5px 6px);
+}
+.grid tr.ro td, .grid td.co { background-color: color-mix(in srgb, var(--added) 14%, var(--paper)); }
+.grid tr.rm td, .grid td.cm {
+  background-color: color-mix(in srgb, var(--moved) 10%, var(--paper));
+  background-image: repeating-linear-gradient(0deg, transparent 0 5px, color-mix(in srgb, var(--moved) 16%, transparent) 5px 6px);
+}
+.grid tr td.void { background: var(--void); }
+.grid tr.fold td { color: var(--ink-soft); font-style: italic; }
+.grid tr.fold[data-c] { cursor: pointer; }
+
+/* Changed cells, while a filter shows one of their changes: a tint in the
+   status colour, and a cue per kind: a value in bold, a formula underlined,
+   a format outlined in dashes, an object (comment, validation, link) with
+   a corner mark, as Excel marks a comment. */
+.grid td { --c: var(--changed); }
+/* `:where` keeps this at the weight of `.grid td[data-c]`, so hover and
+   selection below still outrank it. */
+.grid td[data-c]:where(:not(.h), body.fmt .g1, body.res .g2, body.inp .g4, body.frm .g8) {
+  background-color: color-mix(in srgb, var(--c) 20%, var(--paper));
+  cursor: pointer;
+}
+.grid td.sa { --c: var(--added); }
+.grid td.sr { --c: var(--removed); }
+body.inp .grid td.kv:not(.kc), body.res .grid td.kv.kc { font-weight: 700; color: var(--ink); }
+body.frm .grid td.kf { box-shadow: inset 0 -2px 0 var(--c, var(--changed)); }
+body.fmt .grid td.km { outline: 1px dashed var(--c, var(--changed)); outline-offset: -3px; }
+.grid td.ko { position: relative; }
+.grid td.ko::after { content: ""; position: absolute; top: 0; right: 0; border: 4px solid transparent; border-top-color: var(--c, var(--changed)); border-right-color: var(--c, var(--changed)); }
+.grid td[data-c].hov, .grid th.hov { background-color: color-mix(in srgb, var(--c, var(--changed)) 40%, var(--paper)); }
+/* The current change: a navy outline that settles into place. */
+.grid td.hot, .grid td[data-c].hot, .grid th.hot {
+  outline: 3px solid var(--sign) !important;
+  outline-offset: -3px !important;
+  background-color: color-mix(in srgb, var(--c, var(--changed)) 40%, var(--paper));
+  animation: arrive 420ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes arrive { from { outline-offset: 6px; outline-color: transparent; } }
+@media (prefers-reduced-motion: reduce) { .grid .hot { animation: none; } }
+
+body.only .grid tbody tr:not(.x) { display: none; }
+body.only.fmt .grid tbody tr.y1, body.only.res .grid tbody tr.y2, body.only.inp .grid tbody tr.y4, body.only.frm .grid tbody tr.y8 { display: table-row; }
+
+/* Changes with no place in a cell: sheet properties, objects too large to
+   mark, and the workbook's own changes. */
+.off-title { flex: none; margin: 14px 0 6px; font-size: 13px; font-weight: 700; }
+ul.off { flex: none; max-height: 30vh; overflow: auto; list-style: none; margin: 0; padding: 3px; display: grid; gap: 6px; align-content: start; scrollbar-width: thin; }
+section.wb ul.off { flex: 1; max-height: none; max-width: 880px; }
+ul.off li {
+  --c: var(--changed);
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 13px;
+  outline: 2px solid var(--c);
+  outline-offset: -2px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+ul.off li[data-s="added"] { --c: var(--added); }
+ul.off li[data-s="removed"] { --c: var(--removed); outline-style: dashed; }
+ul.off li[data-s="moved"] { --c: var(--moved); outline-style: double; outline-width: 4px; outline-offset: -4px; }
+ul.off li b { margin-right: 8px; }
+ul.off li .status { margin-left: 8px; color: var(--ink-soft); }
+ul.off li .detail { display: block; color: var(--ink-soft); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.off li.hov { background: color-mix(in srgb, var(--c) 14%, var(--surface)); }
+ul.off li.cur { outline: 3px solid var(--sign); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 40%, transparent); }
+
+/* The sign: what changed, both values. */
+#tip {
+  position: fixed;
+  z-index: 20;
+  max-width: min(460px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: hidden auto;
+  padding: 0;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 2px 4px rgba(27, 36, 48, 0.18), 0 12px 32px rgba(27, 36, 48, 0.22);
+  pointer-events: none;
+  font-size: 13px;
+}
+/* The tooltip of the current change stays put and can be scrolled. */
+#tip.pinned { pointer-events: auto; overscroll-behavior: contain; }
+.tip-diff { --c: var(--changed); padding-bottom: 8px; }
+.tip-diff.s-added { --c: var(--added); }
+.tip-diff.s-removed { --c: var(--removed); }
+.tip-diff.s-moved { --c: var(--moved); }
+.tip-diff + .tip-diff, .tip-cell { border-top: 1px solid var(--rule); }
+.tip-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--sign);
+  color: var(--sign-ink);
+  border-bottom: 4px solid var(--c);
+  font-size: 12px;
+}
+.tip-kind { font-weight: 700; white-space: nowrap; }
+.tip-status { padding: 0 6px; border-radius: 3px; background: var(--c); color: #fff; font-weight: 600; white-space: nowrap; }
+.s-changed .tip-status, .s-added .tip-status { color: #111; }
+.tip-at { color: var(--sign-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.tip-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 10px 12px 2px; font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+.tip-values > * { min-width: 0; overflow-wrap: anywhere; }
+.tip-values code { font-size: 18px; }
+.tip-old { color: var(--ink-soft); text-decoration: line-through; text-decoration-color: var(--removed); text-decoration-thickness: 2px; font-weight: 400; }
+.tip-new { color: var(--ink); }
+.tip-arrow { color: var(--ink-soft); font-weight: 400; }
+/* The difference of two numbers, under them. */
+.tip-dif { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 4px 12px 0; color: var(--ink-soft); }
+.tip-dif b { color: var(--ink); font-size: 15px; }
+/* A long text once, its changed words in place. */
+.tip-merged { margin: 8px 12px 0; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-soft); }
+.tip-merged ins { padding: 1px 0; background: var(--mark); color: var(--ink); font-weight: 600; text-decoration: none; }
+.tip-merged del { text-decoration: line-through; text-decoration-color: var(--removed); text-decoration-thickness: 2px; }
+.tip-merged del + ins { margin-left: 3px; }
+/* Unseen but in `innerText`, inline so that it adds no line breaks there. */
+.spoken { font-size: 0; }
+dl.tip-long { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 8px 12px 0; }
+dl.tip-long dt { color: var(--ink-soft); font-size: 12px; }
+dl.tip-long dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+dl.tip-long dd.tip-old { text-decoration-thickness: 1px; }
+table.tip-props { margin: 8px 12px 0; border-collapse: collapse; font-size: 12px; }
+table.tip-props th { padding: 1px 10px 1px 0; text-align: left; vertical-align: top; font-weight: 600; color: var(--ink-soft); white-space: nowrap; }
+table.tip-props td { padding: 1px 6px 1px 0; vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; }
+table.tip-props td.tip-old { text-decoration-thickness: 1px; }
+.tip-cell { padding: 0 0 8px; }
+.tip-more { padding: 6px 12px; color: var(--ink-soft); font-size: 12px; }
+
+@media (max-width: 900px) {
+  header { grid-template-columns: minmax(0, 1fr); grid-template-areas: "files" "counts" "ride" "toggles" "filters" "warn"; }
+  main { flex-direction: column; }
+  .side { width: auto; flex: none; }
+  nav { max-height: 24vh; padding: 8px 12px 8px 0; }
+  .keys { display: none; }
+  #work { padding: 12px; }
+}
+@media (max-width: 600px) {
+  .panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+}
