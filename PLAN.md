@@ -57,6 +57,8 @@ Status:
   between two plain numbers.
 - v0.3.1 (2026-12-17) steps through the report's changes with J/K
   only; N/P are no longer shortcuts.
+- v0.3.2 (2026-12-17) colours formatting-only changes violet in the
+  report, as pptdif does.
 
 ## Decisions
 
