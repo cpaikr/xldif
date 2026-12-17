@@ -772,7 +772,7 @@ pub fn render_html(
         (s.value_computed, "changed", "계산값", " f2"),
         (s.formula, "changed", "수식", " f8"),
         (s.objects, "changed", "개체", ""),
-        (s.format, "changed", "서식", " f1"),
+        (s.format, "format", "서식", " f1"),
     ];
     for (n, station, text, class) in tally {
         if n > 0 {

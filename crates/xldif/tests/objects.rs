@@ -145,6 +145,8 @@ fn the_report_hides_formatting_until_asked() {
         "<a href=\"#\" class=\"changed c\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span><span class=\"n\"></span></a>"
     ));
     assert!(html.contains("km h g1") && html.contains("class=\"ch h g1\""));
+    // Its count takes the formatting line's station, not changed's.
+    assert!(html.contains("<span class=\"count format f1\"><b>"));
     assert!(html.contains(" y1\"") && !html.contains(" x\""), "rows near formatting only");
     assert!(
         html.contains("<p class=\"lone g1\">이 시트의 변경은 모두 서식 변경입니다. 위의 서식을 켜면 보입니다.</p>")
