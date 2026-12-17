@@ -35,8 +35,12 @@ Start with the counts, then list only what matters:
    report this task wrote. The report's labels are in Korean. It filters
    each kind of cell change: 입력값 (typed values) and 수식 (formulas)
    start on, 계산값 (values a formula recalculated) off, and 서식
-   (formats) off unless `--formats` was given. Selecting a change between
+   (formats) off unless `--formats` was given; a comparison with none of
+   the kinds it starts on opens on the kinds it has. Selecting a change between
    two numbers shows its difference (차이) and percentage change (증감률).
+   Each change on a sheet has a number, the same on both grids; search
+   (`/`) covers only the cells the report draws, so a sheet with no change,
+   the rows a large sheet leaves out, and folded rows are not searched.
 
 Formatting is not compared unless asked: `formatsCompared` is false, and
 cell formats and row and column size or style changes are left out of the

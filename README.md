@@ -47,8 +47,12 @@ CLI. See [PLAN.md](PLAN.md).
   looks and works like pptdif's, with Korean labels. It has one filter per
   kind of cell change: 입력값 (`V`) and 수식 (`X`) on at first, 계산값
   (`C`, value changes on cells a formula fills) off, so it opens on the
-  edits themselves, and 서식 (`F`) on only with `--formats`. A change
-  between two plain numbers shows its difference and percentage change.
+  edits themselves, and 서식 (`F`) on only with `--formats`. A comparison
+  with none of the kinds it starts on opens on the kinds it has, and a
+  filter for a kind it lacks is greyed out. A change between two plain
+  numbers shows its difference and percentage change.
+  Each change on the open sheet has a number, the same on both grids, and
+  `/` searches the cells the report draws.
 - `xldif cells BOOK [--sheet NAME] [--range A1:F40] [--limit N]` lists cells
   with a value or formula: address, type, stored value, formula text, the
   text the cell shows when its number format changes it (`display`),

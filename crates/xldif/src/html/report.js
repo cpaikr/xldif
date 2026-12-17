@@ -2,13 +2,16 @@
   'use strict';
   var body = document.body, data = JSON.parse(document.getElementById('data').textContent);
   var tip = document.getElementById('tip'), pos = document.getElementById('pos');
-  // The current change's description, apart from the tooltip, which
-  // hovering refills with other changes.
+  // The current change's description, apart from the card, which hovering
+  // refills with other changes.
   var desc = document.getElementById('desc');
   var sheets = [].slice.call(document.querySelectorAll('section.sheet'));
   var links = [].slice.call(document.querySelectorAll('nav a[data-t]'));
+  // The open sheet, its stops in order (every place in its grids a change
+  // shows, then each change listed under them), and the current stop. A
+  // stop's place in `stops` is its number, on its tag and its card.
   var current = 0, stops = [], at = -1;
-  // The element the pinned tooltip belongs to, and what it describes.
+  // The element the pinned card belongs to, and what it describes.
   var pinned = null, pinnedWith = null;
 
   // Each cell change shows only while its filter is on: formatting (1),
@@ -30,6 +33,8 @@
   var STATUS = { changed: '변경', onlyBase: '삭제', onlyOther: '추가', moved: '이동', same: '같음' };
   function kindOf(c) { return c.kind === 'value' ? (c.computed ? '계산값' : '입력값') : KIND[c.kind] || c.kind; }
   function statusOf(c) { return c.status === 'onlyBase' ? 'removed' : c.status === 'onlyOther' ? 'added' : c.status === 'moved' ? 'moved' : 'changed'; }
+  // A change's tone: formatting has its own, as on the grid.
+  function toneOf(c, s, i) { return s >= 0 && fmt[s] && fmt[s][i] ? 'fmt' : statusOf(c); }
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   // A number as Excel's General shows it: no binary noise past 15 digits.
@@ -45,10 +50,12 @@
     return l.text || '';
   }
   function raw(l) { return l && typeof l.value === 'number' ? plain(l.value) : ''; }
-  function where(l) { if (!l) return '–'; return l.range || l.cell || (l.row !== undefined ? l.row + '행' : '') || (l.column ? l.column + '열' : '') || ''; }
-  // Where a change is on each side, once when the two agree.
-  function span(c) { var b = where(c.base), o = where(c.other); return b === o ? b : b + ' → ' + o; }
-  function blank(t) { return t === '' || t == null ? '—' : String(t); }
+  function where(l) { if (!l) return ''; return l.range || l.cell || (l.row !== undefined ? l.row + '행' : '') || (l.column ? l.column + '열' : '') || ''; }
+  // Where a change is on each side, once when the two agree or one side
+  // has none.
+  function span(c) { var b = where(c.base), o = where(c.other); return !b || !o || b === o ? b || o : b + ' → ' + o; }
+  var NONE = '(없음)';
+  function blank(t) { return t === '' || t == null ? NONE : String(t); }
   function isFormula(c) { return !!((c.base && c.base.formula !== undefined) || (c.other && c.other.formula !== undefined)); }
 
   function el(tag, cls, text) {
@@ -57,15 +64,19 @@
     if (text != null) e.textContent = text;
     return e;
   }
-  // Text as code when it is a formula, so that its tokens line up.
-  function textEl(tag, cls, text, code) {
+  // Read out but not seen: what the strike and the weight say by sight.
+  function spoken(text) { return el('span', 'spoken', text); }
+  // One side of a pair, as code when it is a formula so that its tokens
+  // line up.
+  function side(tag, cls, text, code, said) {
     var e = el(tag, cls);
-    if (code) e.appendChild(el('code', null, text)); else e.textContent = text;
+    if (said) e.appendChild(spoken(said));
+    e.appendChild(code ? el('code', null, text) : document.createTextNode(text));
     return e;
   }
   // The two texts as one (`parts` from the comparison: 0 both have it,
   // 1 only the base, 2 only the other): removed parts struck through,
-  // added parts after them. The spoken labels stand in for the colours
+  // added parts after them. The spoken labels stand in for the marks
   // where only the text is read.
   function merged(b, o, parts, code) {
     var p = el('p', 'tip-merged'), box = code ? p.appendChild(el('code')) : p;
@@ -73,9 +84,9 @@
       var text = m[0] === 2 ? o.slice(m[1], m[2]) : b.slice(m[1], m[2]);
       if (m[0] === 0) return box.appendChild(document.createTextNode(text));
       var old = m[0] === 1, edit = el(old ? 'del' : 'ins');
-      edit.appendChild(el('span', 'spoken', old ? '[삭제: ' : '[추가: '));
+      edit.appendChild(spoken(old ? '[삭제: ' : '[추가: '));
       edit.appendChild(document.createTextNode(text));
-      edit.appendChild(el('span', 'spoken', ']'));
+      edit.appendChild(spoken(']'));
       box.appendChild(edit);
     });
     return p;
@@ -86,38 +97,39 @@
     var short = a.length <= 24 && b.length <= 24 && a.indexOf('\n') < 0 && b.indexOf('\n') < 0;
     if (short) {
       var line = el('div', 'tip-values');
-      line.appendChild(textEl('span', 'tip-old', blank(a), code));
-      line.appendChild(el('span', 'tip-arrow', '→'));
-      line.appendChild(textEl('span', 'tip-new', blank(b), code));
+      line.appendChild(side('span', 'tip-old', blank(a), code, '이전 '));
+      line.appendChild(side('span', 'tip-new', blank(b), code, '이후 '));
       box.appendChild(line);
     } else if (parts) {
       box.appendChild(merged(a, b, parts, code));
     } else {
       var grid = el('dl', 'tip-long');
       grid.appendChild(el('dt', null, '이전'));
-      grid.appendChild(textEl('dd', 'tip-old', blank(a), code));
+      grid.appendChild(side('dd', 'tip-old', blank(a), code));
       grid.appendChild(el('dt', null, '이후'));
-      grid.appendChild(textEl('dd', 'tip-new', blank(b), code));
+      grid.appendChild(side('dd', 'tip-new', blank(b), code));
       box.appendChild(grid);
     }
   }
   function prop(table, name, a, b, code) {
     var tr = el('tr');
     tr.appendChild(el('th', null, name));
-    tr.appendChild(textEl('td', 'tip-old', blank(a), code));
-    tr.appendChild(el('td', 'tip-arrow', '→'));
-    tr.appendChild(textEl('td', 'tip-new', blank(b), code));
+    tr.appendChild(side('td', 'tip-old', blank(a), code, '이전 '));
+    tr.appendChild(side('td', 'tip-new', blank(b), code, '이후 '));
     table.appendChild(tr);
   }
-  // A change: its head (kind, status, where), then what changed. `s` is
-  // its sheet, or -1 for a workbook change.
-  function describe(c, s, i, box) {
+  // A change: its head (number, kind, status, where), then what changed.
+  // `s` is its sheet, or -1 for a workbook change; `n` its number, shown
+  // on the first change of a place.
+  function describe(c, s, i, box, n) {
     var sheet = data.sheets[s] || {}, marks = sheet.marks || {}, dif = (sheet.dif || {})[i];
-    var row = el('div', 'tip-diff s-' + statusOf(c) + (c.kind === 'format' ? ' k-format' : ''));
+    var row = el('div', 'tip-diff tone ' + toneOf(c, s, i));
     var head = el('div', 'tip-head');
+    if (n) head.appendChild(el('span', 'tag', n));
     head.appendChild(el('span', 'tip-kind', kindOf(c)));
     head.appendChild(el('span', 'tip-status', STATUS[c.status] || c.status));
-    head.appendChild(el('span', 'tip-at', s < 0 ? c.id : span(c)));
+    var loc = s < 0 ? c.id : span(c);
+    if (loc) head.appendChild(el('span', 'tip-at', loc));
     row.appendChild(head);
     var table = el('table', 'tip-props');
     if (c.kind === 'value' || c.kind === 'formula') {
@@ -127,7 +139,7 @@
         var d = line.appendChild(el('span', null, '차이 '));
         d.appendChild(el('b', null, dif.text));
         var p = line.appendChild(el('span', null, '증감률 '));
-        p.appendChild(el('b', null, dif.pct || '—'));
+        p.appendChild(el('b', null, dif.pct || '계산 불가'));
         if (!dif.pct) p.appendChild(document.createTextNode(' (이전 값 0)'));
         row.appendChild(line);
       }
@@ -142,8 +154,8 @@
       if (parts) {
         var tr = el('tr'), td = el('td');
         tr.appendChild(el('th', null, p.name));
-        td.colSpan = 3;
-        td.appendChild(merged(String(p.base), String(p.other), parts)).style.margin = '0';
+        td.colSpan = 2;
+        td.appendChild(merged(String(p.base), String(p.other), parts));
         tr.appendChild(td);
         table.appendChild(tr);
       } else {
@@ -155,7 +167,7 @@
       if (t) prop(table, '내용', c.base ? val(c.base) || c.base.text : '', c.other ? val(c.other) || c.other.text : '');
     } else if (!(c.properties || []).length && c.kind !== 'value' && c.kind !== 'formula') {
       var text = (c.other && c.other.text) || (c.base && c.base.text);
-      if (text) { var tr2 = el('tr'); tr2.appendChild(el('th', null, '내용')); var td2 = el('td', null, text); td2.colSpan = 3; tr2.appendChild(td2); table.appendChild(tr2); }
+      if (text) { var tr2 = el('tr'); tr2.appendChild(el('th', null, '내용')); var td2 = el('td', null, text); td2.colSpan = 2; tr2.appendChild(td2); table.appendChild(tr2); }
     }
     if (table.rows.length) row.appendChild(table);
     box.appendChild(row);
@@ -174,7 +186,7 @@
       sides[tr.closest('.pane').classList.contains('b') ? 'b' : 'o'] = { at: head.textContent + tr.firstChild.textContent, formula: formulaOf(td), text: td.textContent };
     });
     if (!sides.b && !sides.o) return;
-    function get(side, key) { return sides[side] ? blank(sides[side][key]) : '—'; }
+    function get(s, key) { return blank(sides[s] && sides[s][key]); }
     var table = el('table', 'tip-props');
     if (!cs.some(function (c) { return where(c.base) === get('b', 'at') || where(c.other) === get('o', 'at'); })) prop(table, '셀', get('b', 'at'), get('o', 'at'));
     var vf = cs.filter(function (c) { return c.kind === 'value' || c.kind === 'formula'; });
@@ -186,27 +198,27 @@
     // What the cell shows, when no value above says it: a changed
     // formula's result.
     var tb = get('b', 'text'), to = get('o', 'text');
-    if ((tb !== '—' || to !== '—') && !vf.some(function (c) { return blank(val(c.base)) === tb && blank(val(c.other)) === to; })) prop(table, '표시', tb, to);
+    if ((tb !== NONE || to !== NONE) && !vf.some(function (c) { return blank(val(c.base)) === tb && blank(val(c.other)) === to; })) prop(table, '표시', tb, to);
     if (!table.rows.length) return;
     var wrap = el('div', 'tip-cell');
     wrap.appendChild(table);
     box.appendChild(wrap);
   }
-  // Fills the tooltip with changes `ids` of sheet `s` (-1: the workbook's)
-  // and puts it by `anchor`.
-  function fill(ids, s, stop) {
+  // Fills the card with changes `ids` of sheet `s` (-1: the workbook's),
+  // the place's number `n` on the first.
+  function fill(ids, s, stop, n) {
     tip.textContent = '';
     var list = s < 0 ? data.objects : data.sheets[s] ? data.sheets[s].changes : [];
-    // A hover shows a few; the pinned tooltip scrolls, so it holds more.
+    // A hover shows a few; the pinned card scrolls, so it holds more.
     var room = tip.classList.contains('pinned') ? 50 : 4;
-    ids.slice(0, room).forEach(function (i) { describe(list[i], s, i, tip); });
+    ids.slice(0, room).forEach(function (i, k) { describe(list[i], s, i, tip, k ? null : n); });
     if (ids.length > room) tip.appendChild(el('div', 'tip-more', '외 ' + (ids.length - room) + '건' + (room < 50 ? ' (클릭하면 더 보입니다)' : '')));
     if (s >= 0) cell(stop, ids.map(function (i) { return list[i]; }), tip);
   }
   function place(anchor) {
     var r = anchor.getBoundingClientRect();
-    // An anchor scrolled out of its pane takes its tooltip with it, which
-    // would otherwise float over the band and block its controls.
+    // An anchor scrolled out of its pane takes its card with it, which
+    // would otherwise float over the header and block its controls.
     var pane = anchor.closest('.pane, ul.off');
     if (pane) {
       var p = pane.getBoundingClientRect();
@@ -226,11 +238,11 @@
     pinned = null; pinnedWith = null;
     hide();
   }
-  function pin(anchor, ids, s, stop) {
+  function pin(anchor, ids, s, stop, n) {
     if (pinned) pinned.removeAttribute('aria-describedby');
-    pinned = anchor; pinnedWith = [ids, s, stop];
+    pinned = anchor; pinnedWith = [ids, s, stop, n];
     tip.classList.add('pinned');
-    fill(ids, s, stop);
+    fill(ids, s, stop, n);
     place(anchor);
     desc.textContent = tip.innerText;
     anchor.setAttribute('aria-describedby', 'desc');
@@ -238,35 +250,37 @@
   function restore() {
     if (!pinned) return hide();
     tip.classList.add('pinned');
-    fill(pinnedWith[0], pinnedWith[1], pinnedWith[2]);
+    fill(pinnedWith[0], pinnedWith[1], pinnedWith[2], pinnedWith[3]);
     place(pinned);
   }
 
-  // The list of changes with no place in a cell, under the grids.
-  function line(c, i, s) {
+  // The list of changes with no place in a cell, under the grids, numbered
+  // on from the grid's `first` stops. Returns its items in order.
+  function line(c, i, s, n) {
     var detail = s < 0 ? (c.properties || []).map(function (p) { return p.name + ': ' + p.base + ' → ' + p.other; }).join('; ') || val(c.other) || val(c.base) : '';
-    return '<li data-n="' + i + '" data-s="' + statusOf(c) + '"><b>' + esc(kindOf(c)) + '</b>' + esc(s < 0 ? c.id : span(c)) + '<span class="status">' + esc(STATUS[c.status] || c.status) + '</span>' + (detail ? '<span class="detail">' + esc(detail) + '</span>' : '') + '</li>';
+    return '<li class="tone ' + toneOf(c, s, i) + '" data-x="' + i + '"><span class="tag">' + n + '</span><b>' + esc(kindOf(c)) + '</b>' + esc(s < 0 ? c.id : span(c)) + '<span class="status">' + esc(STATUS[c.status] || c.status) + '</span>' + (detail ? '<span class="detail">' + esc(detail) + '</span>' : '') + '</li>';
   }
-  function offList(s) {
+  function offList(s, first) {
     var sec = sheets[s], ul = sec.querySelector('ul.off');
     var title = sec.querySelector('.off-title');
     if (title) title.remove();
+    var rest = [];
     if (sec.classList.contains('wb')) {
-      ul.innerHTML = data.objects.map(function (c, i) { return line(c, i, -1); }).join('');
-      ul.hidden = !data.objects.length;
-      return;
+      ul.innerHTML = data.objects.map(function (c, i) { return line(c, i, -1, first + i + 1); }).join('');
+    } else {
+      // Every change the grid does not mark (sheet properties, formatting
+      // of rows with no values, changes too large to mark) is listed here.
+      var sheet = data.sheets[s], all = sec.querySelector('[data-nogrid]'), marked = load(sec, s).marked;
+      (sheet ? sheet.changes : []).forEach(function (c, i) { if ((all || !marked[i]) && shown(s, i)) rest.push(i); });
+      ul.innerHTML = rest.map(function (i, k) { return line(sheet.changes[i], i, s, first + k + 1); }).join('');
+      if (rest.length) ul.insertAdjacentHTML('beforebegin', '<p class="off-title">' + (all ? '이 시트의 변경' : '셀에 표시되지 않은 변경') + ' ' + rest.length + '건</p>');
     }
-    // Every change the grid does not mark (sheet properties, formatting
-    // of rows with no values, changes too large to mark) is listed here.
-    var sheet = data.sheets[s], all = sec.querySelector('[data-nogrid]'), rest = [], marked = load(sec, s).marked;
-    (sheet ? sheet.changes : []).forEach(function (c, i) { if ((all || !marked[i]) && shown(s, i)) rest.push(i); });
-    ul.innerHTML = rest.map(function (i) { return line(sheet.changes[i], i, s); }).join('');
-    ul.hidden = !rest.length;
-    if (rest.length) ul.insertAdjacentHTML('beforebegin', '<p class="off-title">' + (all ? '이 시트의 변경' : '셀에 표시되지 않은 변경') + ' ' + rest.length + '건</p>');
+    ul.hidden = !ul.children.length;
+    return [].slice.call(ul.children);
   }
 
   // A sheet's content waits in a <template> until the sheet is first
-  // opened; its grids are then read once into `sec.view`:
+  // opened (or searched); its grids are then read once into `sec.view`:
   // - stops: every place a change shows, on either side (column headers,
   //   row headers, cells), top to bottom, left to right. A place on both
   //   sides is one stop (the other side's element); a change only on the
@@ -275,12 +289,15 @@
   //   heads: each pane's header row; marked: the changes the grid marks.
   // Only the changes shown count, so a sheet has one view for each set of
   // filters; `sec.view` is the one in use.
+  function unfold(sec) {
+    var t = sec.querySelector('template');
+    if (t) { sec.insertBefore(t.content, t); sec.removeChild(t); }
+  }
   function load(sec, s) {
     sec.views = sec.views || {};
     var mode = mask;
     if (sec.views[mode]) return sec.view = sec.views[mode];
-    var t = sec.querySelector('template');
-    if (t) { sec.insertBefore(t.content, t); sec.removeChild(t); }
+    unfold(sec);
     var view = sec.view = sec.views[mode] = { stops: [], index: {}, rows: {}, heads: [], marked: {} }, seen = {};
     function add(e, owner, row, col) {
       var ids = owner.getAttribute('data-c').split(' ').filter(function (i) { return shown(s, Number(i)); });
@@ -304,10 +321,16 @@
     view.stops.forEach(function (st, k) { view.index[st.row + ':' + st.col] = k; });
     return view;
   }
-  function counter() { pos.textContent = (at < 0 ? '–' : at + 1) + ' / ' + stops.length; }
+  // A sheet changed as a whole (added, removed, renamed, moved; html.rs's
+  // `sheet_event`) and with no stops says so.
+  function counter() {
+    var whole = sheets[current] && sheets[current].getAttribute('data-w');
+    pos.textContent = stops.length ? (at < 0 ? '-' : at + 1) + ' / ' + stops.length : whole || '변경 없음';
+  }
   function open(s) {
     current = s;
     unpin();
+    hov([]);
     sheets.forEach(function (x, i) { x.classList.toggle('on', i === s); });
     links.forEach(function (a, i) {
       a.classList.toggle('here', i === s);
@@ -320,11 +343,15 @@
       }
     });
     var sec = sheets[s];
-    stops = sec && !sec.classList.contains('wb') ? load(sec, s).stops : [];
+    var grid = sec && !sec.classList.contains('wb') ? load(sec, s).stops : [];
+    var items = sec ? offList(s, grid.length) : [];
+    stops = grid.concat(items.map(function (li) { return { el: li, li: true }; }));
     hot(null);
     at = -1;
     counter();
-    if (sec) offList(s);
+    rows();
+    // Opened during a search, not by it: Enter goes on from this sheet.
+    if (words && !(hit >= 0 && hits[hit].c.s === s)) { hit = -1; from = firstHit(s); unspot(); foundLine(); }
     var o = sec && sec.querySelector('.pane.o'), b = sec && sec.querySelector('.pane.b');
     if (o && b && !o.linked) { o.linked = true; follow(o, b); follow(b, o); }
   }
@@ -343,57 +370,76 @@
     (row < 0 ? view.heads : view.rows[row] || []).forEach(function (tr) { var c = tr.children[col]; if (c) out.push(c); });
     return out;
   }
+  // The current place, lit and numbered on both sides; a listed change is
+  // ringed instead.
   var lit = [];
-  function hot(stop) {
-    lit.forEach(function (x) { x.classList.remove('hot'); }); lit = [];
+  function hot(stop, n) {
+    lit.forEach(function (x) { x.classList.remove('hot'); if (!x.classList.contains('hov')) x.removeAttribute('data-n'); });
+    lit = [];
     [].forEach.call(document.querySelectorAll('ul.off li.cur'), function (li) { li.classList.remove('cur'); });
     if (!stop) return;
+    if (stop.li) return stop.el.classList.add('cur');
     lit = places(stop.row, stop.col);
-    lit.forEach(function (c) { c.classList.add('hot'); });
+    lit.forEach(function (c) { c.classList.add('hot'); c.setAttribute('data-n', n); });
   }
+  // The hovered place, lit and numbered on both sides.
   var hovered = [];
-  function hov(list) {
-    hovered.forEach(function (x) { x.classList.remove('hov'); });
+  function hov(list, n) {
+    hovered.forEach(function (x) { x.classList.remove('hov'); if (!x.classList.contains('hot')) x.removeAttribute('data-n'); });
     hovered = list;
-    list.forEach(function (x) { x.classList.add('hov'); });
+    list.forEach(function (x) { x.classList.add('hov'); if (n && x.closest('.grid')) x.setAttribute('data-n', n); });
   }
   function ids(e) { return (e.getAttribute('data-c') || (e.parentNode && e.parentNode.getAttribute('data-c')) || '').split(' ').filter(Boolean).map(Number).filter(function (i) { return shown(current, i); }); }
+  // Every shown change at a place, from both sides: a change one side alone
+  // has there (a removed comment) shares the place's number and card.
+  function placeIds(p) {
+    var seen = {}, out = [];
+    places(p.row, p.col).forEach(function (x) { ids(x).forEach(function (i) { if (!seen[i]) { seen[i] = 1; out.push(i); } }); });
+    return out.sort(function (a, b) { return a - b; });
+  }
   // A grid element's place: its row (-1 for the header) and column.
   function placeOf(e) {
     var tr = e.parentNode, row = tr.parentNode.tagName === 'THEAD' ? -1 : Number(tr.getAttribute('data-i'));
     return { row: row, col: [].indexOf.call(tr.children, e) };
   }
+  // A grid place's number, if it is a stop.
+  function numberAt(p) { var view = sheets[current].view, k = view && view.index[p.row + ':' + p.col]; return k === undefined ? null : k + 1; }
   function select(k) {
     if (!stops.length) return;
     at = (k + stops.length) % stops.length;
-    var stop = stops[at], e = stop.el, pane = e.closest('.pane');
-    var tr = e.closest('tr');
-    if (stop.row >= 0 && body.classList.contains('only') && !near(tr)) document.getElementById('only').click();
+    var stop = stops[at], e = stop.el, n = at + 1;
+    unspot();
+    hot(stop, n);
+    counter();
+    if (stop.li) {
+      e.scrollIntoView({ block: 'nearest' });
+      pin(e, [Number(e.getAttribute('data-x'))], sheets[current].classList.contains('wb') ? -1 : current, null, n);
+      return;
+    }
+    var pane = e.closest('.pane'), tr = e.closest('tr');
+    if (stop.row >= 0 && body.classList.contains('only') && !near(tr)) only.click();
     var r = e.getBoundingClientRect(), p = pane.getBoundingClientRect();
     if (stop.row >= 0) pane.scrollTop += r.top - p.top - pane.clientHeight / 3;
     if (r.left < p.left || r.right > p.right) pane.scrollLeft += r.left - p.left - pane.clientWidth / 3;
-    hot(stop);
-    counter();
-    pin(e, ids(e), current, stop);
+    pin(e, placeIds(stop), current, stop, n);
   }
-  // Next or previous mark (`d` is 1 or -1). Past the sheet's last mark, or
+  // Next or previous stop (`d` is 1 or -1). Past the sheet's last stop, or
   // before its first, the next sheet with changes in that direction opens
-  // at its first mark (last going back). A sheet whose changes the grid
-  // does not mark opens with nothing selected and its list showing; with
-  // no other changed sheet the marks wrap around this one.
-  // A station's `data-t`: 0 the same, 1 changed whatever the filters, 2
+  // at its first stop (last going back); with no other changed sheet the
+  // stops wrap around this one.
+  // A link's `data-t`: 0 the same, 1 changed whatever the filters, 2
   // changed in a view that shows one of its changes.
   function count(s) { var n = 0, cs = data.sheets[s] ? data.sheets[s].changes : []; for (var i = 0; i < cs.length; i++) if (shown(s, i)) n++; return n; }
   function changed(s) { var t = links[s].getAttribute('data-t'); return t === '1' || (t === '2' && count(s) > 0); }
-  // The stations' counts and the sheets changed, for the view.
+  // The links' counts and the sheets changed, for the view.
   var nsheets = document.getElementById('nsheets');
   function tally() {
     var n = nsheets ? Number(nsheets.getAttribute('data-n')) : 0;
     links.forEach(function (a, s) {
       if (sheets[s] && sheets[s].classList.contains('wb')) return;
-      var on = changed(s), pill = a.querySelector('.n');
+      var on = changed(s), k = a.querySelector('.k');
       a.classList.toggle('c', !on);
-      if (pill) { var k = count(s); pill.textContent = k ? k : ''; }
+      if (k) { var c = count(s); k.textContent = c ? c : ''; }
       if (!on && a.getAttribute('data-t') === '2') n--;
     });
     if (nsheets) { nsheets.querySelector('b').textContent = n; nsheets.hidden = n === 0; }
@@ -409,10 +455,10 @@
       return;
     }
   }
-  // The first mark of the next changed sheet in direction `d` (Shift+J,
-  // Shift+K), skipping the rest of this one's marks: going back too, the
-  // previous sheet opens at its first mark. With no other changed sheet,
-  // this one's first mark.
+  // The first stop of the next changed sheet in direction `d` (Shift+J,
+  // Shift+K), skipping the rest of this one's: going back too, the
+  // previous sheet opens at its first stop. With no other changed sheet,
+  // this one's first stop.
   function stepSheet(d) {
     for (var j = 1; j <= links.length; j++) {
       var s = ((current + d * j) % links.length + links.length) % links.length;
@@ -424,7 +470,6 @@
   }
   document.getElementById('next').onclick = function () { step(1); };
   document.getElementById('prev').onclick = function () { step(-1); };
-  document.getElementById('only').onchange = function (e) { body.classList.toggle('only', e.target.checked); if (pinned) place(pinned); };
   filters.forEach(function (f) {
     f.box.checked = (mask & f.bit) !== 0;
     f.box.onchange = function () {
@@ -432,10 +477,12 @@
       body.classList.toggle(f.cls, f.box.checked);
       tally();
       // Keep the selected place when the other view has a stop there too.
-      var was = at >= 0 ? stops[at] : null;
+      var was = at >= 0 && !stops[at].li ? stops[at] : null;
       open(current);
       var k = was && sheets[current].view ? sheets[current].view.index[was.row + ':' + was.col] : undefined;
       if (k !== undefined) select(k);
+      // Only a search of changed cells depends on the filters.
+      if (words && within.checked) search();
     };
   });
   links.forEach(function (a, i) { a.onclick = function (e) { e.preventDefault(); open(i); }; });
@@ -448,39 +495,36 @@
     if (fold) t = fold.firstChild;
     return t && t.closest('section.sheet') ? t : null;
   }
+  function item(e) { return e.target.closest && e.target.closest('ul.off li[data-x]'); }
   document.addEventListener('click', function (e) {
     var t = target(e);
     if (t) {
       var p = placeOf(t), k = sheets[current].view.index[p.row + ':' + p.col];
       if (k !== undefined) select(k);
-      else if (ids(t).length) pin(t, ids(t), current, p);
+      else if (ids(t).length) pin(t, placeIds(p), current, p, null);
       return;
     }
-    var li = e.target.closest && e.target.closest('ul.off li[data-n]');
-    if (li) {
-      hot(null);
-      li.classList.add('cur');
-      var wb = sheets[current].classList.contains('wb');
-      pin(li, [Number(li.getAttribute('data-n'))], wb ? -1 : current, null);
-    }
+    var li = item(e);
+    if (li) { var k = stops.findIndex(function (st) { return st.el === li; }); if (k >= 0) select(k); }
   });
   // Hover: the change and its counterpart on the other side light up, and
-  // the tooltip shows it until the pointer leaves.
+  // the card shows it until the pointer leaves.
   document.addEventListener('mouseover', function (e) {
     if (tip.contains(e.target)) return;
-    var t = target(e), li = !t && e.target.closest && e.target.closest('ul.off li[data-n]');
+    var t = target(e), li = !t && item(e);
     if (t && ids(t).length) {
-      var p = placeOf(t);
-      hov(places(p.row, p.col));
+      var p = placeOf(t), n = numberAt(p);
+      hov(places(p.row, p.col), n);
       tip.classList.remove('pinned');
-      fill(ids(t), current, p);
+      fill(placeIds(p), current, p, n);
       place(t);
       return;
     }
     if (li) {
+      var k = stops.findIndex(function (st) { return st.el === li; });
       hov([li]);
       tip.classList.remove('pinned');
-      fill([Number(li.getAttribute('data-n'))], sheets[current].classList.contains('wb') ? -1 : current, null);
+      fill([Number(li.getAttribute('data-x'))], sheets[current].classList.contains('wb') ? -1 : current, null, k < 0 ? null : k + 1);
       place(li);
       return;
     }
@@ -493,22 +537,216 @@
   });
   window.addEventListener('resize', function () { if (pinned && !tip.hidden) place(pinned); });
 
-  // The letter typed, or with a Korean input method on (which reports J
-  // as ㅓ or Process) the key's place on the keyboard. A focused checkbox
-  // (a filter, once clicked) takes no text, so it keeps the shortcuts.
-  function letter(e) { return /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : /^Key[A-Z]$/.test(e.code || '') ? e.code.slice(3).toLowerCase() : ''; }
+  // Which rows show. A search of every cell decides that for as long as it
+  // lasts, so the switch waits; on a sheet where it would hide no row (no
+  // grid, or every row near a change the view shows) it has nothing to do.
+  var only = document.getElementById('only'), onlyTitle = only.parentNode.title;
+  function rows() {
+    var all = !!words && !within.checked, sec = sheets[current];
+    var idle = !sec || ![].some.call(sec.querySelectorAll('.grid tbody tr'), function (tr) { return !near(tr); });
+    body.classList.toggle('only', only.checked && !all);
+    only.disabled = all || idle;
+    only.parentNode.title = all ? '검색하는 동안은 모든 행을 봅니다' : idle ? '이 시트에는 숨길 행이 없습니다' : onlyTitle;
+    if (pinned) place(pinned);
+  }
+  only.onchange = rows;
+
+  // The panel: hidden, the grids take its width.
+  var panel = document.getElementById('panel');
+  panel.onclick = function () {
+    var hidden = body.classList.toggle('no-panel');
+    panel.setAttribute('aria-expanded', String(!hidden));
+    if (pinned && !tip.hidden) place(pinned);
+  };
+
+  // Search: every cell the report draws, on both sides of every sheet, that
+  // has the words, or only the changed ones. Commas in figures do not
+  // matter, nor does case. The matches are coloured in place, the list
+  // shows the sheets that have them, and Enter steps through them. A sheet
+  // with no changes has no grid, and a large one only its changed rows, so
+  // neither is searched beyond what it draws (DESIGN.md).
+  var query = document.getElementById('find'), within = document.getElementById('findin'), found = document.getElementById('found');
+  // `hit`: the match looked at, or -1 for none yet; then Enter goes to
+  // `from`, the first match on or after the open sheet.
+  var words = '', hits = [], hit = -1, from = 0, spot = null, split = '';
+  function firstHit(s) { for (var i = 0; i < hits.length; i++) if (hits[i].c.s >= s) return i; return hits.length; }
+  // Every drawn cell, read once from the sheets' templates (whose nodes
+  // move into the page as they are), in reading order.
+  var cells = null;
+  function corpus() {
+    if (cells) return cells;
+    cells = [];
+    sheets.forEach(function (sec, s) {
+      if (sec.classList.contains('wb')) return;
+      var t = sec.querySelector('template'), root = t ? t.content : sec;
+      [].forEach.call(root.querySelectorAll('.pane tbody td:not(.void)'), function (td) {
+        var tr = td.parentNode;
+        if (tr.classList.contains('fold')) return;
+        cells.push({ el: td, s: s, row: Number(tr.getAttribute('data-i')), col: td.cellIndex, side: td.closest('.pane').classList.contains('b') ? 0 : 1, text: null });
+      });
+    });
+    cells.sort(function (a, b) { return a.s - b.s || a.row - b.row || a.col - b.col || a.side - b.side; });
+    return cells;
+  }
+  // The text as searched, and where each of its characters stands.
+  function letters(root) {
+    var walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), chars = '', map = [];
+    for (var node = walk.nextNode(); node; node = walk.nextNode()) {
+      for (var i = 0; i < node.length; i++) { chars += node.data[i]; map.push([node, i]); }
+    }
+    var out = '', kept = [];
+    for (var c = 0; c < chars.length; c++) {
+      if (chars[c] === ',' && /\d/.test(chars[c - 1] || '') && /\d/.test(chars[c + 1] || '')) continue;
+      var low = chars[c].toLowerCase();
+      out += low.length === 1 ? low : chars[c];
+      kept.push(map[c]);
+    }
+    return { text: out, map: kept };
+  }
+  // A cell is changed where a change the view shows marks it, or where its
+  // row or column came or went; one that only moved has the same text.
+  function changedCell(c) {
+    var td = c.el, tr = td.parentNode;
+    if (tr.classList.contains('rb') || tr.classList.contains('ro') || td.classList.contains('cb') || td.classList.contains('co')) return true;
+    return (td.getAttribute('data-c') || '').split(' ').filter(Boolean).some(function (i) { return shown(c.s, Number(i)); });
+  }
+  function paint(name, ranges) {
+    if (!window.Highlight || !CSS.highlights) return;
+    var lit = new Highlight();
+    ranges.forEach(function (r) { lit.add(r); });
+    CSS.highlights.set(name, lit);
+  }
+  function unspot() {
+    if (!spot) return;
+    spot.classList.remove('spot');
+    spot = null;
+    paint('spot', []);
+  }
+  // Typing searches once it pauses; whatever needs the result now asks for it.
+  var waiting = 0;
+  function later() {
+    clearTimeout(waiting);
+    waiting = setTimeout(search, 150);
+  }
+  function search() {
+    clearTimeout(waiting);
+    waiting = 0;
+    words = query.value.trim().toLowerCase().replace(/(\d),(?=\d)/g, '$1');
+    body.classList.toggle('finding', !!words);
+    hits = [];
+    hit = -1;
+    unspot();
+    var old = 0, now = 0, per = {};
+    if (words) corpus().forEach(function (c) {
+      if (c.text === null) c.text = letters(c.el).text;
+      var i = c.text.indexOf(words);
+      if (i < 0 || within.checked && !changedCell(c)) return;
+      var map = letters(c.el).map;
+      for (; i >= 0; i = c.text.indexOf(words, i + words.length)) {
+        var from = map[i], to = map[i + words.length - 1];
+        // Static, as a live range would slow every later change to the page.
+        hits.push({ c: c, range: new StaticRange({ startContainer: from[0], startOffset: from[1], endContainer: to[0], endOffset: to[1] + 1 }) });
+        if (c.side) now++; else old++;
+        per[c.s] = (per[c.s] || 0) + 1;
+      }
+    });
+    split = '이전 ' + old + ', 이후 ' + now;
+    from = firstHit(current);
+    paint('found', hits.map(function (h) { return h.range; }));
+    // The list: how many matches each sheet has, and only those with any.
+    [].forEach.call(document.querySelectorAll('nav .f'), function (e) { e.remove(); });
+    links.forEach(function (a, s) {
+      a.classList.toggle('hit', !!per[s]);
+      if (per[s]) a.appendChild(el('span', 'f', per[s]));
+    });
+    foundLine();
+    rows();
+  }
+  function foundLine() {
+    body.classList.toggle('matched', hits.length > 0);
+    if (!words) return void (found.textContent = '');
+    found.textContent = !hits.length ? '없음' : (hit < 0 ? '' : (hit + 1) + ' / ' + hits.length + '  ') + split;
+  }
+  function seek(delta) {
+    if (waiting) search();
+    if (!hits.length) return;
+    hit = ((hit < 0 ? (delta > 0 ? from : from - 1) : hit + delta) + hits.length) % hits.length;
+    var h = hits[hit];
+    if (h.c.s !== current) open(h.c.s); else { unpin(); hot(null); at = -1; counter(); }
+    unspot();
+    spot = h.c.el;
+    spot.classList.add('spot');
+    paint('spot', [h.range]);
+    var pane = spot.closest('.pane'), r = spot.getBoundingClientRect(), p = pane.getBoundingClientRect();
+    pane.scrollTop += r.top - p.top - pane.clientHeight / 2;
+    if (r.left < p.left || r.right > p.right) pane.scrollLeft += r.left - p.left - pane.clientWidth / 3;
+    foundLine();
+  }
+  query.oninput = later;
+  within.onchange = search;
+  var ended = false, ending = 0;
+  query.addEventListener('compositionend', function () {
+    if (ended) ending = setTimeout(function () { seek(1); }, 60);
+    ended = false;
+  });
+  query.onkeydown = function (e) {
+    // An Enter that ends a Korean syllable also searches. Some input methods
+    // send a plain Enter after it, which then stands for both.
+    if (e.isComposing) {
+      ended = e.key === 'Enter' || e.code === 'Enter';
+      return;
+    }
+    clearTimeout(ending);
+    if (e.key === 'Enter') seek(e.shiftKey ? -1 : 1);
+    else if (e.key === 'Escape') {
+      query.value = '';
+      search();
+      query.blur();
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  // Keys, by the physical key, so that Caps Lock and a Korean input method
+  // do not change them; Shift is read from the event. A focused switch
+  // (once clicked) takes no text, so it keeps the keys.
+  var toggles = { KeyO: 'only', KeyV: 'inpck', KeyC: 'resck', KeyX: 'frmck', KeyF: 'fmtck', KeyB: 'panel' };
   function typing(t) { return t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'checkbox'); }
   document.addEventListener('keydown', function (e) {
+    // Ctrl+B is the panel's key in other programs, so it answers here too.
+    if (e.code === 'KeyB' && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+      e.preventDefault();
+      return panel.click();
+    }
+    // The search's scope changes from inside its field too, so its key is
+    // one that types nothing.
+    if (e.code === 'KeyC' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      e.preventDefault();
+      return within.click();
+    }
     if (typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape') { unpin(); return; }
-    var k = letter(e);
-    // Shift is read from the event, so Caps Lock does not change the step.
-    var go = e.shiftKey ? stepSheet : step;
-    if (k === 'j') go(1);
-    else if (k === 'k') go(-1);
-    else { var f = { f: 1, c: 2, v: 4, x: 8 }[k]; if (f) filters.forEach(function (x) { if (x.bit === f) x.box.click(); }); else return; }
+    var k = e.key, go = e.shiftKey ? stepSheet : step;
+    if (e.code === 'KeyJ') go(1);
+    else if (e.code === 'KeyK') go(-1);
+    else if (toggles[e.code] && !e.shiftKey) document.getElementById(toggles[e.code]).click();
+    else if ((k === 'ArrowDown' || k === 'ArrowUp' || k === 'PageDown' || k === 'PageUp') && pinned && !tip.hidden && tip.scrollHeight > tip.clientHeight) {
+      // A long pinned card scrolls from the keyboard.
+      var by = k.indexOf('Page') === 0 ? tip.clientHeight - 24 : 40;
+      tip.scrollBy(0, k === 'ArrowDown' || k === 'PageDown' ? by : -by);
+    }
+    // The slash key, or a slash typed where a layout puts it elsewhere.
+    else if ((e.code === 'Slash' && !e.shiftKey) || k === '/') { query.focus(); query.select(); }
+    else if (k === 'Escape') {
+      if (words || waiting) {
+        query.value = '';
+        search();
+      }
+      unpin();
+    }
+    else return;
     e.preventDefault();
   });
+
   tally();
   var first = links.findIndex(function (a, s) { return changed(s); });
   open(first < 0 ? 0 : first);

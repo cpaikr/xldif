@@ -53,12 +53,16 @@ cannot disagree with the JSON.
 - Every function the report has today stays: next and previous change,
   changes-only, the input, calculated, formula, and format filters, sheet list with
   counts, details for the selected change with marked text differences,
-  warnings, workbook-level changes. The page structure itself may change.
+  search, warnings, workbook-level changes. The page structure itself may
+  change.
 - Confirmed reader preferences: the grid must still read as Excel (grid,
   row numbers, column letters) (2026-12-07); the report follows pptdif's
   report in design and behaviour, labels in Korean, colour meaning status
-  (2026-12-17); a change between two numbers shows its difference and
-  rate (2026-12-17).
+  (2026-12-17), including its "Numbered Changes" redesign (2026-12-18); a
+  change between two numbers shows its difference and rate (2026-12-17);
+  change numbers restart on each sheet, and search covers the cells the
+  report draws rather than whole workbooks, so it costs no file size
+  (2026-12-18).
 
 ## Evidence on Hand
 
