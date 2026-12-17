@@ -782,7 +782,7 @@ pub fn render_html(
     // The ride through the changes, then the toggles: which rows show,
     // and one checkbox per kind of cell change (a typed value, a value a
     // formula recalculated, a formula, formatting), each with its key.
-    out.push_str("</div><div class=\"ride\"><button type=\"button\" id=\"prev\" title=\"이전 변경 (P), Shift+P는 이전 변경 시트\">이전</button><output id=\"pos\" aria-live=\"polite\"></output><button type=\"button\" id=\"next\" title=\"다음 변경 (N), Shift+N은 다음 변경 시트\">다음</button></div><div class=\"toggles\"><label><input type=\"checkbox\" id=\"only\" checked> 변경된 행만</label></div><div class=\"filters\" role=\"group\" aria-label=\"표시할 변경\">");
+    out.push_str("</div><div class=\"ride\"><button type=\"button\" id=\"prev\" title=\"이전 변경 (K), Shift+K는 이전 변경 시트\">이전</button><output id=\"pos\" aria-live=\"polite\"></output><button type=\"button\" id=\"next\" title=\"다음 변경 (J), Shift+J는 다음 변경 시트\">다음</button></div><div class=\"toggles\"><label><input type=\"checkbox\" id=\"only\" checked> 변경된 행만</label></div><div class=\"filters\" role=\"group\" aria-label=\"표시할 변경\">");
     let boxes = [
         ("inpck", INPUTS, "셀에 직접 입력한 값의 변경 (V)", 'V'),
         ("resck", RESULTS, "수식이 다시 계산한 값의 변경 (C)", 'C'),
@@ -858,7 +858,7 @@ pub fn render_html(
             cmp.objects.len()
         );
     }
-    out.push_str("</nav><div class=\"keys\" role=\"group\" aria-label=\"단축키\"><dl><dt><kbd>N</kbd></dt><dd>다음 변경</dd><dt><kbd>P</kbd></dt><dd>이전 변경</dd><dt><kbd>Shift</kbd> + <kbd>N</kbd></dt><dd>다음 변경 시트</dd><dt><kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>이전 변경 시트</dd><dt><kbd>V</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>F</kbd></dt><dd>입력값, 계산값, 수식, 서식 표시</dd><dt><kbd>Esc</kbd></dt><dd>설명 닫기</dd></dl><dl class=\"cues\"><dt><span class=\"cue v\">12</span></dt><dd>값 변경</dd><dt><span class=\"cue f\">12</span></dt><dd>수식 변경</dd><dt><span class=\"cue m\">12</span></dt><dd>서식 변경</dd><dt><span class=\"cue o\">12</span></dt><dd>메모, 유효성 등 개체 변경</dd></dl></div></div><div id=\"work\">");
+    out.push_str("</nav><div class=\"keys\" role=\"group\" aria-label=\"단축키\"><dl><dt><kbd>J</kbd></dt><dd>다음 변경</dd><dt><kbd>K</kbd></dt><dd>이전 변경</dd><dt><kbd>Shift</kbd> + <kbd>J</kbd></dt><dd>다음 변경 시트</dd><dt><kbd>Shift</kbd> + <kbd>K</kbd></dt><dd>이전 변경 시트</dd><dt><kbd>V</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>F</kbd></dt><dd>입력값, 계산값, 수식, 서식 표시</dd><dt><kbd>Esc</kbd></dt><dd>설명 닫기</dd></dl><dl class=\"cues\"><dt><span class=\"cue v\">12</span></dt><dd>값 변경</dd><dt><span class=\"cue f\">12</span></dt><dd>수식 변경</dd><dt><span class=\"cue m\">12</span></dt><dd>서식 변경</dd><dt><span class=\"cue o\">12</span></dt><dd>메모, 유효성 등 개체 변경</dd></dl></div></div><div id=\"work\">");
 
     let find = |book: &'_ Workbook, name: &Option<String>| -> Option<usize> {
         name.as_ref().and_then(|n| book.sheets.iter().position(|s| &s.name == n))

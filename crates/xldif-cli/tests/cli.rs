@@ -568,6 +568,9 @@ fn compare_writes_a_self_contained_html_report() {
     for needle in ["<script src", "<link", "<img", "url(http", "@import"] {
         assert!(!html.contains(needle), "{needle}");
     }
+    // J and K step through the changes; N and P are not shortcuts.
+    assert!(html.contains("<kbd>J</kbd></dt><dd>다음 변경</dd><dt><kbd>K</kbd></dt><dd>이전 변경</dd>"));
+    assert!(html.contains("k === 'j'") && !html.contains("k === 'n'") && !html.contains("<kbd>N</kbd>"));
     // Workbook text never becomes markup, even inside the embedded data.
     assert!(!html.contains("<script>alert(1)"));
 

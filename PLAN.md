@@ -568,7 +568,7 @@ darty's upgrade without its installers and receipts.
   in Korean, as in pptdif.
   - A navy sign band with the two file names, the change counts, the
     ride through the changes, the toggles, and the comparison's warnings.
-  - Previous and next change buttons (`N`/`P`/`J`/`K`). Past a sheet's
+  - Previous and next change buttons (`J`/`K`; `N`/`P` dropped 2026-12-17, the user's decision, as in pptdif). Past a sheet's
     last mark they open the next sheet with changes at its first mark
     (going back, the previous one at its last), skipping unchanged
     sheets and wrapping at the ends. With Shift (2026-12-14, from pptdif)
@@ -602,7 +602,7 @@ darty's upgrade without its installers and receipts.
     and columns opposite them, and moved rows are marked.
   - A changed row carries a station in its row number, and a changed
     column in its header, shaped by status.
-  - Selecting a change (N/P or a click) pins pptdif's tooltip by it, and
+  - Selecting a change (J/K or a click) pins pptdif's tooltip by it, and
     hovering another shows that one until the pointer leaves; Esc closes
     it. For each change: kind, status, and location, then its old and new
     value or formula (with `expected`) and changed properties, then the
