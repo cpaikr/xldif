@@ -59,9 +59,10 @@ Status:
   only; N/P are no longer shortcuts.
 - v0.3.2 (2026-12-17) colours formatting-only changes violet in the
   report, as pptdif does.
-- Unreleased (2026-12-18): the report follows pptdif's "Numbered Changes"
-  redesign, with numbered changes, search, and Korean warnings (see "HTML
-  report").
+- v0.4.0 (2026-12-18) is the fourth release: the report follows pptdif's
+  "Numbered Changes" redesign, with numbered changes, search, Korean
+  warnings, and switches greyed out where they would do nothing (see
+  "HTML report").
 
 ## Decisions
 
