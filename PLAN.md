@@ -596,6 +596,9 @@ darty's upgrade without its installers and receipts.
   - Colour means status, as in pptdif: orange changed, green added, red
     removed, blue moved. The kind of a cell change has a shape cue instead
     (bold value, underlined formula, dashed format, corner-marked object).
+    The one exception, also pptdif's: a cell, row, or column whose shown
+    changes are all formatting takes violet, so a restyle does not read
+    as an edit (2026-12-17, DESIGN.md's Formatting Line Rule).
 - **Grid:**
   - Each pane shows its own row numbers and column letters.
   - Every column has the same width, so that as many as possible fit in a

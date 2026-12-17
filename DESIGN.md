@@ -23,6 +23,7 @@ colors:
   line-added: "#00a84d"
   line-removed: "#d12c2c"
   line-moved: "#2f6fd8"
+  line-format: "#9b51e0"
   text-changed: "#a94c00"
   text-added: "#00753a"
   text-removed: "#b01f1f"
@@ -84,7 +85,7 @@ frame, the four cell-change filters, and the number differences.
 **Key Characteristics:**
 - Dark sign band (header, tooltip head) on a pale grey-green ground.
 - Four line colours as status: orange changed, green added, red removed,
-  blue moved, each with a shape cue as well.
+  blue moved, each with a shape cue as well; violet for formatting only.
 - The sheet list drawn as a metro line, one station per sheet.
 - Two Excel grids side by side, column letters and row numbers kept.
 - One file, system fonts, nothing fetched. Labels in Korean.
@@ -93,8 +94,16 @@ frame, the four cell-change filters, and the number differences.
 
 As in pptdif. **The Four Lines Rule** holds: orange, green, red, and blue
 mean changed, added, removed, and moved, everywhere and only that. The kind
-of a cell change (value, formula, format, object) is not a colour; it has a
-shape cue (below) and is named in the tooltip head.
+of a cell change (value, formula, format, object) has a shape cue (below)
+and is named in the tooltip head.
+
+**The Formatting Line Rule**, as in pptdif: violet (`line-format`) marks a
+change that is formatting only, so a restyle never reads as an edit of a
+value. It tints a cell, and colours a row's or column's station, when every
+change the filters show there is formatting; it also colours the 서식
+count's station, the format cue in the key, and a format change's tooltip
+chip. A cell whose shown changes include a value, formula, or object keeps
+its status colour. No other kind gets a colour.
 
 xldif adds four neutrals for the grid: **Paper** (cells), **Head** (column
 and row headers), **Gridline** (cell borders), and **Void** (placeholder
@@ -144,7 +153,8 @@ sheets in a row fold into one dashed segment. The workbook's own changes
 - Inserted rows and columns are tinted green; removed ones red with a 135°
   hatch; moved ones blue with a horizontal hatch.
 - A changed cell is tinted in its status colour (orange, or green or red
-  when its changes only add or only remove what it holds), with a cue per
+  when its changes only add or only remove what it holds; violet when the
+  changes shown are formatting only), with a cue per
   kind: a value in bold, a formula underlined, a format outlined in
   dashes, an object with a corner mark like Excel's comment marker.
 - A change a filter hides leaves its cell plain and its station gone.
@@ -188,7 +198,8 @@ pptdif's single arrival motion, on the current cell's outline; none under
   colour.
 
 ### Don't:
-- **Don't** colour by change kind or by side; colour is status.
+- **Don't** colour by change kind (formatting's line apart) or by side;
+  colour is status.
 - **Don't** add a panel beside the grids for details; the tooltip is the
   details.
 - **Don't** fetch fonts, images, or scripts; everything is inline.

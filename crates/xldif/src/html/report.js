@@ -113,7 +113,7 @@
   // its sheet, or -1 for a workbook change.
   function describe(c, s, i, box) {
     var sheet = data.sheets[s] || {}, marks = sheet.marks || {}, dif = (sheet.dif || {})[i];
-    var row = el('div', 'tip-diff s-' + statusOf(c));
+    var row = el('div', 'tip-diff s-' + statusOf(c) + (c.kind === 'format' ? ' k-format' : ''));
     var head = el('div', 'tip-head');
     head.appendChild(el('span', 'tip-kind', kindOf(c)));
     head.appendChild(el('span', 'tip-status', STATUS[c.status] || c.status));
