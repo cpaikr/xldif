@@ -55,6 +55,8 @@ Status:
 - v0.3.0 (2026-12-17) is the third release: the HTML report in pptdif's
   design with Korean labels, and the difference and rate of a change
   between two plain numbers.
+- v0.3.1 (2026-12-17) steps through the report's changes with J/K
+  only; N/P are no longer shortcuts.
 
 ## Decisions
 
