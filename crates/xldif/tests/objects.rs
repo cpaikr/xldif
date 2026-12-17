@@ -141,20 +141,24 @@ fn the_report_hides_formatting_until_asked() {
     // The sheet is clean without formats; its cell and column are marked
     // as formatting only (filter 1), and its rows are near a change only
     // with formats on.
-    assert!(
-        html.contains("<a href=\"#\" class=\"c\" data-t=\"2\" title=\"BS\"><span>BS</span><b><i class=\"n\">0</i>")
-    );
+    assert!(html.contains(
+        "<a href=\"#\" class=\"changed c\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span><span class=\"n\"></span></a>"
+    ));
     assert!(html.contains("km h g1") && html.contains("class=\"ch h g1\""));
     assert!(html.contains(" y1\"") && !html.contains(" x\""), "rows near formatting only");
-    assert!(html.contains("<p class=\"lone g1\">This sheet's changes are all formatting; turn on Formats to"));
+    assert!(
+        html.contains("<p class=\"lone g1\">이 시트의 변경은 모두 서식 변경입니다. 위의 서식을 켜면 보입니다.</p>")
+    );
     let shown = report(formatting, true);
     assert!(shown.contains("<body class=\"only inp frm fmt\">"));
-    assert!(shown.contains("<a href=\"#\" data-t=\"2\" title=\"BS\"><span>BS</span><b><i class=\"n\">2</i>"));
+    assert!(shown.contains(
+        "<a href=\"#\" class=\"changed\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span><span class=\"n\">2</span></a>"
+    ));
 
     // A note edited too: that row stays near a change either way.
     let html = report(Variant { edit_note: true, ..formatting }, false);
-    assert!(html.contains(" x\"") && !html.contains("changes are all formatting"));
-    assert!(html.contains("<a href=\"#\" data-t=\"2\" title=\"BS\"><span>BS</span>"));
+    assert!(html.contains(" x\"") && !html.contains("모두 서식 변경입니다"));
+    assert!(html.contains("<a href=\"#\" class=\"changed\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span>"));
 }
 
 #[test]

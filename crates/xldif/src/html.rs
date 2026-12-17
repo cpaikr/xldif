@@ -190,22 +190,13 @@ fn hidden_class(filters: &[u8], ids: &[usize]) -> String {
     format!(" h{}", bit_classes("g", ids.iter().fold(0, |all, &i| all | filters[i])))
 }
 
-/// What a filter shows, and its checkbox's label.
-const fn filter_name(bit: u8) -> (&'static str, &'static str) {
+/// A filter's checkbox label: the kind of cell change it shows.
+const fn filter_name(bit: u8) -> &'static str {
     match bit {
-        FORMATS => ("formatting", "Formats"),
-        RESULTS => ("calculated values", "Calculated"),
-        INPUTS => ("input values", "Inputs"),
-        _ => ("formulas", "Formulas"),
-    }
-}
-
-/// `a`, `a and b`, `a, b and c`.
-fn listed(items: &[&str], last: &str) -> String {
-    match items {
-        [] => String::new(),
-        [one] => (*one).to_owned(),
-        [rest @ .., end] => format!("{} {last} {end}", rest.join(", ")),
+        FORMATS => "서식",
+        RESULTS => "계산값",
+        INPUTS => "입력값",
+        _ => "수식",
     }
 }
 
@@ -213,24 +204,21 @@ fn join_ids(ids: &[usize]) -> String {
     ids.iter().map(usize::to_string).collect::<Vec<_>>().join(" ")
 }
 
-/// One sheet pair's two grids and its per-cell change index.
-/// `formats` are the base and other workbooks' number formats: cells show
-/// their text as Excel would.
+/// One sheet pair's two grids and its per-cell change index, inside the
+/// `<template>` its section holds. `formats` are the base and other
+/// workbooks' number formats: cells show their text as Excel would.
+/// `files` are the two file names, which label the panes.
 fn render_sheet(
     out: &mut String,
     s: &SheetComparison,
     base: Option<&Sheet>,
     other: Option<&Sheet>,
     formats: [&Formats; 2],
-    index: usize,
+    files: [&str; 2],
 ) {
     let Some(axes) = &s.axes else {
-        let what =
-            if s.status == Status::OnlyBase { "only in the base workbook" } else { "only in the other workbook" };
-        let _ = write!(
-            out,
-            "<section class=\"sheet\" data-s=\"{index}\"><template><p class=\"lone\">This sheet is {what}.</p></template></section>"
-        );
+        let file = if s.status == Status::OnlyBase { files[0] } else { files[1] };
+        let _ = write!(out, "<template><p class=\"lone\">이 시트는 {}에만 있습니다.</p></template>", esc(file));
         return;
     };
     let (Some(base), Some(other)) = (base, other) else { return };
@@ -319,14 +307,14 @@ fn render_sheet(
     // Each sheet's content sits in a `<template>`, which a browser parses
     // but does not lay out; the script moves it into the page when the
     // sheet is opened.
-    let _ = write!(out, "<section class=\"sheet\" data-s=\"{index}\"><template>");
+    out.push_str("<template>");
     if !near.iter().any(|n| *n) {
         let what = if s.changes.is_empty() {
-            "This sheet has no changes."
+            "이 시트는 바뀐 곳이 없습니다."
         } else {
-            "This sheet's changes are not in its cells; they are listed in the details."
+            "이 시트의 변경은 셀 밖에 있어 아래 목록에 모았습니다."
         };
-        let _ = write!(out, "<p class=\"lone\" data-nogrid=\"1\">{what}</p></template></section>");
+        let _ = write!(out, "<p class=\"lone\" data-nogrid=\"1\">{what}</p></template>");
         return;
     }
     let trimmed = rows.len() * cols.len().max(1) > FULL_GRID_CELLS;
@@ -352,27 +340,26 @@ fn render_sheet(
     if drawn * cols.len().max(1) > MAX_GRID_CELLS {
         let _ = write!(
             out,
-            "<p class=\"warn\" data-nogrid=\"1\">This sheet's changes span too much of it to draw ({} rows × {} columns); every change is listed below.</p></template></section>",
+            "<p class=\"warn\" data-nogrid=\"1\">바뀐 범위가 너무 넓어 표를 그리지 않았습니다({}행 × {}열). 변경은 모두 아래 목록에 있습니다.</p></template>",
             drawn,
             cols.len()
         );
         return;
     }
     if trimmed {
-        out.push_str("<p class=\"warn\">This sheet is large; only changed rows and their neighbours are shown.</p>");
+        out.push_str("<p class=\"warn\">큰 시트라 바뀐 행과 그 앞뒤 행만 그렸습니다.</p>");
     }
     // A sheet whose changes all sit behind filters says which to turn on,
     // in a view that turns none of them on.
     if let Some(behind @ 1..) = filters.iter().try_fold(0, |all, &f| (f != 0).then_some(all | f)) {
-        let names: Vec<(&str, &str)> = FILTERS.into_iter().filter(|b| behind & b != 0).map(filter_name).collect();
-        let what: Vec<&str> = names.iter().map(|n| n.0).collect();
-        let turn_on: Vec<&str> = names.iter().map(|n| n.1).collect();
+        let names: Vec<&str> = FILTERS.into_iter().filter(|b| behind & b != 0).map(filter_name).collect();
+        // Every filter's name ends in a consonant, so it takes 을.
         let _ = write!(
             out,
-            "<p class=\"lone{}\">This sheet's changes are all {}; turn on {} to see them.</p>",
+            "<p class=\"lone{}\">이 시트의 변경은 모두 {} 변경입니다. 위의 {}을 켜면 보입니다.</p>",
             bit_classes("g", behind),
-            listed(&what, "and"),
-            listed(&turn_on, "or")
+            names.join(", "),
+            names.join(" 또는 ")
         );
     }
     let col_class = |c: &Slot| match c.status {
@@ -388,7 +375,9 @@ fn render_sheet(
     for (side, sheet) in [(0usize, base), (1usize, other)] {
         let _ = write!(
             out,
-            "<div class=\"pane {}\"><table class=\"grid\" style=\"width:{total}px\"><colgroup><col style=\"width:{ROW_NUMBER_WIDTH}px\">",
+            "<div class=\"col\"><div class=\"pane-label\"><span class=\"file\">{}</span><span class=\"no\">{}</span></div><div class=\"pane {}\"><table class=\"grid\" style=\"width:{total}px\"><colgroup><col style=\"width:{ROW_NUMBER_WIDTH}px\">",
+            esc(files[side]),
+            esc(&sheet.name),
             if side == 0 { "b" } else { "o" }
         );
         if !cols.is_empty() {
@@ -435,7 +424,7 @@ fn render_sheet(
                     }
                     let _ = write!(
                         out,
-                        "><th class=\"rn\">⋮</th><td colspan=\"{span}\">{hidden} more rows between {first} and {last}, not drawn</td></tr>"
+                        "><th class=\"rn\">⋮</th><td colspan=\"{span}\">{first}–{last}행 사이 {hidden}개 행은 그리지 않았습니다</td></tr>"
                     );
                 } else {
                     let _ = write!(out, "><th class=\"rn\"></th><td class=\"void\" colspan=\"{span}\"></td></tr>");
@@ -492,6 +481,17 @@ fn render_sheet(
                     if ids.iter().any(|&i| filters[i] == RESULTS) {
                         class.push_str(" kc");
                     }
+                    // A cell whose changes all add (or all remove) what it
+                    // holds takes that status's colour; any other, changed.
+                    match ids
+                        .iter()
+                        .map(|&i| s.changes[i].status)
+                        .reduce(|a, b| if a == b { a } else { Status::Changed })
+                    {
+                        Some(Status::OnlyOther) => class.push_str(" sa"),
+                        Some(Status::OnlyBase) => class.push_str(" sr"),
+                        _ => {}
+                    }
                     class.push_str(&hidden_class(&filters, ids));
                 }
                 if cell.is_some_and(|c| matches!(c.value, Value::Number(_))) {
@@ -501,17 +501,19 @@ fn render_sheet(
                 if let Some(ids) = ids {
                     let _ = write!(out, " data-c=\"{}\" data-a=\"{}\"", join_ids(ids), cell_name(row, col));
                 }
+                // A changed cell's formula is for the tooltip, not the
+                // browser's own, which would cover it.
                 let title = cell
                     .and_then(|c| c.formula.as_ref())
-                    .map(|f| format!(" title=\"={}\"", esc(&f.text)))
+                    .map(|f| format!(" {}=\"={}\"", if ids.is_some() { "data-f" } else { "title" }, esc(&f.text)))
                     .unwrap_or_default();
                 let _ = write!(out, "{title}>{}</td>", esc(&text));
             }
             out.push_str("</tr>");
         }
-        out.push_str("</tbody></table></div>");
+        out.push_str("</tbody></table></div></div>");
     }
-    out.push_str("</div></template></section>");
+    out.push_str("</div></template>");
 }
 
 /// The review mark in a row's number cell: ` tk` plus its colour classes.
@@ -561,6 +563,10 @@ struct SheetData<'a> {
     /// toggle hides.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     fmt: Vec<usize>,
+    /// The differences of value changes between plain numbers, keyed by
+    /// the change's index.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    dif: BTreeMap<usize, Dif>,
 }
 
 /// One side of a value or formula change as the details panel shows it,
@@ -593,445 +599,100 @@ fn text_marks(changes: &[Change], marker: &mut Marker) -> BTreeMap<String, Marks
     out
 }
 
-const STYLE: &str = r#"
-:root{
---ground:#f3f2ee;--paper:#fff;--ink:#22252b;--muted:#5f636b;--line:#d9d7d0;--rule:#e6e4de;--hd:#eeede8;--void:#ebe9e3;
---del:#fbe4e1;--del-ink:#a8261d;--ins:#dcefe2;--ins-ink:#1c6a3d;--mov:#f8ecc9;--mov-ink:#80560a;
---fx:#8b2fa8;--fmt:#3b6584;--obj:#1d6c73;
---tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M1.6 6.9 4.7 9.7 10.6 2.3' fill='none' stroke='%23000' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
-*{box-sizing:border-box}
-html,body{height:100%}
-body{margin:0;display:flex;flex-direction:column;overflow:hidden;background:var(--ground);color:var(--ink);font:13px/1.5 "Malgun Gothic","맑은 고딕","Apple SD Gothic Neo",system-ui,sans-serif;accent-color:var(--ink)}
-::selection{background:#d8d4c8;color:var(--ink)}
-*{scrollbar-color:#c4c1b8 transparent}
-:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
-.bar{flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title ctl" "tally legend";align-items:center;gap:2px 24px;padding:10px 16px 8px;background:var(--paper);border-bottom:1px solid var(--line)}
-.bar h1{grid-area:title;display:flex;align-items:baseline;gap:8px;min-width:0;margin:0;font-size:16px;font-weight:700;line-height:1.3}
-.bar h1 span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.bar h1 .vs{flex:none;font-size:12px;font-weight:400;color:var(--muted)}
-.tally{grid-area:tally;display:flex;flex-wrap:wrap;gap:0 14px;margin:0;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
-.tally span{white-space:nowrap}
-.ctl{grid-area:ctl;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px}
-.nav{display:flex;align-items:center;gap:6px;margin-right:10px}
-.ctl button,.ctl .check{display:inline-flex;align-items:center;gap:6px;height:28px;font:inherit;font-size:12px;padding:0 10px;border:1px solid var(--line);border-radius:5px;background:var(--paper);color:var(--ink);cursor:pointer;transition:background-color .15s ease-out,border-color .15s ease-out}
-.ctl button:hover,.ctl .check:hover{border-color:#a9a69d;background:#faf9f6}
-.ctl button:active{background:var(--hd)}
-.ctl button[aria-pressed=true]{background:var(--hd);border-color:#a9a69d;box-shadow:inset 0 1px 2px rgba(34,37,43,.12)}
-.ctl button.primary{font-weight:700;border-color:var(--ink);box-shadow:0 1px 0 var(--ink)}
-.ctl .check input,.show input{margin:0}
-.show{display:inline-flex;align-items:stretch;height:28px;font-size:12px;border:1px solid var(--line);border-radius:5px;background:var(--paper)}
-.show>span{display:flex;align-items:center;padding:0 2px 0 10px;color:var(--muted)}
-.show label{display:inline-flex;align-items:center;gap:6px;padding:0 10px;cursor:pointer;transition:background-color .15s ease-out}
-.show label+label{border-left:1px solid var(--rule)}
-.show label:hover{background:#faf9f6}
-.show label:last-child{border-radius:0 4px 4px 0}
-kbd{display:inline-block;min-width:1.6em;padding:0 4px;border:1px solid #c9c6bd;border-bottom-width:2px;border-radius:3px;background:var(--ground);font:600 10px/1.5 ui-monospace,Consolas,monospace;text-align:center;color:var(--muted)}
-#at{min-width:76px;text-align:center;font-variant-numeric:tabular-nums;color:var(--muted)}
-.legend{grid-area:legend;display:flex;justify-content:flex-end;gap:14px;font-size:11px;color:var(--muted)}
-.legend span::before{content:"";display:inline-block;width:12px;height:12px;margin-right:5px;vertical-align:-2px;border-radius:2px;background:var(--paper);box-shadow:inset 0 0 0 1px var(--line)}
-.legend .lb::before{background:var(--del);box-shadow:inset 0 0 0 1px var(--del-ink)}.legend .lo::before{background:var(--ins);box-shadow:inset 0 0 0 1px var(--ins-ink)}.legend .lm::before{background:var(--mov);box-shadow:inset 0 0 0 1px var(--mov-ink)}.legend .lf::before{box-shadow:inset 0 0 0 2px var(--fx)}.legend .lt::before{box-shadow:none;outline:1px dashed var(--fmt);outline-offset:-2px}.legend .lj::before{box-shadow:inset 0 0 0 1px var(--obj)}
-body>.warn{flex:none;max-height:7.5em;overflow:auto;margin:0;padding:6px 16px;background:#fbf3dc;border-bottom:1px solid #ecdcae;color:#5c4206;font-size:12px}
-.warn p{margin:0}
-.warn b{margin-right:8px;font-weight:700;color:#6e4c00}
-body:not(.fmt) .tally .f1,body:not(.res) .tally .f2,body:not(.inp) .tally .f4,body:not(.frm) .tally .f8,body:not(.frm) .legend .lf,body:not(.fmt) .legend .lt{display:none}
-.lone:is(body.fmt .g1,body.res .g2,body.inp .g4,body.frm .g8){display:none}
-body:not(.fmt) td.km{outline:none}
-body:not(.frm) td.kf:not(.ko){box-shadow:none}
-.grid .h:not(:is(body.fmt .g1,body.res .g2,body.inp .g4,body.frm .g8)){cursor:auto}
-.grid thead th.h:not(:is(body.fmt .g1,body.res .g2,body.inp .g4,body.frm .g8)){color:var(--muted);font-weight:400}
-.grid thead th.h:not(:is(body.fmt .g1,body.res .g2,body.inp .g4,body.frm .g8))::after{display:none}
-.work{flex:1;min-height:0;display:flex;flex-direction:column}
-.names{flex:none;display:flex;background:var(--ground);border-bottom:1px solid var(--line)}
-.names div{flex:1 1 0;min-width:0;padding:5px 12px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.names div+div{border-left:1px solid var(--line)}
-.names small{margin-right:8px;font-size:11px;font-weight:700}
-.names .b small{color:var(--del-ink)}.names .o small{color:var(--ins-ink)}
-.sheet{display:none;flex:1;min-height:0}
-.sheet.on{display:flex;flex-direction:column}
-.panes{flex:1;min-height:0;display:flex}
-.pane{flex:1 1 0;min-width:0;overflow:auto;background:var(--paper)}
-.pane+.pane{border-left:1px solid var(--line)}
-table.grid{border-collapse:separate;border-spacing:0;font-size:12px;table-layout:fixed}
-.grid th,.grid td{height:22px;padding:0 6px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.grid thead th{position:sticky;top:0;z-index:2;background:var(--hd);border-color:var(--line);font-weight:400;color:var(--muted);text-align:center}
-.grid th.rn{position:sticky;left:0;z-index:1;background:var(--hd);border-color:var(--line);color:var(--muted);font-weight:400;text-align:right;font-variant-numeric:tabular-nums}
-.grid thead th.rn{z-index:3}
-.grid td.num{text-align:right;font-variant-numeric:tabular-nums}
-.grid th.tk::before,.grid thead th[data-c]::after{content:"";position:absolute;width:11px;height:11px;-webkit-mask:var(--tick) center/contain no-repeat;mask:var(--tick) center/contain no-repeat;background:var(--ink)}
-.grid th.tk::before{left:4px;top:5px}
-.grid thead th[data-c]::after{right:4px;top:5px}
-.grid th.tk::before{display:none}
-.grid th.tk.tb::before,.grid th.tk.to::before,.grid th.tk.tm::before,.grid th.tk.tj::before,body.inp .grid th.tv::before,body.res .grid th.tc::before,body.frm .grid th.tx::before,body.fmt .grid th.tf::before{display:block}
-.grid th.tk.tb,.grid th.tk.to,.grid th.tk.tm,.grid th.tk.tj,body.inp .grid th.tv,body.res .grid th.tc,body.frm .grid th.tx,body.fmt .grid th.tf{color:var(--ink)}
-/* A mark takes the colour of the first kind shown, value before formula before object before format: each rule here outranks the one before. */
-body.fmt .grid th.tf::before{background:var(--fmt)}
-.grid th.tk.tj.tj::before{background:var(--obj)}
-body.frm .grid th.tk.tx::before{background:var(--fx)}
-body.inp .pane.b th.tv::before,body.res .pane.b th.tc::before{background:var(--del-ink)}body.inp .pane.o th.tv::before,body.res .pane.o th.tc::before{background:var(--ins-ink)}
-th.tb::before,thead th.cb::after{background:var(--del-ink)!important}th.to::before,thead th.co::after{background:var(--ins-ink)!important}th.tm::before,thead th.cm::after{background:var(--mov-ink)!important}
-.grid tr.rb td{background:var(--del)}.grid tr.ro td{background:var(--ins)}.grid tr.rm td{background:var(--mov)}
-.grid tr.fold td{color:var(--muted);font-style:italic}
-.grid tr td.void{background:var(--void)}
-.grid .cb{background:var(--del)}.grid .co{background:var(--ins)}.grid .cm{background:var(--mov)}
-body.inp .pane.b td.kv:not(.kc),body.res .pane.b td.kv.kc{background:var(--del);color:var(--del-ink);font-weight:700}
-body.inp .pane.o td.kv:not(.kc),body.res .pane.o td.kv.kc{background:var(--ins);color:var(--ins-ink);font-weight:700}
-td.kf{box-shadow:inset 0 0 0 2px var(--fx)}
-td.km{outline:1px dashed var(--fmt);outline-offset:-3px}
-td.ko{box-shadow:inset 0 0 0 1px var(--obj)}
-td[data-c],th[data-c],tr.fold[data-c]{cursor:pointer}
-.grid thead th[data-c]{color:var(--ink);font-weight:700}
-.grid thead th.cb{color:var(--del-ink)}.grid thead th.co{color:var(--ins-ink)}.grid thead th.cm{color:var(--mov-ink)}
-.grid td[data-c]:hover{filter:brightness(.97)}
-td.hot,th.hot{outline:2px solid var(--ink)!important;outline-offset:-2px}
-body.only .grid tbody tr:not(.x){display:none}
-body.only.fmt .grid tbody tr.y1,body.only.res .grid tbody tr.y2,body.only.inp .grid tbody tr.y4,body.only.frm .grid tbody tr.y8{display:table-row}
-.sheet .warn,.lone{margin:10px 16px;color:var(--muted)}
-.sheet .warn{color:#6e4c00}
-#info{display:none;flex:none;max-height:38vh;overflow:auto;padding:0 0 10px;background:var(--paper);border-top:1px solid #a9a69d}
-body.info #info{display:block}
-#info>*{margin-left:16px;margin-right:16px}
-#info>h3{margin-top:10px;margin-bottom:4px;font-size:13px;font-weight:700}
-#info .empty{color:var(--muted)}
-#info .ch{padding:8px 0 6px}
-#info .ch+.ch{border-top:1px solid var(--rule)}
-#info .ch h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin:0 0 6px;font-size:13px;font-weight:400;line-height:1.5}
-#info .ch h3 .st{color:var(--muted)}
-#info .ch h3 .at{font-weight:700;font-variant-numeric:tabular-nums}
-#info .ch h3 .d{font-weight:700;font-variant-numeric:tabular-nums}
-#info small{flex:none;width:76px;padding-top:1px;color:var(--muted);font-size:11px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#info .ch h3 .d small{width:auto;margin-right:6px}
-#info .one,#info .mt{display:flex;gap:8px;min-width:0;padding:2px 0}
-#info .one{font-size:13px;line-height:1.65}
-#info .pr{display:grid;grid-template-columns:1fr 1fr;margin:0 -16px;font-size:13px;line-height:1.6}
-#info .pr>div{display:flex;gap:8px;min-width:0;padding:2px 16px}
-#info .pr>div+div{border-left:1px solid var(--rule)}
-#info .cx{padding:6px 0 4px;border-top:1px solid var(--rule)}
-#info .cx:first-child{border-top:0}
-#info .tx{min-width:0;white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-#info .pr.diff .b>.tx,#info .pr.diff .b>code{color:var(--del-ink)}#info .pr.diff .o>.tx,#info .pr.diff .o>code{color:var(--ins-ink)}
-#info del,#info ins{text-decoration:none;border-radius:2px;padding:0 1px}
-#info del{background:var(--del);color:var(--del-ink)}#info ins{background:var(--ins);color:var(--ins-ink)}
-#info .one del{text-decoration:line-through;text-decoration-thickness:1px}
-#info .k,table.cl .k{display:inline-block;margin-right:2px;padding:0 6px;border:1px solid var(--line);border-radius:4px;font-size:11px;font-weight:400;color:var(--muted);line-height:1.6}
-#info .k-value{border-color:#a9a69d;color:var(--ink)}#info .k-formula{border-color:#c9bfe6;color:var(--fx)}
-table.cl{border-collapse:collapse;width:calc(100% - 32px);margin-top:4px;margin-bottom:4px;font-size:12px}
-table.cl th,table.cl td{border-bottom:1px solid var(--rule);padding:3px 6px;text-align:left;vertical-align:top}
-table.cl th{width:130px;color:var(--muted);font-weight:400}
-table.cl tr[data-n]{cursor:pointer}
-table.cl tr[data-n]:hover td{background:#f6f5f1}
-code{font:12px ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-all}
-#toc{flex:none;display:flex;align-items:stretch;gap:0;overflow-x:auto;padding:0 8px;background:var(--hd);border-top:1px solid var(--line);font-size:12px}
-#toc a{flex:none;display:flex;align-items:center;gap:8px;max-width:260px;padding:5px 14px 6px;border-right:1px solid var(--line);color:var(--ink);text-decoration:none;cursor:pointer;transition:background-color .15s ease-out}
-#toc a:first-child{border-left:1px solid var(--line)}
-#toc a span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#toc a:hover{background:#f7f6f2}
-#toc a.on{margin-top:-1px;background:var(--paper);font-weight:700;border-top:1px solid var(--paper)}
-#toc a b{font-weight:700;font-variant-numeric:tabular-nums}
-#toc a b i{font-style:normal}
-#toc a b .sb{color:var(--del-ink)}#toc a b .so{color:var(--ins-ink)}
-#toc a.c b{color:var(--muted);font-weight:400}
-#toc .wb{flex:none;align-self:center;margin:0 0 0 12px;color:var(--muted);white-space:nowrap}
-@media (max-width:900px){.bar{grid-template-columns:1fr;grid-template-areas:"title" "tally" "legend" "ctl";gap:4px}.ctl,.legend{justify-content:flex-start}.legend{flex-wrap:wrap;gap:2px 12px}.ctl kbd{display:none}#info small{width:64px}}
-@media (max-width:600px){.panes{flex-direction:column}.pane+.pane{border-left:0;border-top:2px solid var(--line)}.names div{flex:none;padding:4px 10px}.names{flex-direction:column}.names div+div{border-left:0}.tally{flex-wrap:nowrap;overflow-x:auto;gap:0 10px}.pane::before{display:block;position:sticky;left:0;padding:2px 10px;background:var(--ground);font-size:11px;font-weight:700}.pane.b::before{content:"Base";color:var(--del-ink)}.pane.o::before{content:"Other";color:var(--ins-ink)}#info .pr{grid-template-columns:1fr}#info .pr>div+div{border-left:0}#info .pr>div::before{flex:none;font-size:11px;font-weight:700;padding-top:1px}#info .pr .b::before{content:"Base";color:var(--del-ink)}#info .pr .o::before{content:"Other";color:var(--ins-ink)}}
-"#;
+// The report's look and behaviour follow pptdif's report (its DESIGN.md,
+// "The Metro Sign"): a navy sign band, a metro line of sheets, status
+// colours, and a pinned tooltip for the current change.
+const STYLE: &str = include_str!("html/report.css");
+const SCRIPT: &str = include_str!("html/report.js");
 
-const SCRIPT: &str = r#"
-(function(){
-  var body=document.body, data=JSON.parse(document.getElementById('data').textContent);
-  var info=document.getElementById('info'), counter=document.getElementById('at');
-  var sheets=[].slice.call(document.querySelectorAll('section.sheet')), links=[].slice.call(document.querySelectorAll('#toc a'));
-  var current=0, stops=[], at=-1;
-  // Each cell change shows only while its filter is on: formatting (1),
-  // a calculated value (2), a typed value (4), a formula (8). `mask` is
-  // the filters on, as the page's classes number them; `bit` decides as
-  // the report's `filter_of` does.
-  var filters=[[1,'fmt','fmtck'],[2,'res','resck'],[4,'inp','inpck'],[8,'frm','frmck']].map(function(f){ return {bit:f[0],cls:f[1],box:document.getElementById(f[2])}; });
-  var mask=0;
-  filters.forEach(function(f){ if(body.classList.contains(f.cls)) mask|=f.bit; });
-  var fmt=data.sheets.map(function(x){ var set={}; (x.fmt||[]).forEach(function(i){ set[i]=1; }); return set; });
-  function bit(s,i){ var c=data.sheets[s].changes[i]; return fmt[s][i]?1:c.kind==='value'?(c.computed?2:4):c.kind==='formula'?8:0; }
-  function shown(s,i){ if(!data.sheets[s]||!data.sheets[s].changes[i]) return true; var b=bit(s,i); return !b||(mask&b)!==0; }
-  // A row near a change the view shows.
-  function near(tr){ return tr.classList.contains('x')||filters.some(function(f){ return (mask&f.bit)&&tr.classList.contains('y'+f.bit); }); }
-  function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
-  function val(l){ if(!l) return ''; if(l.formula!==undefined) return '='+l.formula; if(l.value!==undefined) return typeof l.value==='string'?l.value:String(l.value); return l.text||''; }
-  function where(l){ if(!l) return '–'; return l.range||l.cell||(l.row!==undefined?'row '+l.row:'')||(l.column?'column '+l.column:'')||''; }
-  // Where a change is on each side, once when the two agree.
-  function span(c){ var b=where(c.base), o=where(c.other); return b===o?b:b+' → '+o; }
-  // Text in the note: a formula as code, anything else in the body face
-  // (Korean set in a monospace face falls back and spaces out).
-  function wrap(html,code){ return code?'<code>'+html+'</code>':'<span class="tx">'+html+'</span>'; }
-  function blank(t){ return t===''||t==null?'–':String(t); }
-  // The two texts as one (`parts` from the comparison: 0 both have it,
-  // 1 only the base, 2 only the other): removed parts struck through,
-  // added parts after them.
-  function merged(b,o,parts){
-    return parts.map(function(p){ return p[0]===2?'<ins>'+esc(o.slice(p[1],p[2]))+'</ins>':p[0]===1?'<del>'+esc(b.slice(p[1],p[2]))+'</del>':esc(b.slice(p[1],p[2])); }).join('');
-  }
-  // One property of a change. Texts that share enough read as one merged
-  // line; otherwise the base's sits on the left, under its grid, and the
-  // other's on the right, each coloured whole when `diff`. `name` is left
-  // out where the change's chip already says it.
-  function pair(name,b,o,diff,parts,code){
-    var label=name?'<small title="'+esc(name)+'">'+esc(name)+'</small>':'';
-    if(parts) return '<div class="one">'+label+wrap(merged(String(b),String(o),parts),code)+'</div>';
-    function half(side,text){ return '<div class="'+side+'">'+(side==='b'?label:'')+wrap(esc(blank(text)),code)+'</div>'; }
-    return '<div class="pr'+(diff?' diff':'')+'">'+half('b',b)+half('o',o)+'</div>';
-  }
-  // A delta with thousands separators, unless that would round it to 0
-  // (floating-point noise such as 5.55e-17 is still a change).
-  function amount(n){ var t=n.toLocaleString('en-US',{maximumFractionDigits:15}); return Number(t.replace(/,/g,''))===0&&n!==0?String(n):t; }
-  function meta(name,html){ return '<div class="mt"><small>'+esc(name)+'</small>'+html+'</div>'; }
-  function isFormula(c){ return !!((c.base&&c.base.formula!==undefined)||(c.other&&c.other.formula!==undefined)); }
-  // A change: one heading line (kind, status, where, the delta), then
-  // what changed.
-  function describe(c,marks,i){
-    var h='<div class="ch"><h3><span class="k k-'+esc(c.kind)+'">'+esc(c.kind)+'</span><span class="st">'+esc(c.status)+'</span><span class="at">'+esc(span(c))+'</span>'+(c.delta!==undefined?'<span class="d"><small>delta</small>'+esc((c.delta>0?'+':'')+amount(c.delta))+'</span>':'')+'</h3>';
-    if(c.kind==='value'||c.kind==='formula'){
-      h+=pair('',val(c.base),val(c.other),true,marks[i],isFormula(c));
-      if(c.expected) h+=meta('expected','<code>='+esc(c.expected)+'</code>');
+/// A plain number change's difference as the report writes it.
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct Dif {
+    /// The other value minus the base, signed, in the other cell's number
+    /// format: `+1,234`, `-0.5%p`.
+    text: String,
+    /// That difference over the base value's magnitude, as a percentage;
+    /// absent when the base value is 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pct: Option<String>,
+}
+
+/// The difference of a value change between two plain numbers, or `None`
+/// for any other change. Both cells must hold a number and neither may
+/// show it as a date, a time, or a duration, whose difference is not an
+/// amount. Numbers stored as text, booleans, errors, and a value that
+/// appears or disappears have none. The difference is the comparison's
+/// own `delta`, so the report and the JSON agree on it.
+fn number_dif(c: &Change, sheets: [&Sheet; 2], formats: [&Formats; 2]) -> Option<Dif> {
+    if c.kind != Kind::Value || c.status != Status::Changed {
+        return None;
     }
-    (c.properties||[]).forEach(function(p,k){ h+=pair(p.name,p.base,p.other,true,marks[i+'.'+k]); });
-    if(!(c.properties||[]).length && c.kind!=='value' && c.kind!=='formula'){ var t=(c.other&&c.other.text)||(c.base&&c.base.text); if(t) h+=meta('content',wrap(esc(t))); }
-    return h+'</div>';
-  }
-  // The selected cell as each grid has it, where that adds to the changes
-  // `cs` described above it: its address when no heading names it, its
-  // formula when no change shows one, and the text it shows when that is
-  // not the changed value (an amount's `(1,234)` for its -1234).
-  function cell(stop,cs){
-    if(!stop||stop.row<0||stop.col<1) return '';
-    var view=sheets[current].view, sides={b:null,o:null};
-    (view.rows[stop.row]||[]).forEach(function(tr){
-      var td=tr.children[stop.col];
-      if(!td||td.classList.contains('void')||tr.classList.contains('fold')) return;
-      var head=tr.closest('table').tHead.rows[0].children[stop.col];
-      sides[tr.closest('.pane').classList.contains('b')?'b':'o']={at:head.textContent+tr.firstChild.textContent,formula:td.tip?td.formula:td.title,text:td.textContent};
-    });
-    function get(side,key){ return sides[side]?blank(sides[side][key]):'–'; }
-    if(!sides.b&&!sides.o) return '';
-    var h='', vf=cs.filter(function(c){ return c.kind==='value'||c.kind==='formula'; });
-    if(!cs.some(function(c){ return where(c.base)===get('b','at')&&where(c.other)===get('o','at'); })) h+=pair('cell',get('b','at'),get('o','at'));
-    // A value change on a formula cell (its result moved) has no formula,
-    // and a change folded over a range has its first cell's.
-    if(((sides.b&&sides.b.formula)||(sides.o&&sides.o.formula))&&!vf.some(function(c){ return isFormula(c)&&blank(val(c.base))===get('b','formula')&&blank(val(c.other))===get('o','formula'); })) h+=pair('formula',get('b','formula'),get('o','formula'),false,null,true);
-    var tb=get('b','text'), to=get('o','text');
-    if((tb!=='–'||to!=='–')&&!vf.some(function(c){ return blank(val(c.base))===tb&&blank(val(c.other))===to; })) h+=pair('shown',tb,to);
-    return h?'<div class="cx">'+h+'</div>':'';
-  }
-  function show(ids,s,stop){
-    var sheet=data.sheets[s]; if(!sheet) return;
-    var more=ids.length-50, marks=sheet.marks||{}, cs=ids.slice(0,50);
-    info.innerHTML=(cs.map(function(i){return describe(sheet.changes[i],marks,i)}).join('') || '<p class="empty">No changes here.</p>')+cell(stop,cs.map(function(i){return sheet.changes[i]}))+(more>0?'<p>… and '+more+' more changes here.</p>':'');
-    if(!body.classList.contains('info')) document.getElementById('infobtn').click();
-  }
-  function line(c,i){ return '<tr data-n="'+i+'"><td><span class="k">'+esc(c.kind)+'</span>'+esc(c.status)+'</td><td>'+esc(span(c))+'</td></tr>'; }
-  function objects(s){
-    // Every change the grid does not mark (objects, formatting on rows with
-    // no values, changes too large to mark) is listed here.
-    var sheet=data.sheets[s], sec=sheets[s], all=sec&&sec.querySelector('[data-nogrid]'), rest=[], marked=sec?load(sec,s).marked:{};
-    (sheet?sheet.changes:[]).forEach(function(c,i){ if((all||!marked[i])&&shown(s,i)) rest.push(i); });
-    var h='';
-    if(rest.length) h+='<h3>'+(all?'Changes on this sheet':'Changes not marked in the grid')+'</h3><table class="cl">'+rest.map(function(i){return line(sheet.changes[i],i)}).join('')+'</table>';
-    if(data.objects.length) h+='<h3>Workbook</h3><table class="cl">'+data.objects.map(function(c){
-      var detail=(c.properties||[]).map(function(p){return p.name+': '+p.base+' → '+p.other}).join('; ')||val(c.other)||val(c.base);
-      return '<tr><td><span class="k">'+esc(c.kind)+'</span>'+esc(c.status)+'</td><td>'+esc(c.id)+'</td><td>'+esc(detail)+'</td></tr>'}).join('')+'</table>';
-    return h;
-  }
-  // A sheet's content waits in a <template> until the sheet is first
-  // opened; its grids are then read once into `sec.view`:
-  // - stops: every place a change shows, on either side (column headers,
-  //   row headers, cells), top to bottom, left to right. A place on both
-  //   sides is one stop (the other side's element); a change only on the
-  //   base side (a removed comment) still gets a stop.
-  // - index: 'row:col' → its stop; rows: row → its <tr> in each pane;
-  //   heads: each pane's header row; marked: the changes the grid marks.
-  // Only the changes shown count, so a sheet has one view for each set of
-  // filters; `sec.view` is the one in use.
-  function load(sec,s){
-    sec.views=sec.views||{};
-    var mode=mask;
-    if(sec.views[mode]) return sec.view=sec.views[mode];
-    var t=sec.firstElementChild;
-    if(t&&t.tagName==='TEMPLATE'){ sec.appendChild(t.content); sec.removeChild(t); }
-    var view=sec.view=sec.views[mode]={stops:[],index:{},rows:{},heads:[],marked:{}}, seen={};
-    function add(el,owner,row,col){
-      var ids=owner.getAttribute('data-c').split(' ').filter(function(i){ return shown(s,Number(i)); });
-      if(!ids.length) return;
-      ids.forEach(function(i){ view.marked[i]=1; });
-      var k=row+':'+col; if(seen[k]) return; seen[k]=1; view.stops.push({el:el,row:row,col:col});
-    }
-    ['.pane.o','.pane.b'].forEach(function(p){
-      var pane=sec.querySelector(p); if(!pane) return;
-      var head=pane.querySelector('thead tr'); view.heads.push(head);
-      [].forEach.call(head.children,function(th,col){ if(th.hasAttribute('data-c')) add(th,th,-1,col); });
-      [].forEach.call(pane.querySelectorAll('tbody tr'),function(tr){
-        var i=Number(tr.getAttribute('data-i'));
-        (view.rows[i]=view.rows[i]||[]).push(tr);
-        if(tr.hasAttribute('data-c')) add(tr.firstChild,tr,i,0);
-        // Only a changed row has marked cells.
-        if(tr.classList.contains('chg')) [].forEach.call(tr.children,function(td,col){ if(td.hasAttribute('data-c')) add(td,td,i,col); });
-      });
-    });
-    view.stops.sort(function(a,b){ return a.row-b.row||a.col-b.col; });
-    view.stops.forEach(function(st,k){ view.index[st.row+':'+st.col]=k; });
-    return view;
-  }
-  function open(s){
-    current=s;
-    sheets.forEach(function(x,i){x.classList.toggle('on',i===s)});
-    links.forEach(function(a,i){ a.classList.toggle('on',i===s); if(i===s) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); });
-    // With many sheets the tab strip scrolls; keep the open sheet's tab in view.
-    if(links[s]) links[s].scrollIntoView({block:'nearest',inline:'nearest'});
-    var sec=sheets[s];
-    stops=sec?load(sec,s).stops:[];
-    hot(null);
-    at=-1; counter.textContent=stops.length?stops.length+(stops.length===1?' mark':' marks'):'No marks in the grid';
-    info.innerHTML=objects(s)||'';
-    var o=sec&&sec.querySelector('.pane.o'), b=sec&&sec.querySelector('.pane.b');
-    if(o&&b&&!o.linked){ o.linked=true; follow(o,b); follow(b,o); }
-  }
-  function follow(src,dst){
-    src.addEventListener('scroll',function(){
-      var echo=src.echo; src.echo=null;
-      if(echo&&echo[0]===src.scrollTop&&echo[1]===src.scrollLeft) return;
-      if(dst.scrollTop!==src.scrollTop||dst.scrollLeft!==src.scrollLeft){ dst.scrollTop=src.scrollTop; dst.scrollLeft=src.scrollLeft; dst.echo=[dst.scrollTop,dst.scrollLeft]; }
-    },{passive:true});
-  }
-  var lit=[];
-  function hot(stop){
-    lit.forEach(function(x){x.classList.remove('hot')}); lit=[];
-    if(!stop) return;
-    var view=sheets[current].view;
-    (stop.row<0?view.heads:view.rows[stop.row]||[]).forEach(function(tr){ var c=tr.children[stop.col]; if(c){ c.classList.add('hot'); lit.push(c); } });
-  }
-  function ids(el){ return (el.getAttribute('data-c')||(el.parentNode&&el.parentNode.getAttribute('data-c'))||'').split(' ').filter(Boolean).map(Number).filter(function(i){ return shown(current,i); }); }
-  function select(k){
-    if(!stops.length) return;
-    at=(k+stops.length)%stops.length;
-    var stop=stops[at], el=stop.el, pane=el.closest('.pane');
-    var tr=el.closest('tr');
-    if(stop.row>=0&&body.classList.contains('only')&&!near(tr)) document.getElementById('only').click();
-    var r=el.getBoundingClientRect(), p=pane.getBoundingClientRect();
-    if(stop.row>=0) pane.scrollTop+=r.top-p.top-pane.clientHeight/3;
-    if(r.left<p.left||r.right>p.right) pane.scrollLeft+=r.left-p.left-pane.clientWidth/3;
-    hot(stop);
-    counter.textContent=(at+1)+' of '+stops.length;
-    show(ids(el),current,stop);
-  }
-  // Next or previous mark (`d` is 1 or -1). Past the sheet's last mark, or
-  // before its first, the next sheet with changes in that direction opens
-  // at its first mark (last going back). A sheet whose changes the grid
-  // does not mark opens with nothing selected and its list showing; with
-  // no other changed sheet the marks wrap around this one.
-  // A tab's `data-t`: 0 the same, 1 changed whatever the filters, 2
-  // changed in a view that shows one of its changes.
-  function count(s){ var n=0, cs=data.sheets[s]?data.sheets[s].changes:[]; for(var i=0;i<cs.length;i++) if(shown(s,i)) n++; return n; }
-  function changed(s){ var t=links[s].getAttribute('data-t'); return t==='1'||(t==='2'&&count(s)>0); }
-  // The tabs' counts and the sheets changed, for the view.
-  var nsheets=document.getElementById('nsheets');
-  function tally(){
-    var n=Number(nsheets.getAttribute('data-n'));
-    links.forEach(function(a,s){
-      var on=changed(s), i=a.querySelector('i.n');
-      a.classList.toggle('c',!on);
-      if(i) i.textContent=count(s);
-      if(!on&&a.getAttribute('data-t')==='2') n--;
-    });
-    nsheets.textContent=n+(n===1?' sheet changed':' sheets changed'); nsheets.hidden=n===0;
-  }
-  function step(d){
-    var k=at<0?(d>0?0:-1):at+d;
-    if(k>=0&&k<stops.length) return select(k);
-    for(var j=1;j<=links.length;j++){
-      var s=((current+d*j)%links.length+links.length)%links.length;
-      if(!changed(s)) continue;
-      open(s);
-      if(stops.length) select(d>0?0:stops.length-1);
-      return;
-    }
-  }
-  // The first mark of the next changed sheet in direction `d` (Shift+N,
-  // Shift+P), skipping the rest of this one's marks: going back too, the
-  // previous sheet opens at its first mark. With no other changed sheet,
-  // this one's first mark.
-  function stepSheet(d){
-    for(var j=1;j<=links.length;j++){
-      var s=((current+d*j)%links.length+links.length)%links.length;
-      if(!changed(s)) continue;
-      open(s);
-      if(stops.length) select(0);
-      return;
-    }
-  }
-  document.getElementById('next').onclick=function(){step(1)};
-  document.getElementById('prev').onclick=function(){step(-1)};
-  function toggle(button,cls,invert){
-    button.onclick=function(){ var on=body.classList.toggle(cls); button.setAttribute('aria-pressed',String(invert?!on:on)); };
-    button.setAttribute('aria-pressed',String(invert?!body.classList.contains(cls):body.classList.contains(cls)));
-  }
-  toggle(document.getElementById('infobtn'),'info',false);
-  document.getElementById('only').onchange=function(e){ body.classList.toggle('only',e.target.checked); };
-  filters.forEach(function(f){
-    f.box.checked=(mask&f.bit)!==0;
-    f.box.onchange=function(){
-      mask=f.box.checked?mask|f.bit:mask&~f.bit;
-      body.classList.toggle(f.cls,f.box.checked);
-      tally();
-      // Keep the selected place when the other view has a stop there too.
-      var was=at>=0?stops[at]:null;
-      open(current);
-      var k=was?sheets[current].view.index[was.row+':'+was.col]:undefined;
-      if(k!==undefined) select(k);
+    let delta = c.delta.filter(|d| d.is_finite() && *d != 0.0)?;
+    let number = |side: usize, loc: Option<&Location>| {
+        let (row, col) = crate::cellref::parse_cell(&loc?.cell()?)?;
+        let cell = cell_value(sheets[side], row, col)?;
+        let Value::Number(n) = &cell.value else { return None };
+        (!formats[side].get(cell.style).is_time()).then_some((*n, cell.style))
     };
-  });
-  links.forEach(function(a,i){ a.onclick=function(e){e.preventDefault(); open(i);}; });
-  document.addEventListener('click',function(e){
-    var el=e.target.closest('td[data-c], th[data-c], tr[data-c] th.rn');
-    var fold=!el&&e.target.closest('tr.fold[data-c]'); if(fold) el=fold.firstChild;
-    if(el&&el.closest('section.sheet')){
-      var tr=el.parentNode, row=tr.parentNode.tagName==='THEAD'?-1:Number(tr.getAttribute('data-i'));
-      var k=sheets[current].view.index[row+':'+[].indexOf.call(tr.children,el)];
-      if(k!==undefined) select(k); else if(ids(el).length) show(ids(el),current);
-      return;
+    let (base, _) = number(0, c.base.as_ref())?;
+    let (_, style) = number(1, c.other.as_ref())?;
+    let mut text = formats[1].shown(style, &Value::Number(delta.abs()));
+    // A difference the format rounds away (0.004 under `#,##0`) or hides
+    // (`;;;`) is written in General, so that a change never reads as none.
+    if !text.bytes().any(|b| matches!(b, b'1'..=b'9')) {
+        text = crate::numfmt::general(delta.abs());
     }
-    var row=e.target.closest('#info tr[data-n]');
-    if(row) show([Number(row.getAttribute('data-n'))],current);
-  });
-  // A cell too narrow for its text shows all of it as a tooltip, above
-  // its formula. A title written in the file is the cell's formula; `tip`
-  // marks one set here, and `formula` keeps what the file had.
-  document.addEventListener('mouseover',function(e){
-    var td=e.target;
-    if(td.tagName!=='TD'||td.tip||!td.closest('.grid')||td.scrollWidth<=td.clientWidth) return;
-    td.tip=1; td.formula=td.title; td.title=td.textContent+(td.formula?'\n'+td.formula:'');
-  });
-  // The letter typed, or with a Korean input method on (which reports N
-  // as ㅜ or Process) the key's place on the keyboard. A focused checkbox
-  // (a filter, once clicked) takes no text, so it keeps the shortcuts.
-  function letter(e){ return /^[a-z]$/i.test(e.key)?e.key.toLowerCase():/^Key[A-Z]$/.test(e.code||'')?e.code.slice(3).toLowerCase():''; }
-  function typing(t){ return t.isContentEditable||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||(t.tagName==='INPUT'&&t.type!=='checkbox'); }
-  document.addEventListener('keydown',function(e){
-    if(typing(e.target)||e.ctrlKey||e.metaKey||e.altKey) return;
-    var k=letter(e);
-    // Shift is read from the event, so Caps Lock does not change the step.
-    var go=e.shiftKey?stepSheet:step;
-    if(k==='n'||k==='j') go(1);
-    else if(k==='p'||k==='k') go(-1);
-    else if(k==='i') document.getElementById('infobtn').click();
-    else{ var f={f:1,c:2,v:4,x:8}[k]; if(f) filters.forEach(function(x){ if(x.bit===f) x.box.click(); }); }
-  });
-  tally();
-  var first=links.findIndex(function(a,s){ return changed(s); });
-  open(first<0?0:first);
-})();
-"#;
+    // A difference between two percentages is in percentage points.
+    if text.ends_with('%') {
+        text.push('p');
+    }
+    let sign = if delta > 0.0 { '+' } else { '-' };
+    Some(Dif { text: format!("{sign}{text}"), pct: (base != 0.0).then(|| percent(delta / base.abs() * 100.0)) })
+}
+
+/// A signed percentage with thousands separators: one decimal place, or
+/// two significant digits below 0.1 so a small change never reads as 0.
+fn percent(p: f64) -> String {
+    let size = p.abs();
+    let mut places = 1usize;
+    if size < 0.1 {
+        let mut scale = 100.0;
+        while size * scale < 10.0 && places < 20 {
+            scale *= 10.0;
+            places += 1;
+        }
+        places += 1;
+    }
+    let digits = format!("{size:.places$}");
+    let (int, frac) = digits.split_once('.').unwrap_or((&digits, ""));
+    let mut grouped = String::new();
+    for (k, ch) in int.chars().enumerate() {
+        if k > 0 && (int.len() - k) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(ch);
+    }
+    format!("{}{grouped}.{frac}%", if p < 0.0 { '-' } else { '+' })
+}
+
+/// A sheet's place on the metro line: its station's class and its status
+/// word.
+fn station(sheet: &SheetComparison) -> (&'static str, &'static str) {
+    match sheet.status {
+        Status::Same => ("same", "같음"),
+        Status::OnlyBase => ("removed", "삭제"),
+        Status::OnlyOther => ("added", "추가"),
+        Status::Moved => ("moved", "이동"),
+        Status::Changed if sheet.moved && !sheet.renamed && sheet.changes.is_empty() => ("moved", "이동"),
+        Status::Changed => ("changed", "변경"),
+    }
+}
 
 /// The report for a comparison of `base` and `other`: every sheet and
 /// change in `cmp` (the caller chooses its filters; a limit would hide
 /// changes from the report).
 ///
-/// `warnings` are the comparison's, shown under the header: a reader of the
+/// `warnings` are the comparison's, shown in the header: a reader of the
 /// report has no envelope to find them in.
 ///
 /// Every cell change sits behind one of four filters: typed values and
@@ -1048,11 +709,12 @@ pub fn render_html(
     show_formats: bool,
 ) -> String {
     let mut out = String::with_capacity(1 << 16);
-    let title = format!("{} ↔ {}", cmp.base.file, cmp.other.file);
+    let files = [cmp.base.file.as_str(), cmp.other.file.as_str()];
     let _ = write!(
         out,
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>xldif — {}</title><style>{STYLE}</style></head><body class=\"only inp frm{}\">",
-        esc(&title),
+        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{} → {}</title><style>{STYLE}</style></head><body class=\"only inp frm{}\">",
+        esc(files[0]),
+        esc(files[1]),
         if show_formats { " fmt" } else { "" }
     );
     // The report opens on the edits themselves: typed values and formulas,
@@ -1061,12 +723,12 @@ pub fn render_html(
     let s = &cmp.summary;
     let _ = write!(
         out,
-        "<header class=\"bar\"><h1><span class=\"fb\">{}</span><span class=\"vs\">vs</span><span class=\"fo2\">{}</span></h1><p class=\"tally\">",
-        esc(&cmp.base.file),
-        esc(&cmp.other.file)
+        "<header><div class=\"files\"><span class=\"file\">{}</span><span class=\"arrow\">→</span><span class=\"file\">{}</span></div><div class=\"counts\">",
+        esc(files[0]),
+        esc(files[1])
     );
     // A changed sheet whose changes a view hides all of is the same in
-    // that view (`data-t="2"` on its tab; the script counts them again
+    // that view (`data-t="2"` on its station; the script counts them again
     // when the filters change). One renamed or moved, or whose other
     // changes the listing left out, is not (`1`), nor a sheet only in one
     // workbook; one the same throughout is `0`.
@@ -1079,153 +741,174 @@ pub fn render_html(
     };
     let hidden_in =
         |sheet: &SheetComparison, view: u8| hideable(sheet) && sheet.changes.iter().all(|c| !shows(filter_of(c), view));
-    // `label` is "one|many"; `class` the filter that shows the count.
-    let label = |n: usize, label: &str| {
-        let (one, many) = label.split_once('|').unwrap_or((label, label));
-        format!("{n} {}", if n == 1 { one } else { many })
-    };
-    let count = |n: usize, text: &str, class: &str| match (n, class) {
-        (0, _) => String::new(),
-        (_, "") => format!("<span>{}</span>", label(n, text)),
-        _ => format!("<span class=\"{class}\">{}</span>", label(n, text)),
-    };
     let sheets_now = s.sheets_changed - cmp.sheets.iter().filter(|x| hidden_in(x, initial)).count();
     let _ = write!(
         out,
-        "<span id=\"nsheets\" data-n=\"{}\"{}>{}</span>",
+        "<span class=\"count changed\" id=\"nsheets\" data-n=\"{}\"{}><b>{sheets_now}</b> 시트 변경</span>",
         s.sheets_changed,
         if sheets_now == 0 { " hidden" } else { "" },
-        label(sheets_now, "sheet changed|sheets changed")
     );
+    // Each count: its station class, its words, and the filter that shows
+    // it (empty when it always shows).
     let tally = [
-        (s.rows_only_other, "row added|rows added", ""),
-        (s.rows_only_base, "row removed|rows removed", ""),
-        (s.rows_moved, "row moved|rows moved", ""),
-        (s.columns_only_other + s.columns_only_base, "column added or removed|columns added or removed", ""),
-        (s.value_input, "input value|input values", "f4"),
-        (s.value_computed, "calculated value|calculated values", "f2"),
-        (s.formula, "formula|formulas", "f8"),
-        (s.objects, "object|objects", ""),
-        (s.format, "format|formats", "f1"),
+        (s.rows_only_other, "added", "행 추가", ""),
+        (s.rows_only_base, "removed", "행 삭제", ""),
+        (s.rows_moved, "moved", "행 이동", ""),
+        (s.columns_only_other, "added", "열 추가", ""),
+        (s.columns_only_base, "removed", "열 삭제", ""),
+        (s.columns_moved, "moved", "열 이동", ""),
+        (s.value_input, "changed", "입력값", " f4"),
+        (s.value_computed, "changed", "계산값", " f2"),
+        (s.formula, "changed", "수식", " f8"),
+        (s.objects, "changed", "개체", ""),
+        (s.format, "changed", "서식", " f1"),
     ];
-    for (n, text, class) in tally {
-        out.push_str(&count(n, text, class));
+    for (n, station, text, class) in tally {
+        if n > 0 {
+            let _ = write!(out, "<span class=\"count {station}{class}\"><b>{n}</b> {text}</span>");
+        }
     }
-    // Every control is a plain button or checkbox named for its action;
-    // the key that does the same sits beside it. The filters share one
-    // box, one per kind of cell change: a typed value, a value a formula
-    // recalculated, a formula, formatting.
-    out.push_str("</p><div class=\"ctl\"><div class=\"nav\"><button id=\"prev\" title=\"Previous change (P or K); Shift+P goes to the previous changed sheet\">Previous<kbd>P</kbd></button><span id=\"at\" aria-live=\"polite\"></span><button id=\"next\" class=\"primary\" title=\"Next change (N or J); Shift+N goes to the next changed sheet\">Next<kbd>N</kbd></button></div><label class=\"check\"><input type=\"checkbox\" id=\"only\" checked> Changes only</label><div class=\"show\" role=\"group\" aria-labelledby=\"showl\"><span id=\"showl\">Show</span>");
+    // The ride through the changes, then the toggles: which rows show,
+    // and one checkbox per kind of cell change (a typed value, a value a
+    // formula recalculated, a formula, formatting), each with its key.
+    out.push_str("</div><div class=\"ride\"><button type=\"button\" id=\"prev\" title=\"이전 변경 (P), Shift+P는 이전 변경 시트\">이전</button><output id=\"pos\" aria-live=\"polite\"></output><button type=\"button\" id=\"next\" title=\"다음 변경 (N), Shift+N은 다음 변경 시트\">다음</button></div><div class=\"toggles\"><label><input type=\"checkbox\" id=\"only\" checked> 변경된 행만</label></div><div class=\"filters\" role=\"group\" aria-label=\"표시할 변경\">");
     let boxes = [
-        ("inpck", INPUTS, "Show or hide changed values typed into cells, not filled by a formula (V)", 'V'),
-        (
-            "resck",
-            RESULTS,
-            "Show or hide changed values in cells a formula fills: results recalculated after an edit (C)",
-            'C',
-        ),
-        ("frmck", FORMULAS, "Show or hide formula changes (X)", 'X'),
-        ("fmtck", FORMATS, "Show or hide formatting changes (F)", 'F'),
+        ("inpck", INPUTS, "셀에 직접 입력한 값의 변경 (V)", 'V'),
+        ("resck", RESULTS, "수식이 다시 계산한 값의 변경 (C)", 'C'),
+        ("frmck", FORMULAS, "수식의 변경 (X)", 'X'),
+        ("fmtck", FORMATS, "서식의 변경 (F)", 'F'),
     ];
     for (id, bit, title, key) in boxes {
         let _ = write!(
             out,
             "<label title=\"{title}\"><input type=\"checkbox\" id=\"{id}\"{}> {}<kbd>{key}</kbd></label>",
             if initial & bit != 0 { " checked" } else { "" },
-            filter_name(bit).1
+            filter_name(bit)
         );
     }
-    out.push_str("</div><button id=\"infobtn\" title=\"Show or hide the details of the selected change (I)\">Details<kbd>I</kbd></button></div>");
-    out.push_str("<div class=\"legend\"><span class=\"lb\">Base, removed</span><span class=\"lo\">Other, added</span><span class=\"lm\">Moved</span><span class=\"lf\">Formula</span><span class=\"lj\" title=\"Comments, validation, conditional formatting, links, and other objects\">Object</span><span class=\"lt\">Format</span></div></header>");
-
+    out.push_str("</div>");
     if !warnings.is_empty() {
-        out.push_str("<div class=\"warn\">");
+        out.push_str("<div class=\"warns\">");
         for w in warnings {
-            let _ = write!(out, "<p><b>{}</b> {}</p>", esc(w.code), esc(&w.message));
+            let _ = write!(out, "<p class=\"warn\"><b>{}</b> {}</p>", esc(w.code), esc(&w.message));
         }
         out.push_str("</div>");
     }
+    out.push_str("</header><main><div class=\"side\"><nav aria-label=\"시트\">");
 
-    out.push_str("<div class=\"work\">");
-    let _ = write!(
-        out,
-        "<div class=\"names\"><div class=\"b\"><small>Base</small>{}</div><div class=\"o\"><small>Other</small>{}</div></div>",
-        esc(&cmp.base.file),
-        esc(&cmp.other.file)
-    );
-    let find = |book: &'_ Workbook, name: &Option<String>| -> Option<usize> {
-        name.as_ref().and_then(|n| book.sheets.iter().position(|s| &s.name == n))
-    };
-    let (fb, fo) = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
-    for (i, sheet) in cmp.sheets.iter().enumerate() {
-        let b = find(base, &sheet.base).map(|k| &base.sheets[k]);
-        let o = find(other, &sheet.other).map(|k| &other.sheets[k]);
-        render_sheet(&mut out, sheet, b, o, [&fb, &fo], i);
-    }
-    out.push_str("<div id=\"info\"></div></div>");
-    // Sheet tabs along the bottom edge, as in Excel.
-    out.push_str("<nav id=\"toc\" aria-label=\"Sheets\">");
-    for sheet in &cmp.sheets {
-        let name = match (&sheet.base, &sheet.other) {
-            (Some(b), Some(o)) if b != o => format!("{b} → {o}"),
-            (Some(n), _) | (None, Some(n)) => n.clone(),
-            _ => String::new(),
-        };
-        // `n`: how many changes the view shows, which the script keeps
-        // up to date.
-        let count = match sheet.status {
-            Status::OnlyBase => "<i class=\"sb\">removed</i>".to_owned(),
-            Status::OnlyOther => "<i class=\"so\">added</i>".to_owned(),
-            _ => {
-                format!("<i class=\"n\">{}</i>", sheet.changes.iter().filter(|c| shows(filter_of(c), initial)).count())
-            }
-        };
-        let kind = if sheet.status == Status::Same {
-            0
-        } else if hideable(sheet) {
-            2
-        } else {
-            1
-        };
-        // `c`: nothing to show in the view.
-        let clean = if kind == 0 || hidden_in(sheet, initial) { " class=\"c\"" } else { "" };
-        // A long name is cut short on its tab; the title holds all of it.
-        let _ = write!(
-            out,
-            "<a href=\"#\"{clean} data-t=\"{kind}\" title=\"{0}\"><span>{0}</span><b>{count}</b></a>",
-            esc(&name)
-        );
+    // The metro line: a station per sheet, runs of unchanged sheets folded
+    // into one dashed segment, and the workbook's own changes last.
+    let mut k = 0;
+    while k < cmp.sheets.len() {
+        let run = cmp.sheets[k..].iter().take_while(|x| x.status == Status::Same).count();
+        if run >= 2 {
+            let _ = write!(
+                out,
+                "<details class=\"run\"><summary><span class=\"t\">같은 시트 {run}개</span><span class=\"n\">{}–{}</span></summary>",
+                k + 1,
+                k + run
+            );
+        }
+        for (i, sheet) in cmp.sheets.iter().enumerate().skip(k).take(run.max(1)) {
+            let name = sheet_name(sheet);
+            let (class, _) = station(sheet);
+            let kind = if sheet.status == Status::Same {
+                0
+            } else if hideable(sheet) {
+                2
+            } else {
+                1
+            };
+            // `c`: nothing to show in the view. `n`: how many changes the
+            // view shows, which the script keeps up to date.
+            let clean = if kind == 0 || hidden_in(sheet, initial) { " c" } else { "" };
+            let count = if matches!(sheet.status, Status::OnlyBase | Status::OnlyOther) {
+                String::new()
+            } else {
+                let n = sheet.changes.iter().filter(|c| shows(filter_of(c), initial)).count();
+                format!("<span class=\"n\">{}</span>", if n == 0 { String::new() } else { n.to_string() })
+            };
+            let _ = write!(
+                out,
+                "<a href=\"#\" class=\"{class}{clean}\" data-t=\"{kind}\" title=\"{0}\"><span class=\"no\">{1}</span><span class=\"t\">{0}</span>{count}</a>",
+                esc(&name),
+                i + 1
+            );
+        }
+        if run >= 2 {
+            out.push_str("</details>");
+        }
+        k += run.max(1);
     }
     if !cmp.objects.is_empty() {
         let _ = write!(
             out,
-            "<p class=\"wb\">{} workbook {}, in the details</p>",
-            cmp.objects.len(),
-            if cmp.objects.len() == 1 { "change" } else { "changes" }
+            "<a href=\"#\" class=\"changed wb\" data-t=\"1\" title=\"통합 문서\"><span class=\"no\">·</span><span class=\"t\">통합 문서</span><span class=\"n\">{}</span></a>",
+            cmp.objects.len()
         );
     }
-    out.push_str("</nav>");
-    let mut marker = Marker::new();
-    let data = Data {
-        sheets: cmp
-            .sheets
-            .iter()
-            .map(|s| SheetData {
-                changes: &s.changes,
-                marks: text_marks(&s.changes, &mut marker),
-                fmt: s.changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
-            })
-            .collect(),
-        objects: &cmp.objects,
+    out.push_str("</nav><div class=\"keys\" role=\"group\" aria-label=\"단축키\"><dl><dt><kbd>N</kbd></dt><dd>다음 변경</dd><dt><kbd>P</kbd></dt><dd>이전 변경</dd><dt><kbd>Shift</kbd> + <kbd>N</kbd></dt><dd>다음 변경 시트</dd><dt><kbd>Shift</kbd> + <kbd>P</kbd></dt><dd>이전 변경 시트</dd><dt><kbd>V</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>F</kbd></dt><dd>입력값, 계산값, 수식, 서식 표시</dd><dt><kbd>Esc</kbd></dt><dd>설명 닫기</dd></dl></div></div><div id=\"work\">");
+
+    let find = |book: &'_ Workbook, name: &Option<String>| -> Option<usize> {
+        name.as_ref().and_then(|n| book.sheets.iter().position(|s| &s.name == n))
     };
+    let (fb, fo) = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
+    let mut marker = Marker::new();
+    let mut sheet_data = Vec::with_capacity(cmp.sheets.len());
+    for (i, sheet) in cmp.sheets.iter().enumerate() {
+        let b = find(base, &sheet.base).map(|k| &base.sheets[k]);
+        let o = find(other, &sheet.other).map(|k| &other.sheets[k]);
+        let (class, word) = station(sheet);
+        let _ = write!(
+            out,
+            "<section class=\"sheet {class}\" data-s=\"{i}\"><h2><span class=\"no\">{}</span> <span class=\"name\">{}</span> <span class=\"status\">{word}</span></h2>",
+            i + 1,
+            esc(&sheet_name(sheet))
+        );
+        render_sheet(&mut out, sheet, b, o, [&fb, &fo], files);
+        out.push_str("<ul class=\"off\" hidden></ul></section>");
+        let dif = match (b, o) {
+            (Some(b), Some(o)) => sheet
+                .changes
+                .iter()
+                .enumerate()
+                .filter_map(|(k, c)| Some((k, number_dif(c, [b, o], [&fb, &fo])?)))
+                .collect(),
+            _ => BTreeMap::new(),
+        };
+        sheet_data.push(SheetData {
+            changes: &sheet.changes,
+            marks: text_marks(&sheet.changes, &mut marker),
+            fmt: sheet.changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
+            dif,
+        });
+    }
+    if !cmp.objects.is_empty() {
+        let _ = write!(
+            out,
+            "<section class=\"sheet changed wb\" data-s=\"{}\"><h2><span class=\"no\">·</span> <span class=\"name\">통합 문서</span> <span class=\"status\">변경</span></h2><ul class=\"off\" hidden></ul></section>",
+            cmp.sheets.len()
+        );
+    }
+    out.push_str("</div></main><div id=\"tip\" role=\"tooltip\" hidden></div><div id=\"desc\" hidden></div>");
+    let data = Data { sheets: sheet_data, objects: &cmp.objects };
     let _ = write!(out, "<script type=\"application/json\" id=\"data\">{}</script>", json_for_script(&data));
     let _ = write!(out, "<script>{SCRIPT}</script></body></html>");
     out
 }
 
+/// A sheet's name, both of them when it was renamed.
+fn sheet_name(sheet: &SheetComparison) -> String {
+    match (&sheet.base, &sheet.other) {
+        (Some(b), Some(o)) if b != o => format!("{b} → {o}"),
+        (Some(n), _) | (None, Some(n)) => n.clone(),
+        _ => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Slot, slots, text_marks};
+    use super::{Slot, percent, slots, text_marks};
     use crate::diff::{Axis, Change, Kind, Property, Status};
     use crate::textdiff::{Marker, Part};
 
@@ -1296,5 +979,15 @@ mod tests {
                 s(Some(5), Some(5), Status::Same),
             ]
         );
+    }
+
+    #[test]
+    fn a_percentage_keeps_two_significant_digits_below_a_tenth() {
+        assert_eq!(percent(5.297), "+5.3%");
+        assert_eq!(percent(-0.04), "-0.040%");
+        assert_eq!(percent(0.000_4), "+0.00040%");
+        assert_eq!(percent(0.099_9), "+0.100%");
+        assert_eq!(percent(12_345.67), "+12,345.7%");
+        assert_eq!(percent(-100.0), "-100.0%");
     }
 }

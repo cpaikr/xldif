@@ -251,6 +251,12 @@ impl Format {
         self.numeric.first().is_some_and(|s| s.date && !s.elapsed)
     }
 
+    /// Whether a number shows as a date, a time, or an elapsed duration
+    /// (`[h]:mm`): a point or span of time rather than an amount.
+    pub fn is_time(&self) -> bool {
+        self.numeric.first().is_some_and(|s| s.date)
+    }
+
     /// Whether this format changes how `v` reads compared with General.
     pub fn shapes(&self, v: &Value) -> bool {
         match v {
@@ -798,7 +804,7 @@ impl Decimal {
 
 /// A number in the General format: up to 11 characters, switching to
 /// scientific notation for large and very small magnitudes.
-fn general(v: f64) -> String {
+pub(crate) fn general(v: f64) -> String {
     if v == 0.0 {
         return "0".to_owned();
     }
