@@ -52,6 +52,9 @@ Status:
 - v0.2.0 (2026-12-14) is the second release: `upgrade`, the size-based
   Excel conversion time limit and `excel_timeout`, `cells` across every
   sheet, and `compare --summary` with per-sheet counts and a shared limit.
+- v0.3.0 (2026-12-17) is the third release: the HTML report in pptdif's
+  design with Korean labels, and the difference and rate of a change
+  between two plain numbers.
 
 ## Decisions
 
