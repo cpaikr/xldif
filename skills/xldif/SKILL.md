@@ -89,4 +89,4 @@ A comparison is complete when the user has the changes that matter for their
 question, each with its sheet and cells, base and other values (and
 `expected` for formula rewrites), the warnings that affect trust in the
 values, and the full path of the HTML report unless the user declined one.
-Tell them it opens in a browser and that N and P step through the changes.
+Tell them it opens in a browser and that J and K step through the changes.

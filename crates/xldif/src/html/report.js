@@ -409,8 +409,8 @@
       return;
     }
   }
-  // The first mark of the next changed sheet in direction `d` (Shift+N,
-  // Shift+P), skipping the rest of this one's marks: going back too, the
+  // The first mark of the next changed sheet in direction `d` (Shift+J,
+  // Shift+K), skipping the rest of this one's marks: going back too, the
   // previous sheet opens at its first mark. With no other changed sheet,
   // this one's first mark.
   function stepSheet(d) {
@@ -493,8 +493,8 @@
   });
   window.addEventListener('resize', function () { if (pinned && !tip.hidden) place(pinned); });
 
-  // The letter typed, or with a Korean input method on (which reports N
-  // as ㅜ or Process) the key's place on the keyboard. A focused checkbox
+  // The letter typed, or with a Korean input method on (which reports J
+  // as ㅓ or Process) the key's place on the keyboard. A focused checkbox
   // (a filter, once clicked) takes no text, so it keeps the shortcuts.
   function letter(e) { return /^[a-z]$/i.test(e.key) ? e.key.toLowerCase() : /^Key[A-Z]$/.test(e.code || '') ? e.code.slice(3).toLowerCase() : ''; }
   function typing(t) { return t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'checkbox'); }
@@ -504,8 +504,8 @@
     var k = letter(e);
     // Shift is read from the event, so Caps Lock does not change the step.
     var go = e.shiftKey ? stepSheet : step;
-    if (k === 'n' || k === 'j') go(1);
-    else if (k === 'p' || k === 'k') go(-1);
+    if (k === 'j') go(1);
+    else if (k === 'k') go(-1);
     else { var f = { f: 1, c: 2, v: 4, x: 8 }[k]; if (f) filters.forEach(function (x) { if (x.bit === f) x.box.click(); }); else return; }
     e.preventDefault();
   });
