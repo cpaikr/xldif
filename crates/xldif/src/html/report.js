@@ -589,17 +589,25 @@
     return cells;
   }
   // The text as searched, and where each of its characters stands.
-  function letters(root) {
-    var walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), chars = '', map = [];
-    for (var node = walk.nextNode(); node; node = walk.nextNode()) {
-      for (var i = 0; i < node.length; i++) { chars += node.data[i]; map.push([node, i]); }
+  function letters(root, withMap) {
+    // Most cells do not match, so only a match is mapped back to its text
+    // nodes: `map[k]` is [node, offset] of the text's kth character.
+    var chars = '', map = withMap ? [] : null;
+    if (withMap) {
+      var walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (var node = walk.nextNode(); node; node = walk.nextNode()) {
+        chars += node.data;
+        for (var i = 0; i < node.length; i++) map.push([node, i]);
+      }
+    } else {
+      chars = root.textContent;
     }
-    var out = '', kept = [];
+    var out = '', kept = withMap ? [] : null;
     for (var c = 0; c < chars.length; c++) {
       if (chars[c] === ',' && /\d/.test(chars[c - 1] || '') && /\d/.test(chars[c + 1] || '')) continue;
       var low = chars[c].toLowerCase();
       out += low.length === 1 ? low : chars[c];
-      kept.push(map[c]);
+      if (kept) kept.push(map[c]);
     }
     return { text: out, map: kept };
   }
@@ -638,10 +646,10 @@
     unspot();
     var old = 0, now = 0, per = {};
     if (words) corpus().forEach(function (c) {
-      if (c.text === null) c.text = letters(c.el).text;
+      if (c.text === null) c.text = letters(c.el, false).text;
       var i = c.text.indexOf(words);
       if (i < 0 || within.checked && !changedCell(c)) return;
-      var map = letters(c.el).map;
+      var map = letters(c.el, true).map;
       for (; i >= 0; i = c.text.indexOf(words, i + words.length)) {
         var from = map[i], to = map[i + words.length - 1];
         // Static, as a live range would slow every later change to the page.
