@@ -1,66 +1,66 @@
 ---
 name: xldif report
-description: Side-by-side Excel comparison report in pptdif's Metro Sign design
+description: Side-by-side Excel comparison report in pptdif's Numbered Changes design; every change has one number, the same on both grids.
 colors:
-  ground: "#eef0ec"
-  surface: "#f8f9f6"
-  paper: "#ffffff"
-  ink: "#1b2430"
-  ink-soft: "#4a5563"
-  rule: "#cfd4cc"
-  gridline: "#e1e5de"
-  head: "#f1f3ef"
-  void: "#e4e8e2"
-  sign: "#1f2a37"
-  sign-ink: "#f4f5f2"
-  sign-soft: "#b9c3cf"
-  sign-raised: "#2a3747"
-  sign-edge: "#44536a"
-  sign-warn: "#ffd2a8"
-  track: "#8b949e"
-  mark: "#ffd98a"
-  line-changed: "#e26b0a"
-  line-added: "#00a84d"
-  line-removed: "#d12c2c"
-  line-moved: "#2f6fd8"
-  line-format: "#9b51e0"
-  text-changed: "#a94c00"
-  text-added: "#00753a"
-  text-removed: "#b01f1f"
-  text-moved: "#2257b0"
+  page: "#ffffff"
+  rail: "#f4f8ff"
+  rail-hover: "#dfeaff"
+  rule: "#d5deee"
+  edge: "#b9c7e0"
+  ink: "#0a1222"
+  ink-soft: "#3f4b63"
+  ink-faint: "#66728a"
+  accent: "#1257eb"
+  added: "#067a48"
+  removed: "#d0211c"
+  place: "#7433e0"
+  format: "#55627a"
+  find: "#ffe45c"
+  find-now: "#ffc21a"
+  switch-off: "#7d8aa3"
+  absent: "#e6eaf0"
+  head: "#f2f5fa"
+  gridline: "#e3e8f1"
+  cell-ink: "#222222"
 typography:
   display:
     fontFamily: "system-ui, Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif"
     fontSize: "22px"
-    fontWeight: 700
-    letterSpacing: "-0.01em"
-  headline:
+    fontWeight: 600
+    lineHeight: 1.35
+  value-old:
     fontFamily: "system-ui, Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif"
-    fontSize: "20px"
-    fontWeight: 700
+    fontSize: "17px"
+    fontWeight: 400
   title:
     fontFamily: "system-ui, Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif"
     fontSize: "16px"
-    fontWeight: 700
+    fontWeight: 600
   body:
     fontFamily: "system-ui, Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif"
     fontSize: "14px"
     fontWeight: 400
     lineHeight: 1.5
-    fontFeature: "tnum"
+  body-small:
+    fontFamily: "system-ui, Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif"
+    fontSize: "13px"
+    fontWeight: 400
   grid:
     fontFamily: "system-ui, Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif"
     fontSize: "12px"
     lineHeight: "22px"
+  tag:
+    fontFamily: "system-ui, Segoe UI, Malgun Gothic, Apple SD Gothic Neo, Noto Sans KR, sans-serif"
+    fontSize: "11px"
+    fontWeight: 600
+    lineHeight: "16px"
   mono:
     fontFamily: "ui-monospace, Consolas, monospace"
     fontSize: "13px"
 rounded:
-  chip: "3px"
-  tag: "4px"
+  tag: "3px"
   control: "6px"
-  tooltip: "8px"
-  pill: "10px"
+  card: "8px"
 ---
 
 # Design System: xldif report
@@ -74,132 +74,167 @@ are owned by [PLAN.md, "HTML report"](PLAN.md#html-report).
 
 ## Overview
 
-**Creative North Star: "The Metro Sign", shared with pptdif**
+**Creative North Star: "Numbered Changes", shared with pptdif**
 
-Since 2026-12-17 the report follows pptdif's report in look and behaviour,
-so that one reviewer reads both tools the same way. The tokens above are
-pptdif's, unchanged; pptdif's DESIGN.md is the reference for anything this
-file does not say. What is xldif's own is the grid, which keeps Excel's
-frame, the four cell-change filters, and the number differences.
+Since 2026-12-18 the report follows pptdif's "Numbered Changes" report
+(its DESIGN.md, from its commit `8ca9191`), which replaced the Metro Sign
+both reports wore before. The tokens above are pptdif's, plus the grid's
+neutrals; pptdif's DESIGN.md is the reference for anything this file does
+not say. What is xldif's own: the grid, which keeps Excel's frame; one sheet
+at a time instead of a scroll of slides; the four cell-change filters; and
+the number differences.
 
 **Key Characteristics:**
-- Dark sign band (header, tooltip head) on a pale grey-green ground.
-- Four line colours as status: orange changed, green added, red removed,
-  blue moved, each with a shape cue as well; violet for formatting only.
-- The sheet list drawn as a metro line, one station per sheet.
+- White page, a pale blue left panel, cobalt for "changed" and "you are
+  here". No dark bands.
+- Every change on the open sheet has a number, the same on both grids, in
+  the stepper ("3 / 12"), and on the card. Numbers restart on each sheet.
 - Two Excel grids side by side, column letters and row numbers kept.
 - One file, system fonts, nothing fetched. Labels in Korean.
 
 ## Colors
 
-As in pptdif. **The Four Lines Rule** holds: orange, green, red, and blue
-mean changed, added, removed, and moved, everywhere and only that. The kind
-of a cell change (value, formula, format, object) has a shape cue (below)
-and is named in the tooltip head.
+As in pptdif. **The One Tone Rule**: a change has one tone, set once as
+`--c`, and its tint, ring, number tag, card, and status word take it.
+Cobalt is changed, green added, red removed, violet moved (Position
+Violet), slate formatting only. Yellow is search and nothing else.
 
-**The Formatting Line Rule**, as in pptdif: violet (`line-format`) marks a
-change that is formatting only, so a restyle never reads as an edit of a
-value. It tints a cell, and colours a row's or column's station, when every
-change the filters show there is formatting; it also colours the 서식
-count's station, the format cue in the key, and a format change's tooltip
-chip. A cell whose shown changes include a value, formula, or object keeps
-its status colour. No other kind gets a colour.
+**The Formatting Tone Rule**: a cell whose changes, as the filters show
+them, are all formatting takes the slate tone at a lighter tint, so a
+restyle never reads as an edit of a value. A cell whose shown changes
+include a value, formula, or object keeps its status tone.
 
-xldif adds four neutrals for the grid: **Paper** (cells), **Head** (column
-and row headers), **Gridline** (cell borders), and **Void** (placeholder
-cells where the other side has no row or column).
+**The Not By Colour Alone Rule**, with xldif's cues: an inserted row or
+column has a solid edge once around the run, a removed one a 135° hatch, a
+moved one a dashed edge. In a changed cell the kind has its cue: a value in
+semibold, a formula underlined, formatting edged in dots, an object
+(comment, validation, link) with a corner mark like Excel's comment
+marker. A cell changed only by adding has a solid outline, one only by
+removing a hatch.
+
+**The Unchanged Recedes Rule**: unchanged sheets are faint in the list.
+
+xldif adds three neutrals for the grid: **Head** (column and row headers),
+**Gridline** (cell borders), and **Cell Ink**. Where one side has no such
+row or column, the placeholder cells are **Absent** grey.
 
 ## Typography
 
-As in pptdif, with one addition: the **Grid** level (12px, 22px rows) for
-cells and headers. Numbers right-align in cells and use tabular figures
-everywhere. Formulas are the only monospace text.
+As in pptdif (two weights, 400 and 600; **The Tabular Rule**; **The Plain
+Range Rule**: ranges read `6 ~ 7`, an empty value reads `(없음)`, and the
+report's own words have no en or em dashes), with one addition: the
+**Grid** level (12px, 22px rows) for cells and headers. Numbers right-align
+in cells. Formulas are the only monospace text.
 
 ## Layout
 
 The page itself never scrolls (unlike pptdif's, whose slides stack): a
-workbook's grids can be thousands of rows. Top to bottom: the sign band,
-then the 248px sheet column (metro line over the key list) beside one
-sheet at a time. A sheet shows its heading (navy number tag, name, status
-word), two columns each labelled with file and sheet name over a scrolling
-grid pane, the two panes scrolling together, and, when it has any, the
-list of changes with no place in a cell.
+workbook's grids can be thousands of rows. A white header holds the panel
+button, the two file names, the counts, search, and the stepper. Under it
+the 264px panel holds the switches, the sheet list (the only part that
+scrolls), and the key list; beside it one sheet at a time: warnings, its
+heading (number, name, status word), two columns each labelled 이전 or 이후
+with the sheet and file name over a scrolling grid pane, the two panes
+scrolling together, and, when it has any, the list of changes with no
+place in a cell.
 
-Below 900px the band stacks and the sheet list sits above the grids, capped
-at a quarter of the height; below 600px the panes stack.
+From 1280px the header stays on one line; below 1600px the counts make room
+while a search is on. At 900px and below the panel becomes a strip of
+switches over a short sheet list; at 600px and below the panes stack.
+Hiding the panel (B) gives its width to the grids.
 
 ## Components
 
-### Sign band
-File names joined by an arrow; status counts with their station marks
-(sheets changed, rows and columns added, removed, moved, then input values,
-calculated values, formulas, objects, formats, each count hidden while its
-filter is off); the ride (이전, "n / N" for the open sheet's marks, 다음);
-the 변경된 행만 toggle; the filter group, one checkbox per kind of cell
-change with its key: 입력값 `V`, 계산값 `C`, 수식 `X`, 서식 `F`. Warnings
-run under it in Sign Warn, scrolling past six lines.
+### Header
+File names joined by an arrow; the counts in groups (시트, 행, 열, then 입력값,
+계산값, 수식, 서식, 개체), each in its tone and hidden while its filter is
+off; search; the stepper (이전, "n / N" for the open sheet, 다음). A sheet
+changed as a whole with nothing inside to step through says what happened
+instead: 시트 추가, 시트 삭제, 이름 변경, or 시트 이동.
 
-### Metro line
-pptdif's slide list for sheets. A station is filled orange for a changed
-sheet, green for an added one, a red ring for a removed one, a blue square
-for a moved one, and hollow for a sheet with nothing to show in the current
-view. Its pill counts the changes the view shows. Two or more unchanged
-sheets in a row fold into one dashed segment. The workbook's own changes
-(defined names, external links, theme) are a last station, 통합 문서.
+### Switches
+pptdif's switches, each with its keycap: 변경된 행만 `O`, then the four
+filters, 입력값 변경 `V`, 계산값 변경 `C`, 수식 변경 `X`, 서식 변경 `F`.
+A switch that would have no effect is disabled, keeping its state, and its
+tooltip says why: a filter for a kind the comparison does not have, for
+the whole report (the filters reach every sheet's counts and stepping);
+변경된 행만 on a sheet where it would hide no row, and while a search covers
+every cell. A comparison with no change the starting filters show (only
+recalculated values, or only formatting) opens with the filters it needs
+on, rather than looking unchanged.
+
+### Sheet list
+Sheets only, never their changes: number, name, and a count or a status
+word. The order and numbers are the later workbook's; a removed sheet sits
+after the sheet it followed, as `이전 3`. Two or more unchanged sheets in a
+row fold into one faint line (`4 ~ 6 같은 시트 3개`). The workbook's own
+changes (defined names, external links, theme) are the last row, 전체 통합
+문서. The open sheet is filled cobalt. During a search only sheets with
+matches are listed, each with its count on yellow.
 
 ### Grid
 - Headers in Head grey; a changed row's number and a changed column's
-  letter turn bold and carry an 8px station in their status's shape.
-- Inserted rows and columns are tinted green; removed ones red with a 135°
-  hatch; moved ones blue with a horizontal hatch.
-- A changed cell is tinted in its status colour (orange, or green or red
-  when its changes only add or only remove what it holds; violet when the
-  changes shown are formatting only), with a cue per
-  kind: a value in bold, a formula underlined, a format outlined in
-  dashes, an object with a corner mark like Excel's comment marker.
-- A change a filter hides leaves its cell plain and its station gone.
-- The key list ends with a small key to these four cues.
-- Hover tints the cell and its counterpart on the other side at 40%. The
-  current change has a 3px navy outline that contracts into place.
+  letter take the tone of what changed there.
+- Inserted, removed, and moved rows and columns as in the colour rules.
+- A changed cell is tinted in its tone (20%; formatting only 12%) with its
+  kind's cue. A change a filter hides leaves its cell plain.
+- Hover deepens the tint of the cell and its counterpart on the other side
+  and shows their number tag. The current change is ringed in its tone with
+  white between and carries its tag on both sides.
 
-### Tooltip
-pptdif's sign. Its head names the kind (입력값, 계산값, 수식, 서식, 메모,
-...), a status chip, and the place. Short values sit on one 22px line,
-old struck through, new after an arrow; texts and formulas that share
-enough read as one line with the changes marked; others as an 이전/이후
-list. Properties follow as a small table. The tooltip of the current change
-is pinned until Esc; hovering another change shows that one meanwhile.
-A hover lists up to 4 changes, the pinned tooltip up to 50 and scrolls.
-A pinned tooltip whose cell scrolls out of its pane hides until the cell
-is back.
+### Number tags
+White on the change's tone, at the cell's corner, only while hovered or
+current (a grid never numbers every cell at rest). A number belongs to a
+place: every change there, on either side (a value edited and a comment
+removed), shares it and its card. Changes with no place in a cell carry
+their tag in the list under the grids. Grid changes come first in row and
+column order, then the list's.
+
+### Card
+pptdif's detail card, beside the change: number tag, kind (입력값, 계산값,
+수식, 서식, 메모, ...), status word, and place, then the old value (17px,
+struck through) and the new one (22px, 600), with no arrow. Texts and
+formulas that share enough read as one line with the changes marked.
+Properties follow as a small table. The card of the current change is
+pinned until Esc; hovering another change shows that one meanwhile.
 
 ### Number difference
-Under the two values of a change between plain numbers: 차이, signed, in
-the other cell's number format (a percentage format's difference in
-percentage points, `%p`), and 증감률, the difference over the base value's
-magnitude. A base of 0 has no rate. When the two numbers read alike, the
-stored values follow as 저장된 값.
+Under two plain numbers: 차이, signed, in the later cell's number format (a
+percentage format's difference in percentage points, `%p`), and 증감률, the
+difference over the earlier value's magnitude. An earlier 0 has no rate.
+When the two numbers read alike, the stored values follow as 저장된 값.
 
-### Off-grid list
-pptdif's off-slide items: surface rows outlined in their status colour
-(dashed for removed, double for moved), under a heading with their count.
+### Search
+pptdif's search, over the cells the report draws, both sides and every
+sheet: sheets with no change, rows a large sheet leaves out, and the
+middle of a folded run are not drawn, so they are not searched; the
+field's tooltip says so. Commas
+between digits are ignored. Enter steps through matches, opening their
+sheet, and goes on from the open sheet when the reader has moved; the 변경
+내역만 switch (Alt+C) limits it to changed cells.
+
+### Warnings
+In Korean over the grids, each naming the workbook it is about; one both
+workbooks give is said once (두 파일 모두). The original is the tooltip.
 
 ### Motion
-pptdif's single arrival motion, on the current cell's outline; none under
-`prefers-reduced-motion`.
+pptdif's two: the current change's ring closes in from 12px over 260ms,
+and switches slide in 150ms. Both stop under `prefers-reduced-motion`.
 
 ## Do's and Don'ts
 
 ### Do:
 - **Do** take a change to pptdif's report first: a shared look is the
   reason this design exists.
+- **Do** keep one number per change, the same wherever it appears.
 - **Do** keep Excel's frame: column letters, row numbers, gridlines.
 - **Do** give every status and every kind of cell change a cue beyond
   colour.
+- **Do** name a control's key beside it, and read keys by physical key so
+  a Korean input method does not swallow them.
 
 ### Don't:
-- **Don't** colour by change kind (formatting's line apart) or by side;
-  colour is status.
-- **Don't** add a panel beside the grids for details; the tooltip is the
-  details.
+- **Don't** list changes in the panel; the grids are the change list.
+- **Don't** colour by change kind (formatting's tone apart) or by side.
+- **Don't** use yellow for anything but search, or dark bands anywhere.
 - **Don't** fetch fonts, images, or scripts; everything is inline.

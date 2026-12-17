@@ -568,9 +568,21 @@ fn compare_writes_a_self_contained_html_report() {
     for needle in ["<script src", "<link", "<img", "url(http", "@import"] {
         assert!(!html.contains(needle), "{needle}");
     }
-    // J and K step through the changes; N and P are not shortcuts.
+    // J and K step through the changes, read by physical key so a Korean
+    // input method does not swallow them; N and P are not shortcuts.
     assert!(html.contains("<kbd>J</kbd></dt><dd>다음 변경</dd><dt><kbd>K</kbd></dt><dd>이전 변경</dd>"));
-    assert!(html.contains("k === 'j'") && !html.contains("k === 'n'") && !html.contains("<kbd>N</kbd>"));
+    assert!(html.contains("e.code === 'KeyJ'") && !html.contains("KeyN") && !html.contains("<kbd>N</kbd>"));
+    // The header carries the panel button, the search of drawn cells, and
+    // the stepper; the panel lists the sheets.
+    for needle in [
+        "id=\"panel\" aria-expanded=\"true\"",
+        "<input type=\"search\" id=\"find\"",
+        "id=\"findin\" aria-keyshortcuts=\"Alt+C\"",
+        "<output id=\"pos\"",
+        "<a href=\"#\" class=\"changed\" data-t=\"2\" title=\"BS\"",
+    ] {
+        assert!(html.contains(needle), "{needle}");
+    }
     // Workbook text never becomes markup, even inside the embedded data.
     assert!(!html.contains("<script>alert(1)"));
 
@@ -672,14 +684,17 @@ fn formatting_is_compared_only_when_asked() {
     }
 
     // The report always holds formatting, behind a filter that starts off
-    // unless --formats asks for it; calculated values start off too.
+    // unless --formats asks for it, or, as here, the comparison has nothing
+    // else to show. A filter for a kind the comparison lacks is disabled.
     let report = work.0.join("report.html");
     ok(&xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]), "compare");
     let html = std::fs::read_to_string(&report).unwrap();
     assert!(
-        html.contains("<body class=\"only inp frm\">")
-            && html.contains("id=\"fmtck\">")
-            && html.contains("id=\"resck\">")
+        html.contains("<body class=\"only inp frm fmt\">")
+            && html.contains("id=\"fmtck\" checked aria-keyshortcuts=\"F\">")
+            && html.contains("id=\"resck\" disabled aria-keyshortcuts=\"C\">")
+            && html.contains("<label title=\"이 비교에는 계산값 변경이 없습니다\">"),
+        "{html}"
     );
     assert!(html.contains("\"fmt\":[0]") && html.contains("font.bold"), "formatting is in the report");
     ok(
@@ -687,7 +702,10 @@ fn formatting_is_compared_only_when_asked() {
         "compare",
     );
     let html = std::fs::read_to_string(&report).unwrap();
-    assert!(html.contains("<body class=\"only inp frm fmt\">") && html.contains("id=\"fmtck\" checked>"));
+    assert!(
+        html.contains("<body class=\"only inp frm fmt\">")
+            && html.contains("id=\"fmtck\" checked aria-keyshortcuts=\"F\">")
+    );
 }
 
 #[test]
@@ -753,7 +771,8 @@ fn compare_warns_about_content_it_does_not_read() {
     let report = work.0.join("report.html");
     ok(&xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]), "compare");
     let html = std::fs::read_to_string(&report).unwrap();
-    assert!(html.contains("<b>not_compared</b> other: ") && html.contains("sheet protection (1)"));
+    assert!(html.contains("이후 파일: 읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 시트 보호 (1)."), "{html}");
+    assert!(html.contains("title=\"other: "), "the original is the tooltip");
 }
 
 #[test]

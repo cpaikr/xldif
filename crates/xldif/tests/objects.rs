@@ -23,6 +23,8 @@ struct Variant {
     hide_sheet: bool,
     move_name: bool,
     change_conditional: bool,
+    /// Retype the text on the Notes sheet: a typed value change.
+    edit_policy: bool,
 }
 
 fn book(v: Variant) -> Vec<u8> {
@@ -64,7 +66,7 @@ fn book(v: Variant) -> Vec<u8> {
     ws.add_conditional_format(2 + o, 1, 4 + o, 1, &cf).unwrap();
 
     let notes = wb.add_worksheet().set_name("Notes").unwrap();
-    notes.write_string(0, 0, "Policy").unwrap();
+    notes.write_string(0, 0, if v.edit_policy { "Policy 2025" } else { "Policy" }).unwrap();
     if v.hide_sheet {
         notes.set_hidden(true);
     }
@@ -136,30 +138,42 @@ fn the_report_hides_formatting_until_asked() {
         xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], show)
     };
     let formatting = Variant { bold_total: true, widen_column: true, ..Variant::default() };
+    // Formatting alone: the report opens on it rather than looking unchanged.
+    let alone = report(formatting, false);
+    assert!(alone.contains("<body class=\"only inp frm fmt\">"));
+    assert!(alone.contains("id=\"fmtck\" checked aria-keyshortcuts=\"F\">"));
+
+    // Beside a typed edit (on Notes), it waits for its switch.
+    let formatting = Variant { edit_policy: true, ..formatting };
     let html = report(formatting, false);
     assert!(html.contains("<body class=\"only inp frm\">"));
+    assert!(html.contains("id=\"fmtck\" aria-keyshortcuts=\"F\">"));
+    let bs = html.split_once("data-s=\"0\"").unwrap().1.split_once("</section>").unwrap().0;
     // The sheet is clean without formats; its cell and column are marked
     // as formatting only (filter 1), and its rows are near a change only
     // with formats on.
     assert!(html.contains(
-        "<a href=\"#\" class=\"changed c\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span><span class=\"n\"></span></a>"
+        "<a href=\"#\" class=\"changed c\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span><span class=\"n\"><span class=\"k\"></span></span></a>"
     ));
-    assert!(html.contains("km h g1") && html.contains("class=\"ch h g1\""));
-    // Its count takes the formatting line's station, not changed's.
-    assert!(html.contains("<span class=\"count format f1\"><b>"));
-    assert!(html.contains(" y1\"") && !html.contains(" x\""), "rows near formatting only");
+    assert!(bs.contains("km h g1") && bs.contains("class=\"ch h g1\""));
+    // Its count takes the formatting tone, not changed's.
+    assert!(html.contains("<span class=\"count tone fmt f1\">서식 <b>"));
+    assert!(bs.contains(" y1\"") && !bs.contains(" x\""), "rows near formatting only");
     assert!(
-        html.contains("<p class=\"lone g1\">이 시트의 변경은 모두 서식 변경입니다. 위의 서식을 켜면 보입니다.</p>")
+        bs.contains(
+            "<p class=\"lone g1\">이 시트의 변경은 모두 서식 변경입니다. 서식 변경 스위치를 켜면 보입니다.</p>"
+        )
     );
     let shown = report(formatting, true);
     assert!(shown.contains("<body class=\"only inp frm fmt\">"));
     assert!(shown.contains(
-        "<a href=\"#\" class=\"changed\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span><span class=\"n\">2</span></a>"
+        "<a href=\"#\" class=\"changed\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span><span class=\"n\"><span class=\"k\">2</span></span></a>"
     ));
 
     // A note edited too: that row stays near a change either way.
     let html = report(Variant { edit_note: true, ..formatting }, false);
-    assert!(html.contains(" x\"") && !html.contains("모두 서식 변경입니다"));
+    let bs = html.split_once("data-s=\"0\"").unwrap().1.split_once("</section>").unwrap().0;
+    assert!(bs.contains(" x\"") && !bs.contains("모두 서식 변경입니다"));
     assert!(html.contains("<a href=\"#\" class=\"changed\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span>"));
 }
 

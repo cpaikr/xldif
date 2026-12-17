@@ -133,7 +133,9 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   one `not_compared` warning per workbook, so an empty comparison never
   silently covers it
   ([reader.rs](crates/xldif/src/reader.rs)). The HTML report shows every
-  warning under its header. Autofilter criteria are the
+  warning over the grids in Korean, with the original as its tooltip; a
+  warning or unread name `html.rs` has no Korean for shows as it came.
+  Autofilter criteria are the
   exception: they are not read and not named, because the filter's range
   (a defined name) and the rows it hides (row layout) are compared.
 - **Read what Excel keeps.** Values stored under a merged range's hidden

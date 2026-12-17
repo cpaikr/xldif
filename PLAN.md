@@ -30,7 +30,7 @@ Status:
 - M4 is done: `compare --format html -o FILE` writes one self-contained
   report (aligned grids side by side, inserted/deleted/moved rows and
   columns marked, cells colored by status, next/previous navigation,
-  a sheet list, a tooltip for the selected change, "changes only" view, large sheets trimmed to
+  a sheet list, a card for the selected change, search, "changes only" view, large sheets trimmed to
   changed rows and their context, long added or removed runs folded). Checked in a browser on a synthetic
   demo pair (`cargo run -p xldif-fixtures --example write_demo -- DIR`).
 - M5 is done except publishing: the `xldif` agent skill (`skills/xldif`,
@@ -59,6 +59,9 @@ Status:
   only; N/P are no longer shortcuts.
 - v0.3.2 (2026-12-17) colours formatting-only changes violet in the
   report, as pptdif does.
+- Unreleased (2026-12-18): the report follows pptdif's "Numbered Changes"
+  redesign, with numbered changes, search, and Korean warnings (see "HTML
+  report").
 
 ## Decisions
 
@@ -568,48 +571,74 @@ darty's upgrade without its installers and receipts.
 - **Layout:** the functions of dsdai's report in pptdif's look and
   behaviour (2026-12-17, the user's decision, replacing xldif's own
   "Reviewed Workpaper" look of 2026-12-07): one reviewer reads both tools'
-  reports the same way. [DESIGN.md](DESIGN.md) owns the look. Labels are
-  in Korean, as in pptdif.
-  - A navy sign band with the two file names, the change counts, the
-    ride through the changes, the toggles, and the comparison's warnings.
+  reports the same way. On 2026-12-18 it followed pptdif's redesign,
+  "Numbered Changes" (pptdif `8ca9191`), the user's decision.
+  [DESIGN.md](DESIGN.md) owns the look. Labels are in Korean, as in
+  pptdif, and so are the comparison's warnings, with the original as the
+  tooltip.
+  - A white header with the panel button (`B`), the two file names, the
+    change counts, search, and the stepper through the changes.
   - Previous and next change buttons (`J`/`K`; `N`/`P` dropped 2026-12-17, the user's decision, as in pptdif). Past a sheet's
     last mark they open the next sheet with changes at its first mark
     (going back, the previous one at its last), skipping unchanged
     sheets and wrapping at the ends. With Shift (2026-12-14, from pptdif)
     they go straight to the first mark of the next or previous changed
     sheet, so a sheet with hundreds of marks need not be stepped through.
-  - A "changes only" checkbox; a "Show" group of four filters, one per
+    Keys are read by physical key (`e.code`), as in pptdif, so a Korean
+    input method does not swallow them.
+  - Every change on the open sheet has a number, the same on both grids,
+    in the stepper, and on the card; numbers restart on each sheet
+    (2026-12-18, the user's decision: one count per open sheet keeps
+    numbers small in a workbook of hundreds of changes). Grid changes are
+    numbered in row and column order, then the changes listed under the
+    grids.
+  - Search (`/`, Enter to step) covers the cells the report draws, both
+    sides, every sheet, with each sheet's count in the list; a switch
+    (Alt+C) limits it to changed cells (2026-12-18, the user's decision).
+    Sheets with no change, rows a large sheet leaves out, and the middle
+    of a folded run are not drawn and so not searched, which costs no file
+    size; the field's tooltip says so.
+  - A "changes only" switch; four filter switches, one per
     kind of cell change: Inputs (`V`, typed values), Calculated (`C`,
     values a formula recalculated), Formulas (`X`), and Formats (`F`).
     Inputs and Formulas start on, Calculated off, Formats off unless
     `--formats`, decided 2026-12-09: one edited input or formula
     recalculates many cells, and the reviewer reads the edits first. Each
-    checkbox names one kind (a reader found "Formula results" beside
-    "Formats" unclear), and typed values have their own box so hiding
+    switch names one kind (a reader found "Formula results" beside
+    "Formats" unclear), and typed values have their own switch so hiding
     recalculation never hides a hardcoded edit. Rows, columns, and objects
     always show. A computed value is `Change::computed`, so the report
-    and the JSON agree on it.
-  - The sheet list beside the grids, drawn as pptdif's metro line, each
-    station with its change count; the workbook's own changes are a last
-    station with their list.
+    and the JSON agree on it. A switch that would have no effect is
+    disabled (2026-12-18, the user's request): a filter for a kind the
+    comparison lacks, and "changes only" on a sheet where it would hide
+    no row or during a search of every cell. A comparison with no typed
+    value or formula change (nor formatting under `--formats`) opens with
+    the filters for what it has on, so it never opens looking
+    unchanged.
+  - The sheet list in the left panel, as pptdif's slide list: sheets
+    only, in the later workbook's order and numbering, a removed sheet
+    after the one it followed (`이전 3`), each with its change count or
+    status word; the workbook's own changes are the last row, with their
+    list.
   - One sheet at a time: two panes side by side, scrolling together, each
     labelled with its file and sheet. Unlike pptdif's stacked slides the
     page does not scroll, since a sheet's grid can be thousands of rows.
-  - Colour means status, as in pptdif: orange changed, green added, red
-    removed, blue moved. The kind of a cell change has a shape cue instead
-    (bold value, underlined formula, dashed format, corner-marked object).
-    The one exception, also pptdif's: a cell, row, or column whose shown
-    changes are all formatting takes violet, so a restyle does not read
-    as an edit (2026-12-17, DESIGN.md's Formatting Line Rule).
+  - Colour means status, as in pptdif: cobalt changed, green added, red
+    removed, violet moved. The kind of a cell change has a shape cue
+    instead (semibold value, underlined formula, dotted format,
+    corner-marked object). The one exception, also pptdif's: a cell, row,
+    or column whose shown changes are all formatting takes slate, so a
+    restyle does not read as an edit (2026-12-17, DESIGN.md's Formatting
+    Tone Rule).
 - **Grid:**
   - Each pane shows its own row numbers and column letters.
   - Every column has the same width, so that as many as possible fit in a
     pane; a cell too narrow for its text shows all of it as a tooltip.
   - Inserted and deleted rows and columns appear as blank placeholder rows
     and columns opposite them, and moved rows are marked.
-  - A changed row carries a station in its row number, and a changed
-    column in its header, shaped by status.
-  - Selecting a change (J/K or a click) pins pptdif's tooltip by it, and
+  - A changed row's number and a changed column's letter take the tone of
+    what changed there.
+  - Selecting a change (J/K or a click) pins pptdif's card by it, and
     hovering another shows that one until the pointer leaves; Esc closes
     it. For each change: kind, status, and location, then its old and new
     value or formula (with `expected`) and changed properties, then the

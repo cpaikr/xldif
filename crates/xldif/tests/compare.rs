@@ -141,6 +141,21 @@ fn sheets_pair_by_name_then_by_content() {
     // BS moved from first to second place relative to Notes.
     assert_eq!(c.sheets.iter().filter(|s| s.moved).count(), 1);
     assert_eq!((c.summary.sheets_renamed, c.summary.sheets_only_base, c.summary.sheets_only_other), (1, 1, 1));
+
+    // The report lists them in the later workbook's order and numbers, a
+    // removed sheet after the one it followed, and its stepper names what
+    // happened to a sheet with nothing inside to step through.
+    let b = read_bytes(grid_book(&[("BS", BS), ("Notes", notes), ("Old", &[&["gone"]])])).unwrap();
+    let o = read_bytes(grid_book(&[("Notes 2025", notes), ("BS", BS), ("New", &[&["fresh"]])])).unwrap();
+    let c = compare("a", &b, "b", &o, CompareOptions::default());
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], false);
+    let nav = html.split_once("<nav").unwrap().1.split_once("</nav>").unwrap().0;
+    let listed: Vec<&str> =
+        nav.split("<span class=\"t\">").skip(1).map(|rest| rest.split_once('<').unwrap().0).collect();
+    assert_eq!(listed, ["Notes → Notes 2025", "Old", "BS", "New"]);
+    assert!(nav.contains("<span class=\"no\">이전 3</span><span class=\"t\">Old</span>"));
+    let words: Vec<&str> = html.split(" data-w=\"").skip(1).map(|rest| rest.split_once('"').unwrap().0).collect();
+    assert_eq!(words, ["이름 변경", "시트 삭제", "시트 이동", "시트 추가"]);
 }
 
 #[test]
@@ -463,7 +478,7 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     let hidden: Vec<&Change> = ids.split(' ').map(|i| &changes[i.parse::<usize>().unwrap()]).collect();
     assert!(hidden.len() == 290 && hidden.iter().all(|c| c.kind == Kind::Row), "one change for each hidden row");
     assert!(
-        rest.starts_with("><th class=\"rn\">⋮</th><td colspan=\"40\">1006–1295행 사이 290개 행은 그리지 않았습니다<"),
+        rest.starts_with("><th class=\"rn\">⋮</th><td colspan=\"40\">1006 ~ 1295행 사이 290개 행은 그리지 않았습니다<"),
         "the fold says what it hides"
     );
     assert!(html.contains("fold\" data-i=\"1005\"><th class=\"rn\"></th><td class=\"void\" colspan=\"40\">"));
@@ -475,7 +490,7 @@ fn the_report_draws_only_what_changed_on_large_workbooks() {
     let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &o, &b, &[], true);
     let [base_rows, other_rows] = pane_rows(&html);
     assert_eq!((base_rows.len(), &base_rows), (18, &other_rows));
-    assert!(html.contains("<td colspan=\"40\">1006–1295행 사이 290개 행은 그리지 않았습니다<"));
+    assert!(html.contains("<td colspan=\"40\">1006 ~ 1295행 사이 290개 행은 그리지 않았습니다<"));
 }
 
 #[test]
@@ -497,7 +512,7 @@ fn the_report_folds_only_long_runs_of_added_rows() {
     // 21 fold to five at each end and one row for the other eleven.
     let html = report(21);
     assert_eq!(pane_rows(&html)[1].len(), 3 + 5 + 1 + 5);
-    assert!(html.contains(">9–19행 사이 11개 행은 그리지 않았습니다<"));
+    assert!(html.contains(">9 ~ 19행 사이 11개 행은 그리지 않았습니다<"));
 }
 
 #[test]
@@ -531,10 +546,10 @@ fn the_report_draws_a_small_changed_sheet_whole() {
 
 #[test]
 fn the_report_holds_what_the_details_show_for_each_side() {
-    // The tooltip reads the selected cell from the two grids: the column
-    // letter and row number from the headers (the row number also carries
-    // its station), and a changed cell's formula from its `data-f` (not a
-    // title, whose browser tooltip would cover the report's). The script that does it has no test here;
+    // The card reads the selected cell from the two grids: the column
+    // letter and row number from the headers, and a changed cell's formula
+    // from its `data-f` (not a title, whose browser tooltip would cover the
+    // report's card). The script that does it has no test here;
     // this pins what each grid gives it.
     let book = |total: &str| {
         let last = ["Total", total];
@@ -572,11 +587,16 @@ fn the_report_shows_inputs_and_formulas_and_hides_calculated_values_until_asked(
     assert_eq!((c.summary.value_input, c.summary.value_computed), (1, 2));
     let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], false);
     assert!(html.contains("<body class=\"only inp frm\">"), "inputs and formulas start on");
-    assert!(html.contains("id=\"inpck\" checked>") && html.contains("id=\"frmck\" checked>"));
-    assert!(html.contains("id=\"resck\">") && html.contains("id=\"fmtck\">"), "calculated values start off");
+    assert!(html.contains("id=\"inpck\" checked aria-keyshortcuts=\"V\">"));
+    assert!(html.contains("id=\"resck\" aria-keyshortcuts=\"C\">"), "calculated values start off");
+    // No formula or format changed, so those switches would do nothing.
+    assert!(
+        html.contains("id=\"frmck\" checked disabled aria-keyshortcuts=\"X\">")
+            && html.contains("id=\"fmtck\" disabled aria-keyshortcuts=\"F\">")
+    );
     // Each count sits behind its filter.
     assert!(html.contains(
-        "<span class=\"count changed f4\"><b>1</b> 입력값</span><span class=\"count changed f2\"><b>2</b> 계산값</span>"
+        "<span class=\"count tone changed f4\">입력값 <b>1</b></span><span class=\"count tone changed f2\">계산값 <b>2</b></span>"
     ));
     assert!(html.contains("\"computed\":true"), "the script reads the flag from the changes");
     let (_, rest) = html.split_once("<div class=\"pane b\">").unwrap();
@@ -587,16 +607,18 @@ fn the_report_shows_inputs_and_formulas_and_hides_calculated_values_until_asked(
     assert!(base.contains("<th class=\"rn tk tc\">3</th>"));
     assert!(base.contains("<td class=\"kv kc h g2 num\" data-c="));
     // A sheet with only results is clean without them, and says so.
-    assert!(html.contains("<a href=\"#\" class=\"changed c\" data-t=\"2\" title=\"T\"><span class=\"no\">2</span><span class=\"t\">T</span><span class=\"n\"></span></a>"));
-    assert!(
-        html.contains("<p class=\"lone g2\">이 시트의 변경은 모두 계산값 변경입니다. 위의 계산값을 켜면 보입니다.</p>")
-    );
-    assert!(html.contains("<span class=\"count changed\" id=\"nsheets\" data-n=\"2\"><b>1</b> 시트 변경</span>"));
+    assert!(html.contains("<a href=\"#\" class=\"changed c\" data-t=\"2\" title=\"T\"><span class=\"no\">2</span><span class=\"t\">T</span><span class=\"n\"><span class=\"k\"></span></span></a>"));
+    assert!(html.contains(
+        "<p class=\"lone g2\">이 시트의 변경은 모두 계산값 변경입니다. 계산값 변경 스위치를 켜면 보입니다.</p>"
+    ));
+    assert!(html.contains(
+        "<span>시트</span><span class=\"count tone changed\" id=\"nsheets\" data-n=\"2\">변경 <b>1</b></span>"
+    ));
 }
 
 #[test]
 fn the_report_marks_the_changed_parts_of_long_texts() {
-    // The details panel shows a changed value's two sides apart, coloured
+    // The card shows a changed value's two sides apart, coloured
     // whole, unless the report's data reads the two texts as one. The
     // script that draws that has no test here; this pins the parts it is
     // given (0 both, 1 only the base, 2 only the other), which index the

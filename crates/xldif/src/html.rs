@@ -1,11 +1,12 @@
 //! The side-by-side HTML report: one self-contained file, no external
 //! resources. Each sheet pair is shown as two grids whose rows and columns
 //! are aligned the way the comparison paired them, with inserted, deleted,
-//! and moved rows and columns marked, changed cells colored by kind, and a
-//! details panel for the selected change.
+//! and moved rows and columns marked, changed cells tinted by status, and a
+//! card for the selected change.
 //!
 //! The report is built from a comparison [`Listing`] and the two workbooks;
-//! it adds no comparison logic of its own.
+//! it adds no comparison logic of its own. It only reorders: sheets read in
+//! the later workbook's order (see [`reading_order`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
@@ -109,7 +110,7 @@ fn slots(axis: &Axis) -> Vec<Slot> {
 }
 
 /// Every cell a change touches on one side, up to a bound; a larger object
-/// marks no cells and is listed in the details panel instead.
+/// marks no cells and is listed under the grids instead.
 fn touched(loc: Option<&crate::diff::Location>) -> Vec<(u32, u32)> {
     const MAX_MARKED: usize = 10_000;
     let ranges = loc.map(crate::diff::Location::ranges).unwrap_or_default();
@@ -353,13 +354,13 @@ fn render_sheet(
     // in a view that turns none of them on.
     if let Some(behind @ 1..) = filters.iter().try_fold(0, |all, &f| (f != 0).then_some(all | f)) {
         let names: Vec<&str> = FILTERS.into_iter().filter(|b| behind & b != 0).map(filter_name).collect();
-        // Every filter's name ends in a consonant, so it takes 을.
+        let switches: Vec<String> = names.iter().map(|n| format!("{n} 변경")).collect();
         let _ = write!(
             out,
-            "<p class=\"lone{}\">이 시트의 변경은 모두 {} 변경입니다. 위의 {}을 켜면 보입니다.</p>",
+            "<p class=\"lone{}\">이 시트의 변경은 모두 {} 변경입니다. {} 스위치를 켜면 보입니다.</p>",
             bit_classes("g", behind),
             names.join(", "),
-            names.join(" 또는 ")
+            switches.join(" 또는 ")
         );
     }
     let col_class = |c: &Slot| match c.status {
@@ -375,9 +376,10 @@ fn render_sheet(
     for (side, sheet) in [(0usize, base), (1usize, other)] {
         let _ = write!(
             out,
-            "<div class=\"col\"><div class=\"pane-label\"><span class=\"file\">{}</span><span class=\"no\">{}</span></div><div class=\"pane {}\"><table class=\"grid\" style=\"width:{total}px\"><colgroup><col style=\"width:{ROW_NUMBER_WIDTH}px\">",
-            esc(files[side]),
+            "<div class=\"col\"><div class=\"pane-label\"><b>{}</b><span class=\"sheet\">{}</span><span class=\"file\">{}</span></div><div class=\"pane {}\"><table class=\"grid\" style=\"width:{total}px\"><colgroup><col style=\"width:{ROW_NUMBER_WIDTH}px\">",
+            if side == 0 { "이전" } else { "이후" },
             esc(&sheet.name),
+            esc(files[side]),
             if side == 0 { "b" } else { "o" }
         );
         if !cols.is_empty() {
@@ -424,7 +426,7 @@ fn render_sheet(
                     }
                     let _ = write!(
                         out,
-                        "><th class=\"rn\">⋮</th><td colspan=\"{span}\">{first}–{last}행 사이 {hidden}개 행은 그리지 않았습니다</td></tr>"
+                        "><th class=\"rn\">⋮</th><td colspan=\"{span}\">{first} ~ {last}행 사이 {hidden}개 행은 그리지 않았습니다</td></tr>"
                     );
                 } else {
                     let _ = write!(out, "><th class=\"rn\"></th><td class=\"void\" colspan=\"{span}\"></td></tr>");
@@ -501,8 +503,8 @@ fn render_sheet(
                 if let Some(ids) = ids {
                     let _ = write!(out, " data-c=\"{}\" data-a=\"{}\"", join_ids(ids), cell_name(row, col));
                 }
-                // A changed cell's formula is for the tooltip, not the
-                // browser's own, which would cover it.
+                // A changed cell's formula is for the card, not the
+                // browser's tooltip, which would cover it.
                 let title = cell
                     .and_then(|c| c.formula.as_ref())
                     .map(|f| format!(" {}=\"={}\"", if ids.is_some() { "data-f" } else { "title" }, esc(&f.text)))
@@ -544,7 +546,7 @@ fn cell_row(sheet: &Sheet, row: u32) -> Option<&[Cell]> {
     sheet.rows.binary_search_by_key(&row, |r| r.index).ok().map(|i| &sheet.rows[i].cells[..])
 }
 
-/// The report's embedded data: every change, by sheet, for the details panel.
+/// The report's embedded data: every change, by sheet, for the card.
 #[derive(serde::Serialize)]
 struct Data<'a> {
     sheets: Vec<SheetData<'a>>,
@@ -569,7 +571,7 @@ struct SheetData<'a> {
     dif: BTreeMap<usize, Dif>,
 }
 
-/// One side of a value or formula change as the details panel shows it,
+/// One side of a value or formula change as the card shows it,
 /// when that is text: the formula, else a text value. The script's `val`
 /// chooses the same way, and the marks index what it returns.
 fn shown(loc: Option<&Location>) -> Option<String> {
@@ -599,9 +601,9 @@ fn text_marks(changes: &[Change], marker: &mut Marker) -> BTreeMap<String, Marks
     out
 }
 
-// The report's look and behaviour follow pptdif's report (its DESIGN.md,
-// "The Metro Sign"): a navy sign band, a metro line of sheets, status
-// colours, and a pinned tooltip for the current change.
+// The report's look and behaviour follow pptdif's report (DESIGN.md,
+// "Numbered Changes"): a white page, a pale blue panel of switches and
+// sheets, one tone per status, and a card for the current change.
 const STYLE: &str = include_str!("html/report.css");
 const SCRIPT: &str = include_str!("html/report.js");
 
@@ -686,9 +688,8 @@ fn percent(p: f64) -> String {
     format!("{}{grouped}.{frac}%", if p < 0.0 { '-' } else { '+' })
 }
 
-/// A sheet's place on the metro line: its station's class and its status
-/// word.
-fn station(sheet: &SheetComparison) -> (&'static str, &'static str) {
+/// A sheet's status class and word: its tone in the list and its heading.
+fn sheet_status(sheet: &SheetComparison) -> (&'static str, &'static str) {
     match sheet.status {
         Status::Same => ("same", "같음"),
         Status::OnlyBase => ("removed", "삭제"),
@@ -699,19 +700,91 @@ fn station(sheet: &SheetComparison) -> (&'static str, &'static str) {
     }
 }
 
+/// What happened to a sheet as a whole, which the stepper reads while the
+/// sheet has no change to step through.
+fn sheet_event(sheet: &SheetComparison) -> Option<&'static str> {
+    match sheet.status {
+        Status::OnlyOther => Some("시트 추가"),
+        Status::OnlyBase => Some("시트 삭제"),
+        _ if sheet.renamed && sheet.moved => Some("이름 변경, 이동"),
+        _ if sheet.renamed => Some("이름 변경"),
+        _ if sheet.moved => Some("시트 이동"),
+        _ => None,
+    }
+}
+
+/// Where a sheet pair sits in the two workbooks: its `(base, other)`
+/// positions, counted from 0.
+type Place = (Option<usize>, Option<usize>);
+
+/// The sheet pairs as the report lists them, as indices into `places` (the
+/// comparison's order): in the later workbook's order, each sheet only in
+/// the earlier one after the sheet it followed there. The comparison lists
+/// them by the earlier workbook, sheets only in the later one last. pptdif's
+/// report reads its slides the same way.
+fn reading_order(places: &[Place]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..places.len()).filter(|&i| places[i].1.is_some()).collect();
+    order.sort_by_key(|&i| places[i].1);
+    let mut removed: Vec<usize> = (0..places.len()).filter(|&i| places[i].1.is_none()).collect();
+    removed.sort_by_key(|&i| places[i].0);
+    for r in removed {
+        let before = |j: &usize| places[*j].0.zip(places[r].0).is_some_and(|(p, q)| p < q);
+        let followed = order.iter().enumerate().filter(|(_, j)| before(j)).max_by_key(|(_, j)| places[**j].0);
+        order.insert(followed.map_or(0, |(k, _)| k + 1), r);
+    }
+    order
+}
+
+/// A sheet's number in the later workbook; a sheet only in the earlier one
+/// has its old number.
+fn sheet_number(place: Place) -> String {
+    match place {
+        (_, Some(o)) => (o + 1).to_string(),
+        (Some(b), None) => format!("이전 {}", b + 1),
+        (None, None) => String::new(),
+    }
+}
+
+/// A sheet's number in its heading: both numbers where its place changed.
+fn heading_number(place: Place) -> String {
+    match place {
+        (Some(b), Some(o)) if b != o => format!("{} → {}", b + 1, o + 1),
+        _ => sheet_number(place),
+    }
+}
+
+/// Whether a view can hide all of a sheet's changes, so that it reads as
+/// unchanged there (`data-t="2"` on its link; the script counts again when
+/// the filters change). One renamed or moved, or whose other changes the
+/// listing left out, cannot (`1`), nor a sheet only in one workbook; one
+/// the same throughout is `0`.
+fn hideable(cmp: &Listing, sheet: &SheetComparison) -> bool {
+    let name = sheet.other.as_ref().or(sheet.base.as_ref());
+    sheet.status == Status::Changed
+        && !sheet.renamed
+        && !sheet.moved
+        && name.is_none_or(|n| !cmp.omitted.contains_key(n))
+}
+
+fn hidden_in(cmp: &Listing, sheet: &SheetComparison, view: u8) -> bool {
+    hideable(cmp, sheet) && sheet.changes.iter().all(|c| !shows(filter_of(c), view))
+}
+
 /// The report for a comparison of `base` and `other`: every sheet and
 /// change in `cmp` (the caller chooses its filters; a limit would hide
 /// changes from the report).
 ///
-/// `warnings` are the comparison's, shown in the header: a reader of the
-/// report has no envelope to find them in.
+/// `warnings` are the comparison's, shown over the grids in Korean (see
+/// [`notice`]): a reader of the report has no envelope to find them in.
 ///
 /// Every cell change sits behind one of four filters: typed values and
 /// formulas start on; values a formula produced ([`Change::computed`])
 /// start off, since one edit can recalculate thousands of cells and the
 /// report opens on the edits themselves; formatting
-/// ([`Change::is_formatting`]) starts as `show_formats` says. `cmp` should
-/// be listed with formatting, or that filter has nothing to show.
+/// ([`Change::is_formatting`]) starts as `show_formats` says. A comparison
+/// with no change those would show opens on the kinds it has instead, and
+/// a filter for a kind it lacks is disabled. `cmp` should be listed with
+/// formatting, or that filter has nothing to show.
 pub fn render_html(
     cmp: &Listing,
     base: &Workbook,
@@ -721,160 +794,59 @@ pub fn render_html(
 ) -> String {
     let mut out = String::with_capacity(1 << 16);
     let files = [cmp.base.file.as_str(), cmp.other.file.as_str()];
+    // The filters the report's changes need; a switch for any other would
+    // do nothing, so it is disabled.
+    let present = cmp.sheets.iter().flat_map(|x| &x.changes).fold(0, |all, c| all | filter_of(c));
+    // The report opens on the edits themselves: typed values and formulas,
+    // and formatting when asked for. A comparison with none of those (only
+    // recalculated values, or only formatting) opens on what it has
+    // instead, rather than looking unchanged.
+    let mut initial = INPUTS | FORMULAS | if show_formats { FORMATS } else { 0 };
+    if present & initial == 0 {
+        initial |= present;
+    }
+    let classes: String = [(INPUTS, " inp"), (FORMULAS, " frm"), (RESULTS, " res"), (FORMATS, " fmt")]
+        .into_iter()
+        .filter(|(bit, _)| initial & bit != 0)
+        .map(|(_, class)| class)
+        .collect();
     let _ = write!(
         out,
-        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{} → {}</title><style>{STYLE}</style></head><body class=\"only inp frm{}\">",
+        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{} → {}</title><style>{STYLE}</style></head><body class=\"only{classes}\">",
         esc(files[0]),
         esc(files[1]),
-        if show_formats { " fmt" } else { "" }
     );
-    // The report opens on the edits themselves: typed values and formulas,
-    // and formatting when asked for.
-    let initial = INPUTS | FORMULAS | if show_formats { FORMATS } else { 0 };
-    let s = &cmp.summary;
-    let _ = write!(
-        out,
-        "<header><div class=\"files\"><span class=\"file\">{}</span><span class=\"arrow\">→</span><span class=\"file\">{}</span></div><div class=\"counts\">",
-        esc(files[0]),
-        esc(files[1])
-    );
-    // A changed sheet whose changes a view hides all of is the same in
-    // that view (`data-t="2"` on its station; the script counts them again
-    // when the filters change). One renamed or moved, or whose other
-    // changes the listing left out, is not (`1`), nor a sheet only in one
-    // workbook; one the same throughout is `0`.
-    let hideable = |sheet: &SheetComparison| {
-        let name = sheet.other.as_ref().or(sheet.base.as_ref());
-        sheet.status == Status::Changed
-            && !sheet.renamed
-            && !sheet.moved
-            && name.is_none_or(|n| !cmp.omitted.contains_key(n))
-    };
-    let hidden_in =
-        |sheet: &SheetComparison, view: u8| hideable(sheet) && sheet.changes.iter().all(|c| !shows(filter_of(c), view));
-    let sheets_now = s.sheets_changed - cmp.sheets.iter().filter(|x| hidden_in(x, initial)).count();
-    let _ = write!(
-        out,
-        "<span class=\"count changed\" id=\"nsheets\" data-n=\"{}\"{}><b>{sheets_now}</b> 시트 변경</span>",
-        s.sheets_changed,
-        if sheets_now == 0 { " hidden" } else { "" },
-    );
-    // Each count: its station class, its words, and the filter that shows
-    // it (empty when it always shows).
-    let tally = [
-        (s.rows_only_other, "added", "행 추가", ""),
-        (s.rows_only_base, "removed", "행 삭제", ""),
-        (s.rows_moved, "moved", "행 이동", ""),
-        (s.columns_only_other, "added", "열 추가", ""),
-        (s.columns_only_base, "removed", "열 삭제", ""),
-        (s.columns_moved, "moved", "열 이동", ""),
-        (s.value_input, "changed", "입력값", " f4"),
-        (s.value_computed, "changed", "계산값", " f2"),
-        (s.formula, "changed", "수식", " f8"),
-        (s.objects, "changed", "개체", ""),
-        (s.format, "format", "서식", " f1"),
-    ];
-    for (n, station, text, class) in tally {
-        if n > 0 {
-            let _ = write!(out, "<span class=\"count {station}{class}\"><b>{n}</b> {text}</span>");
-        }
-    }
-    // The ride through the changes, then the toggles: which rows show,
-    // and one checkbox per kind of cell change (a typed value, a value a
-    // formula recalculated, a formula, formatting), each with its key.
-    out.push_str("</div><div class=\"ride\"><button type=\"button\" id=\"prev\" title=\"이전 변경 (K), Shift+K는 이전 변경 시트\">이전</button><output id=\"pos\" aria-live=\"polite\"></output><button type=\"button\" id=\"next\" title=\"다음 변경 (J), Shift+J는 다음 변경 시트\">다음</button></div><div class=\"toggles\"><label><input type=\"checkbox\" id=\"only\" checked> 변경된 행만</label></div><div class=\"filters\" role=\"group\" aria-label=\"표시할 변경\">");
-    let boxes = [
-        ("inpck", INPUTS, "셀에 직접 입력한 값의 변경 (V)", 'V'),
-        ("resck", RESULTS, "수식이 다시 계산한 값의 변경 (C)", 'C'),
-        ("frmck", FORMULAS, "수식의 변경 (X)", 'X'),
-        ("fmtck", FORMATS, "서식의 변경 (F)", 'F'),
-    ];
-    for (id, bit, title, key) in boxes {
-        let _ = write!(
-            out,
-            "<label title=\"{title}\"><input type=\"checkbox\" id=\"{id}\"{}> {}<kbd>{key}</kbd></label>",
-            if initial & bit != 0 { " checked" } else { "" },
-            filter_name(bit)
-        );
-    }
-    out.push_str("</div>");
-    if !warnings.is_empty() {
-        out.push_str("<div class=\"warns\">");
-        for w in warnings {
-            let _ = write!(out, "<p class=\"warn\"><b>{}</b> {}</p>", esc(w.code), esc(&w.message));
-        }
-        out.push_str("</div>");
-    }
-    out.push_str("</header><main><div class=\"side\"><nav aria-label=\"시트\">");
-
-    // The metro line: a station per sheet, runs of unchanged sheets folded
-    // into one dashed segment, and the workbook's own changes last.
-    let mut k = 0;
-    while k < cmp.sheets.len() {
-        let run = cmp.sheets[k..].iter().take_while(|x| x.status == Status::Same).count();
-        if run >= 2 {
-            let _ = write!(
-                out,
-                "<details class=\"run\"><summary><span class=\"t\">같은 시트 {run}개</span><span class=\"n\">{}–{}</span></summary>",
-                k + 1,
-                k + run
-            );
-        }
-        for (i, sheet) in cmp.sheets.iter().enumerate().skip(k).take(run.max(1)) {
-            let name = sheet_name(sheet);
-            let (class, _) = station(sheet);
-            let kind = if sheet.status == Status::Same {
-                0
-            } else if hideable(sheet) {
-                2
-            } else {
-                1
-            };
-            // `c`: nothing to show in the view. `n`: how many changes the
-            // view shows, which the script keeps up to date.
-            let clean = if kind == 0 || hidden_in(sheet, initial) { " c" } else { "" };
-            let count = if matches!(sheet.status, Status::OnlyBase | Status::OnlyOther) {
-                String::new()
-            } else {
-                let n = sheet.changes.iter().filter(|c| shows(filter_of(c), initial)).count();
-                format!("<span class=\"n\">{}</span>", if n == 0 { String::new() } else { n.to_string() })
-            };
-            let _ = write!(
-                out,
-                "<a href=\"#\" class=\"{class}{clean}\" data-t=\"{kind}\" title=\"{0}\"><span class=\"no\">{1}</span><span class=\"t\">{0}</span>{count}</a>",
-                esc(&name),
-                i + 1
-            );
-        }
-        if run >= 2 {
-            out.push_str("</details>");
-        }
-        k += run.max(1);
-    }
-    if !cmp.objects.is_empty() {
-        let _ = write!(
-            out,
-            "<a href=\"#\" class=\"changed wb\" data-t=\"1\" title=\"통합 문서\"><span class=\"no\">·</span><span class=\"t\">통합 문서</span><span class=\"n\">{}</span></a>",
-            cmp.objects.len()
-        );
-    }
-    out.push_str("</nav><div class=\"keys\" role=\"group\" aria-label=\"단축키\"><dl><dt><kbd>J</kbd></dt><dd>다음 변경</dd><dt><kbd>K</kbd></dt><dd>이전 변경</dd><dt><kbd>Shift</kbd> + <kbd>J</kbd></dt><dd>다음 변경 시트</dd><dt><kbd>Shift</kbd> + <kbd>K</kbd></dt><dd>이전 변경 시트</dd><dt><kbd>V</kbd> <kbd>C</kbd> <kbd>X</kbd> <kbd>F</kbd></dt><dd>입력값, 계산값, 수식, 서식 표시</dd><dt><kbd>Esc</kbd></dt><dd>설명 닫기</dd></dl><dl class=\"cues\"><dt><span class=\"cue v\">12</span></dt><dd>값 변경</dd><dt><span class=\"cue f\">12</span></dt><dd>수식 변경</dd><dt><span class=\"cue m\">12</span></dt><dd>서식 변경</dd><dt><span class=\"cue o\">12</span></dt><dd>메모, 유효성 등 개체 변경</dd></dl></div></div><div id=\"work\">");
-
-    let find = |book: &'_ Workbook, name: &Option<String>| -> Option<usize> {
+    let find = |book: &Workbook, name: &Option<String>| -> Option<usize> {
         name.as_ref().and_then(|n| book.sheets.iter().position(|s| &s.name == n))
     };
+    let places: Vec<Place> = cmp.sheets.iter().map(|x| (find(base, &x.base), find(other, &x.other))).collect();
+    let order = reading_order(&places);
+
+    header(&mut out, cmp, files, initial);
+    out.push_str("<main><div class=\"side\" id=\"side\">");
+    toggles(&mut out, initial, present);
+    sheet_list(&mut out, cmp, &order, &places, initial);
+    key_list(&mut out);
+    out.push_str("</div><div id=\"work\">");
+    if !warnings.is_empty() {
+        warning_list(&mut out, warnings);
+    }
+
     let (fb, fo) = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
     let mut marker = Marker::new();
-    let mut sheet_data = Vec::with_capacity(cmp.sheets.len());
-    for (i, sheet) in cmp.sheets.iter().enumerate() {
-        let b = find(base, &sheet.base).map(|k| &base.sheets[k]);
-        let o = find(other, &sheet.other).map(|k| &other.sheets[k]);
-        let (class, word) = station(sheet);
+    let mut sheet_data = Vec::with_capacity(order.len());
+    for (k, &i) in order.iter().enumerate() {
+        let sheet = &cmp.sheets[i];
+        let b = places[i].0.map(|p| &base.sheets[p]);
+        let o = places[i].1.map(|p| &other.sheets[p]);
+        let (class, word) = sheet_status(sheet);
         let _ = write!(
             out,
-            "<section class=\"sheet {class}\" data-s=\"{i}\"><h2><span class=\"no\">{}</span> <span class=\"name\">{}</span> <span class=\"status\">{word}</span></h2>",
-            i + 1,
-            esc(&sheet_name(sheet))
+            "<section class=\"sheet {class}\" data-s=\"{k}\"{}><h2><span class=\"no\">{}</span> <span class=\"name\">{}</span> <span class=\"status{}\">{word}</span></h2>",
+            sheet_event(sheet).map_or_else(String::new, |w| format!(" data-w=\"{w}\"")),
+            esc(&heading_number(places[i])),
+            esc(&sheet_name(sheet)),
+            if sheet.status == Status::Same { String::new() } else { format!(" tone {class}") }
         );
         render_sheet(&mut out, sheet, b, o, [&fb, &fo], files);
         out.push_str("<ul class=\"off\" hidden></ul></section>");
@@ -897,8 +869,8 @@ pub fn render_html(
     if !cmp.objects.is_empty() {
         let _ = write!(
             out,
-            "<section class=\"sheet changed wb\" data-s=\"{}\"><h2><span class=\"no\">·</span> <span class=\"name\">통합 문서</span> <span class=\"status\">변경</span></h2><ul class=\"off\" hidden></ul></section>",
-            cmp.sheets.len()
+            "<section class=\"sheet changed wb\" data-s=\"{}\"><h2><span class=\"name\">통합 문서 전체</span> <span class=\"status tone changed\">변경</span></h2><ul class=\"off\" hidden></ul></section>",
+            order.len()
         );
     }
     out.push_str("</div></main><div id=\"tip\" role=\"tooltip\" hidden></div><div id=\"desc\" hidden></div>");
@@ -906,6 +878,280 @@ pub fn render_html(
     let _ = write!(out, "<script type=\"application/json\" id=\"data\">{}</script>", json_for_script(&data));
     let _ = write!(out, "<script>{SCRIPT}</script></body></html>");
     out
+}
+
+/// The header: the panel's button, the two files, the counts, the search,
+/// and the stepper.
+fn header(out: &mut String, cmp: &Listing, files: [&str; 2], initial: u8) {
+    let _ = write!(
+        out,
+        "<header><button type=\"button\" id=\"panel\" aria-expanded=\"true\" aria-controls=\"side\" aria-label=\"왼쪽 패널\" title=\"왼쪽 패널 숨기기 또는 보이기 (B)\"><svg viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" aria-hidden=\"true\"><rect x=\"1.5\" y=\"2.5\" width=\"13\" height=\"11\" rx=\"1.5\"/><path d=\"M6 2.5v11\"/></svg></button><div class=\"files\"><span class=\"file\" title=\"{0}\">{0}</span><svg viewBox=\"0 0 14 14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" role=\"img\" aria-label=\"에서\"><path d=\"M1 7h11M8 3l4 4-4 4\"/></svg><span class=\"file\" title=\"{1}\">{1}</span></div><div class=\"counts\">",
+        esc(files[0]),
+        esc(files[1])
+    );
+    let s = &cmp.summary;
+    // Changed sheets are counted for the view: the script counts again
+    // when the filters change.
+    let sheets_now = s.sheets_changed - cmp.sheets.iter().filter(|x| hidden_in(cmp, x, initial)).count();
+    let _ = write!(
+        out,
+        "<span class=\"group\"><span>시트</span><span class=\"count tone changed\" id=\"nsheets\" data-n=\"{}\"{}>변경 <b>{sheets_now}</b></span>",
+        s.sheets_changed,
+        if sheets_now == 0 { " hidden" } else { "" },
+    );
+    let count = |out: &mut String, n: usize, what: &str, tone: &str, class: &str| {
+        if n > 0 {
+            let _ = write!(out, "<span class=\"count tone {tone}{class}\">{what} <b>{n}</b></span>");
+        }
+    };
+    count(out, s.sheets_only_other, "추가", "added", "");
+    count(out, s.sheets_only_base, "삭제", "removed", "");
+    out.push_str("</span>");
+    for (what, [added, removed, moved]) in [
+        ("행", [s.rows_only_other, s.rows_only_base, s.rows_moved]),
+        ("열", [s.columns_only_other, s.columns_only_base, s.columns_moved]),
+    ] {
+        if added + removed + moved > 0 {
+            let _ = write!(out, "<span class=\"group\"><span>{what}</span>");
+            count(out, added, "추가", "added", "");
+            count(out, removed, "삭제", "removed", "");
+            count(out, moved, "이동", "moved", "");
+            out.push_str("</span>");
+        }
+    }
+    // Cell changes, each counted while its filter is on.
+    count(out, s.value_input, "입력값", "changed", " f4");
+    count(out, s.value_computed, "계산값", "changed", " f2");
+    count(out, s.formula, "수식", "changed", " f8");
+    count(out, s.format, "서식", "fmt", " f1");
+    count(out, s.objects, "개체", "changed", "");
+    out.push_str("</div>");
+    // The search finds what the report draws; DESIGN.md says why that is
+    // not every cell.
+    out.push_str("<div class=\"find\" role=\"search\"><svg viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.5\"/><path d=\"m10.5 10.5 3.5 3.5\"/></svg><input type=\"search\" id=\"find\" placeholder=\"표시된 셀 검색 (/)\" aria-label=\"표시된 셀 검색\" title=\"보고서에 그린 셀에서만 찾습니다. 바뀌지 않은 시트, 큰 시트에서 바뀐 행 주변이 아닌 행, 접어 둔 행은 그리지 않아 찾지 못합니다.\" autocomplete=\"off\" spellcheck=\"false\"><output id=\"found\" aria-live=\"polite\"></output><span class=\"go\" title=\"다음 결과 (Enter), 이전 결과 (Shift+Enter)\"><kbd>Enter</kbd> 다음</span><label title=\"변경된 셀에서만 검색 (Alt+C)\"><input type=\"checkbox\" role=\"switch\" id=\"findin\" aria-keyshortcuts=\"Alt+C\"> 변경 내역만<kbd aria-hidden=\"true\">Alt+C</kbd></label></div>");
+    out.push_str("<div class=\"ride\"><button type=\"button\" id=\"prev\" title=\"이전 변경 (K), Shift+K는 이전 변경 시트\">이전</button><output id=\"pos\" aria-live=\"polite\"></output><button type=\"button\" id=\"next\" title=\"다음 변경 (J), Shift+J는 다음 변경 시트\">다음</button></div></header>");
+}
+
+/// The switches over the sheet list: which rows show, and one per kind of
+/// cell change (a typed value, a value a formula recalculated, a formula,
+/// formatting), each naming its key.
+/// The switches: 변경된 행만, then one filter per kind of cell change. A
+/// filter for a kind the comparison does not have is disabled (`present`
+/// lacks it), and says so; the script disables 변경된 행만 where it would
+/// hide nothing.
+fn toggles(out: &mut String, initial: u8, present: u8) {
+    let switch = |out: &mut String, id: &str, on: bool, live: bool, label: &str, title: &str, key: char| {
+        let _ = write!(
+            out,
+            "<label title=\"{title}\"><input type=\"checkbox\" role=\"switch\" id=\"{id}\"{}{} aria-keyshortcuts=\"{key}\"> {label}<kbd aria-hidden=\"true\">{key}</kbd></label>",
+            if on { " checked" } else { "" },
+            if live { "" } else { " disabled" }
+        );
+    };
+    out.push_str("<div class=\"toggles\" role=\"group\" aria-label=\"보기\">");
+    switch(out, "only", true, true, "변경된 행만", "변경된 행과 그 앞뒤 행만 보기 (O)", 'O');
+    out.push_str("<div class=\"filters\" role=\"group\" aria-label=\"표시할 변경\">");
+    for (id, bit, title, key) in [
+        ("inpck", INPUTS, "셀에 직접 입력한 값의 변경 표시 (V)", 'V'),
+        ("resck", RESULTS, "수식이 다시 계산한 값의 변경 표시 (C)", 'C'),
+        ("frmck", FORMULAS, "수식의 변경 표시 (X)", 'X'),
+        ("fmtck", FORMATS, "서식의 변경 표시 (F)", 'F'),
+    ] {
+        let name = filter_name(bit);
+        let live = present & bit != 0;
+        let title = if live { title.to_owned() } else { format!("이 비교에는 {name} 변경이 없습니다") };
+        switch(out, id, initial & bit != 0, live, &format!("{name} 변경"), &title, key);
+    }
+    out.push_str("</div></div>");
+}
+
+/// The sheet list: sheets only, never their changes, in reading order. A
+/// run of two or more unchanged sheets is one line that opens on click; the
+/// workbook's own changes are a last line.
+fn sheet_list(out: &mut String, cmp: &Listing, order: &[usize], places: &[Place], initial: u8) {
+    out.push_str("<nav aria-label=\"시트\">");
+    let same = |i: &usize| cmp.sheets[*i].status == Status::Same;
+    for run in order.chunk_by(|a, b| same(a) && same(b)) {
+        let folded = run.len() > 1 && same(&run[0]);
+        if folded {
+            let _ = write!(
+                out,
+                "<details class=\"run\"><summary class=\"fold\"><span class=\"no\">{} ~ {}</span><span class=\"t\">같은 시트 {}개</span></summary>",
+                esc(&sheet_number(places[run[0]])),
+                esc(&sheet_number(places[run[run.len() - 1]])),
+                run.len()
+            );
+        }
+        for &i in run {
+            let sheet = &cmp.sheets[i];
+            let name = sheet_name(sheet);
+            let (class, word) = sheet_status(sheet);
+            let kind = if sheet.status == Status::Same {
+                0
+            } else if hideable(cmp, sheet) {
+                2
+            } else {
+                1
+            };
+            // `c`: nothing to show in the view, so it reads as unchanged.
+            let clean = if kind == 0 || hidden_in(cmp, sheet, initial) { " c" } else { "" };
+            // The status word where the sheet itself came, went, or moved,
+            // then how many changes the view shows (`k`, which the script
+            // keeps up to date).
+            let word = if matches!(class, "added" | "removed" | "moved") {
+                format!("<span class=\"tone {class}\">{word}</span>")
+            } else {
+                String::new()
+            };
+            let count = if matches!(sheet.status, Status::OnlyBase | Status::OnlyOther) {
+                String::new()
+            } else {
+                let n = sheet.changes.iter().filter(|c| shows(filter_of(c), initial)).count();
+                format!("<span class=\"k\">{}</span>", if n == 0 { String::new() } else { n.to_string() })
+            };
+            let _ = write!(
+                out,
+                "<a href=\"#\" class=\"{class}{clean}\" data-t=\"{kind}\" title=\"{0}\"><span class=\"no\">{1}</span><span class=\"t\">{0}</span><span class=\"n\">{word}{count}</span></a>",
+                esc(&name),
+                esc(&sheet_number(places[i]))
+            );
+        }
+        if folded {
+            out.push_str("</details>");
+        }
+    }
+    if !cmp.objects.is_empty() {
+        let _ = write!(
+            out,
+            "<a href=\"#\" class=\"changed wb\" data-t=\"1\" title=\"통합 문서 전체\"><span class=\"no\">전체</span><span class=\"t\">통합 문서</span><span class=\"n\"><span class=\"k\">{}</span></span></a>",
+            cmp.objects.len()
+        );
+    }
+    out.push_str("</nav>");
+}
+
+/// The keys `report.js` answers to, under the sheet list, and what the cues
+/// on a changed cell mean. The switches show their own keys.
+fn key_list(out: &mut String) {
+    out.push_str("<div class=\"keys\" role=\"group\" aria-label=\"단축키\"><dl>");
+    for (keys, action) in [
+        (&["J"][..], "다음 변경"),
+        (&["K"], "이전 변경"),
+        (&["Shift", "J"], "다음 변경 시트"),
+        (&["Shift", "K"], "이전 변경 시트"),
+        (&["/"], "검색"),
+        (&["Enter"], "다음 검색 결과"),
+        (&["Alt", "C"], "변경 내역만 검색"),
+        (&["B"], "왼쪽 패널 숨기기"),
+        (&["Esc"], "설명, 검색 닫기"),
+    ] {
+        let caps: Vec<String> = keys.iter().map(|key| format!("<kbd>{key}</kbd>")).collect();
+        let _ = write!(out, "<dt>{}</dt><dd>{action}</dd>", caps.join(" + "));
+    }
+    out.push_str("</dl><dl class=\"cues\"><dt><span class=\"cue v\">12</span></dt><dd>값 변경</dd><dt><span class=\"cue f\">12</span></dt><dd>수식 변경</dd><dt><span class=\"cue m\">12</span></dt><dd>서식 변경</dd><dt><span class=\"cue o\">12</span></dt><dd>메모, 유효성 등 개체 변경</dd></dl></div>");
+}
+
+/// The warnings over the grids, in Korean, each naming the workbook it is
+/// about; one that both workbooks give is said once. The originals are the
+/// tooltips.
+fn warning_list(out: &mut String, warnings: &[crate::model::Warning]) {
+    let notes: Vec<(Option<usize>, String, &str)> = warnings
+        .iter()
+        .map(|w| {
+            let (side, text) = notice(w.code, &w.message);
+            (side, text, w.message.as_str())
+        })
+        .collect();
+    let mut said = vec![false; notes.len()];
+    out.push_str("<div class=\"warns\">");
+    for (i, (side, text, original)) in notes.iter().enumerate() {
+        if said[i] {
+            continue;
+        }
+        let twin = (*side == Some(0))
+            .then(|| (i + 1..notes.len()).find(|&j| !said[j] && notes[j].0 == Some(1) && notes[j].1 == *text))
+            .flatten();
+        let (whose, title) = match (side, twin) {
+            (_, Some(j)) => {
+                said[j] = true;
+                ("두 파일 모두: ", format!("{original}\n{}", notes[j].2))
+            }
+            (Some(0), None) => ("이전 파일: ", (*original).to_owned()),
+            (Some(_), None) => ("이후 파일: ", (*original).to_owned()),
+            (None, None) => ("", (*original).to_owned()),
+        };
+        let _ = write!(out, "<p class=\"warn\" title=\"{}\">{whose}{}</p>", esc(&title), esc(text));
+    }
+    out.push_str("</div>");
+}
+
+/// A warning as the report's reader needs it: the workbook it is about (0
+/// the earlier, 1 the later, none for the pair) and what it says, in
+/// Korean. A warning this does not know, or whose message it cannot read,
+/// is shown as it came, for the pair.
+fn notice(code: &str, message: &str) -> (Option<usize>, String) {
+    // A workbook's own warnings name it first (`diff::compare`).
+    let (side, rest) = match message.split_once(": ") {
+        Some(("base", rest)) => (Some(0), rest),
+        Some(("other", rest)) => (Some(1), rest),
+        _ => (None, message),
+    };
+    // The sheet or name a message quotes, as it quotes it.
+    let quoted = |prefix: &str, end: &str| rest.strip_prefix(prefix).and_then(|r| r.rsplit_once(end)).map(|(q, _)| q);
+    let text = match code {
+        "full_calc_on_load" => {
+            Some("열 때 다시 계산하도록 설정되어 있어, 저장된 값이 실제 결과가 아닐 수 있습니다.".to_owned())
+        }
+        "manual_calculation" => Some("수동 계산으로 설정되어 있어, 저장된 값이 최신이 아닐 수 있습니다.".to_owned()),
+        "formula_without_value" => rest
+            .split_once(' ')
+            .and_then(|(n, _)| n.parse::<usize>().ok())
+            .map(|n| format!("저장된 값이 없는 수식 셀이 {n}개 있습니다.")),
+        "not_compared" => rest
+            .split_once(": ")
+            .map(|(_, list)| format!("읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: {}.", unread_names(list))),
+        "date_system_mismatch" => Some(
+            "두 통합 문서의 날짜 체계(1900, 1904)가 달라 같은 날짜도 일련번호가 다릅니다. 양쪽 모두 날짜 서식인 셀은 보이는 날짜로 비교했습니다."
+                .to_owned(),
+        ),
+        "alignment_fallback" => quoted("sheet ", ": part of").map(|q| {
+            format!("{q} 시트: 너무 커서 내용으로 다 맞추지 못한 부분이 있어, 그곳의 행이나 열은 잘못 짝지어졌을 수 있습니다.")
+        }),
+        "unreadable_value" => quoted("sheet ", ": ").and_then(|q| {
+            let n = rest.rsplit_once(": ")?.1.split_once(' ')?.0.parse::<usize>().ok()?;
+            Some(format!("{q} 시트: 형식대로 읽지 못한 셀 값이 {n}개 있습니다."))
+        }),
+        "sheet_part_missing" => quoted("sheet ", " has no readable part")
+            .map(|q| format!("{q} 시트의 내용을 읽을 수 없어 빈 시트로 보았습니다.")),
+        "defined_name_scope_invalid" => quoted("defined name ", " names sheet index")
+            .map(|q| format!("이름 정의 {q}: 없는 시트를 가리켜 비교에서 뺐습니다.")),
+        _ => None,
+    };
+    text.map_or_else(|| (None, message.to_owned()), |t| (side, t))
+}
+
+/// The reader's names for content it does not read (`reader.rs`), in
+/// Korean, each count kept as it came. A name this does not know stays as
+/// it is. Longer names go first, so `tables` cannot match inside `pivot
+/// tables`.
+fn unread_names(list: &str) -> String {
+    [
+        (
+            "extension lists (newer conditional formats and validations, sparklines, slicers)",
+            "확장 목록(새 형식의 조건부 서식과 데이터 유효성, 스파크라인, 슬라이서)",
+        ),
+        ("external links that name no workbook file", "파일 이름이 없는 외부 연결"),
+        ("embedded objects and form controls", "포함된 개체와 양식 컨트롤"),
+        ("drawings (charts, pictures, shapes)", "그리기 개체(차트, 그림, 도형)"),
+        ("workbook protection", "통합 문서 보호"),
+        ("sheet protection", "시트 보호"),
+        ("pivot tables", "피벗 테이블"),
+        ("chart sheets", "차트 시트"),
+        ("VBA macros", "VBA 매크로"),
+        ("tables", "표"),
+    ]
+    .iter()
+    .fold(list.to_owned(), |text, (en, ko)| text.replace(en, ko))
 }
 
 /// A sheet's name, both of them when it was renamed.
@@ -919,8 +1165,9 @@ fn sheet_name(sheet: &SheetComparison) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Slot, percent, slots, text_marks};
+    use super::{Slot, heading_number, notice, percent, reading_order, sheet_number, slots, text_marks, warning_list};
     use crate::diff::{Axis, Change, Kind, Property, Status};
+    use crate::model::Warning;
     use crate::textdiff::{Marker, Part};
 
     #[test]
@@ -1000,5 +1247,51 @@ mod tests {
         assert_eq!(percent(0.099_9), "+0.100%");
         assert_eq!(percent(12_345.67), "+12,345.7%");
         assert_eq!(percent(-100.0), "-100.0%");
+    }
+
+    #[test]
+    fn sheets_read_in_the_later_workbooks_order() {
+        // Earlier: A B C D; later: A N C B. B moved after C, D was removed,
+        // N was added; the comparison lists A B C D N.
+        let places = [(Some(0), Some(0)), (Some(1), Some(3)), (Some(2), Some(2)), (Some(3), None), (None, Some(1))];
+        // D followed C, the sheet before it that is furthest along.
+        assert_eq!(reading_order(&places), [0, 4, 2, 3, 1]);
+        // A sheet removed from the front comes first.
+        assert_eq!(reading_order(&[(Some(0), None), (Some(1), Some(0))]), [0, 1]);
+        let numbers: Vec<String> = places.iter().map(|&p| sheet_number(p)).collect();
+        assert_eq!(numbers, ["1", "4", "3", "이전 4", "2"]);
+        assert_eq!(heading_number(places[1]), "2 → 4");
+        assert_eq!(heading_number(places[2]), "3");
+    }
+
+    #[test]
+    fn warnings_read_in_korean_and_keep_the_original() {
+        assert_eq!(
+            notice(
+                "not_compared",
+                "other: this workbook has parts xldif does not read: sheet protection (1), tables (2)"
+            ),
+            (Some(1), "읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 시트 보호 (1), 표 (2).".to_owned())
+        );
+        // One it does not know is shown as it came, for the pair.
+        assert_eq!(notice("something_new", "base: odd"), (None, "base: odd".to_owned()));
+
+        let warn = |code, message: &str| Warning { code, message: message.to_owned() };
+        let mut out = String::new();
+        warning_list(
+            &mut out,
+            &[
+                warn("full_calc_on_load", "base: the workbook asks Excel to recalculate every formula when it opens"),
+                warn("full_calc_on_load", "other: the workbook asks Excel to recalculate every formula when it opens"),
+                warn("manual_calculation", "other: the workbook is set to calculate manually"),
+            ],
+        );
+        // Both workbooks' same warning is said once, with both originals.
+        assert_eq!(out.matches("<p class=\"warn\"").count(), 2, "{out}");
+        assert!(
+            out.contains("title=\"base: the workbook asks Excel to recalculate every formula when it opens\nother: ")
+        );
+        assert!(out.contains(">두 파일 모두: 열 때 다시 계산하도록"), "{out}");
+        assert!(out.contains(">이후 파일: "), "{out}");
     }
 }
