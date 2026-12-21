@@ -17,6 +17,7 @@
 
 use std::{
     env::consts::EXE_SUFFIX,
+    fmt::Write as _,
     fs::{self, File, TryLockError},
     io::{Cursor, Read, Write},
     path::{Path, PathBuf},
@@ -198,7 +199,11 @@ fn is_sha256(value: &str) -> bool {
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
 }
 
 /// The executable from a release archive, which must hold exactly the

@@ -10,6 +10,7 @@
 use std::{
     collections::HashMap,
     env::consts::EXE_SUFFIX,
+    fmt::Write as _,
     io::{Cursor, Read, Write},
     net::TcpListener,
     path::PathBuf,
@@ -92,7 +93,16 @@ impl Fixture {
         if let Some(target) = target {
             let name = format!("xldif-{tag}-{target}");
             let bytes = archive(&name, executable);
-            let digest = sha256.map_or_else(|| format!("{:x}", Sha256::digest(&bytes)), str::to_owned);
+            let digest = sha256.map_or_else(
+                || {
+                    let mut hex = String::with_capacity(64);
+                    for byte in Sha256::digest(&bytes) {
+                        write!(hex, "{byte:02x}").unwrap();
+                    }
+                    hex
+                },
+                str::to_owned,
+            );
             targets.push(json!({"target": target, "archive": format!("{name}.zip"), "sha256": digest}));
             routes.insert(format!("/cpaikr/xldif/releases/download/{tag}/{name}.zip"), bytes);
         }
