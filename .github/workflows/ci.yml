@@ -6,13 +6,17 @@ on:
   pull_request:
   push:
     branches: [main]
+  # release.yml runs these checks on the tagged commit before it publishes.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.head.sha || github.sha }}
-  cancel-in-progress: true
+  # github.workflow names the caller, so a release's checks and a main push of
+  # the same commit never cancel each other. A tag's checks always finish.
+  group: ${{ github.workflow }}-checks-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   check:
