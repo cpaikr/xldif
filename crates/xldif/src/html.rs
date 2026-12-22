@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 
 use crate::cellref::{cell_name, col_name};
 use crate::diff::{Axis, Change, Kind, Listing, Location, SheetComparison, Status};
+use crate::formula;
 use crate::model::{Cell, Sheet, Value, Workbook};
 use crate::numfmt::Formats;
 use crate::textdiff::{Marker, Marks};
@@ -569,6 +570,70 @@ struct SheetData<'a> {
     /// the change's index.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     dif: BTreeMap<usize, Dif>,
+    /// What the cells of a folded formula change read as when that is not
+    /// the first cell's, which the change itself holds: keyed by the
+    /// change's index.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    cells: BTreeMap<usize, GroupCells>,
+}
+
+/// The cells of a folded formula change after its first. Their formulas are
+/// in the grids (`data-f`); this is the rest of what the card shows.
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+struct GroupCells {
+    /// Each cell's `expected`, from the second cell on; empty when the
+    /// change has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    expected: Vec<String>,
+    /// The cells whose marks differ from those of the cell before, by place
+    /// in the group (the first is 0). Formulas filled down mostly share
+    /// their marks; they part where a row number gains a digit.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<(usize, Option<Marks>)>,
+}
+
+/// [`GroupCells`] of every folded formula change whose cells the grids mark;
+/// `firsts` holds the first cells' marks ([`text_marks`]).
+fn group_cells(
+    changes: &[Change],
+    sheets: [&Sheet; 2],
+    firsts: &BTreeMap<String, Marks>,
+    marker: &mut Marker,
+) -> BTreeMap<usize, GroupCells> {
+    let mut out = BTreeMap::new();
+    for (i, change) in changes.iter().enumerate().filter(|(_, c)| c.kind == Kind::Formula) {
+        let cells: Vec<_> = touched(change.base.as_ref()).into_iter().zip(touched(change.other.as_ref())).collect();
+        let Some((&(_, first), rest)) = cells.split_first() else { continue };
+        let mut group = GroupCells::default();
+        // Every cell's expected formula has one position-free form, so the
+        // first cell's, filled down, is each cell's own.
+        if let Some(expected) = &change.expected {
+            let tokens = formula::tokenize(expected);
+            let filled = |&(_, (row, col)): &(_, (u32, u32))| {
+                let (down, right) = (i64::from(row) - i64::from(first.0), i64::from(col) - i64::from(first.1));
+                formula::render(&formula::shift(&tokens, down, right))
+            };
+            group.expected = rest.iter().map(filled).collect();
+        }
+        let mut marks = |(base, other): ((u32, u32), (u32, u32))| {
+            let text = |side: usize, (row, col)| {
+                cell_value(sheets[side], row, col)?.formula.as_ref().map(|f| format!("={}", f.text))
+            };
+            marker.marks(&text(0, base)?, &text(1, other)?)
+        };
+        let mut last = firsts.get(&i.to_string()).cloned();
+        for (n, &cell) in cells.iter().enumerate().skip(1) {
+            let own = marks(cell);
+            if own != last {
+                group.marks.push((n, own.clone()));
+                last = own;
+            }
+        }
+        if group != GroupCells::default() {
+            out.insert(i, group);
+        }
+    }
+    out
 }
 
 /// One side of a value or formula change as the card shows it,
@@ -859,11 +924,17 @@ pub fn render_html(
                 .collect(),
             _ => BTreeMap::new(),
         };
+        let marks = text_marks(&sheet.changes, &mut marker);
+        let cells = match (b, o) {
+            (Some(b), Some(o)) => group_cells(&sheet.changes, [b, o], &marks, &mut marker),
+            _ => BTreeMap::new(),
+        };
         sheet_data.push(SheetData {
             changes: &sheet.changes,
-            marks: text_marks(&sheet.changes, &mut marker),
+            marks,
             fmt: sheet.changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
             dif,
+            cells,
         });
     }
     if !cmp.objects.is_empty() {

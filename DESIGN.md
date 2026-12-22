@@ -187,16 +187,19 @@ White on the change's tone, at the cell's corner, only while hovered or
 current (a grid never numbers every cell at rest). A number belongs to a
 place: every change there, on either side (a value edited and a comment
 removed), shares it and its card. Changes with no place in a cell carry
-their tag in the list under the grids. Grid changes come first in row and
-column order, then the list's.
+their tag in the list under the grids. A change over several cells has one
+number, shown on whichever of them is hovered or current; a cell where
+another change starts carries that one's, and its card tags both. Grid
+changes come first in row and column order, then the list's.
 
 ### Card
-pptdif's detail card, beside the change: number tag, kind (입력값, 계산값,
-수식, 서식, 메모, ...), status word, and place, then the old value (17px,
-struck through) and the new one (22px, 600), with no arrow. Texts and
-formulas that share enough read as one line with the changes marked.
-Properties follow as a small table. The card of the current change is
-pinned until Esc; hovering another change shows that one meanwhile.
+pptdif's detail card, beside the change: number tag, kind (입력값, 계산값, 수식, 서식,
+메모, ...), status word, and place (the selected cell in ink, then in soft
+grey the group a repeated change covers), then the old value (17px, struck
+through) and the new one (22px, 600), with no arrow. Texts and formulas that
+share enough read as one line with the changes marked. Properties follow as
+a small table. The card of the current change is pinned until Esc; hovering
+another change shows that one meanwhile.
 
 ### Number difference
 Under two plain numbers: 차이, signed, in the later cell's number format (a

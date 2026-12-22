@@ -592,7 +592,9 @@ darty's upgrade without its installers and receipts.
     (2026-12-18, the user's decision: one count per open sheet keeps
     numbers small in a workbook of hundreds of changes). Grid changes are
     numbered in row and column order, then the changes listed under the
-    grids.
+    grids. A change over several cells is one number and one stop, at its
+    first cell (2026-12-22, the user's decision; every cell had been a
+    stop); a cell of it where another change starts is that change's stop.
   - Search (`/`, Enter to step) covers the cells the report draws, both
     sides, every sheet, with each sheet's count in the list; a switch
     (Alt+C) limits it to changed cells (2026-12-18, the user's decision).
@@ -645,7 +647,12 @@ darty's upgrade without its installers and receipts.
     value or formula (with `expected`) and changed properties, then the
     cell's address and formula where the head and values do not already
     say them, and what the cell shows when no value says it (a changed
-    formula's result). A number shows as its cell shows it; when the two
+    formula's result). For a folded formula or format change all of this
+    is the selected cell's, with the group after its address
+    (`P11 (P9:P15, 같은 변경 7개)`): the change holds only its first cell's
+    formulas, so the card reads the cell's own from the grids, and the
+    report's data adds each cell's `expected` and the word marks where they
+    differ from the cell above. A number shows as its cell shows it; when the two
     read alike the stored values follow.
   - A value change between two plain numbers also shows its difference
     and rate (2026-12-17): 차이, the comparison's `delta`, signed, in the

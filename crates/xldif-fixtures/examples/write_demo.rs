@@ -5,8 +5,48 @@
 
 use std::path::PathBuf;
 
-use rust_xlsxwriter::{Format, Note, Workbook, XlsxError};
+use rust_xlsxwriter::{Format, Note, Workbook, Worksheet, XlsxError};
 use xldif_fixtures::formula;
+
+/// Changes that repeat over neighbouring cells, starting `top` rows further
+/// down: each ratio divides by another column (a run down E, across the step
+/// from one-digit to two-digit rows), the totals are rounded (a row of
+/// changes, which do not fold), two bonus formulas in a row and one apart are
+/// typed over, and a block of labels turns bold.
+fn ratios(ws: &mut Worksheet, later: bool, top: u32) -> Result<(), XlsxError> {
+    let bold = Format::new().set_bold();
+    for (c, head) in (0..).zip(["Item", "Amount", "Old basis", "New basis", "Ratio", "Bonus"]) {
+        ws.write_string(top + 1, c, head)?;
+    }
+    let first = top + 3;
+    for i in 0..9u32 {
+        let (r, n) = (first - 1 + i, first + i);
+        let (amount, old, new) = (f64::from(100 + i * 10), f64::from(20 + i), f64::from(40 + i));
+        if later && (2..6).contains(&i) {
+            ws.write_string_with_format(r, 0, format!("Item {i}"), &bold)?;
+        } else {
+            ws.write_string(r, 0, format!("Item {i}"))?;
+        }
+        ws.write_number(r, 1, amount)?;
+        ws.write_number(r, 2, old)?;
+        ws.write_number(r, 3, new)?;
+        let (column, basis) = if later { ("D", new) } else { ("C", old) };
+        ws.write_formula(r, 4, formula(&format!("=B{n}/${column}{n}"), &(amount / basis).to_string()))?;
+        if later && matches!(i, 1 | 2 | 5) {
+            ws.write_number(r, 5, amount * 3.0)?;
+        } else {
+            ws.write_formula(r, 5, formula(&format!("=B{n}*2"), &(amount * 2.0).to_string()))?;
+        }
+    }
+    let last = first + 8;
+    ws.write_string(last, 0, "Total")?;
+    for (c, column, total) in [(1, "B", 1260), (2, "C", 216), (3, "D", 396)] {
+        let sum = format!("SUM({column}{first}:{column}{last})");
+        let text = if later { format!("=ROUND({sum},0)") } else { format!("={sum}") };
+        ws.write_formula(last, c, formula(&text, &total.to_string()))?;
+    }
+    Ok(())
+}
 
 fn book(later: bool) -> Result<Workbook, XlsxError> {
     let mut wb = Workbook::new();
@@ -56,6 +96,15 @@ fn book(later: bool) -> Result<Workbook, XlsxError> {
     notes.write_string(0, 0, "Accounting policies")?;
     notes.write_string(1, 0, "Inventory is measured at the lower of cost and net realisable value.")?;
     notes.write_formula(2, 0, formula("='Balance sheet'!B5", "2100"))?;
+
+    ratios(wb.add_worksheet().set_name("Ratios")?, later, 0)?;
+    // The same changes below a row the later version inserts at the top.
+    let shifted = wb.add_worksheet().set_name("Ratios shifted")?;
+    shifted.write_string(0, 0, "Bonus and ratio by item")?;
+    if later {
+        shifted.write_string(1, 0, "Inserted: basis changed this year")?;
+    }
+    ratios(shifted, later, if later { 2 } else { 1 })?;
     Ok(wb)
 }
 

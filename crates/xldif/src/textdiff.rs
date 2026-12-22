@@ -53,7 +53,7 @@ impl Serialize for Part {
 /// part is a `[start, end)` range in UTF-16 code units (how the report's
 /// script indexes a string) of the base's text, or of the other's for
 /// [`Part::Added`].
-#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Marks(pub Vec<(Part, u32, u32)>);
 

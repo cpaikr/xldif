@@ -436,10 +436,12 @@ ul.off li.cur { outline: 2px solid var(--c); outline-offset: 2px; box-shadow: 0 
 #tip.pinned { pointer-events: auto; overscroll-behavior: contain; }
 .tip-diff { padding: 13px 16px 14px; }
 .tip-diff + .tip-diff, .tip-cell { border-top: 1px solid var(--rule); }
-.tip-head { display: flex; align-items: center; gap: 8px; color: var(--soft); }
+.tip-head { display: flex; align-items: baseline; gap: 8px; color: var(--soft); }
 .tip-kind { flex: none; color: var(--ink); font-weight: 600; }
 .tip-status { flex: none; color: var(--c); font-weight: 600; }
 .tip-at { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The cell in full, then the group it is part of, which wraps. */
+.tip-at:has(+ .tip-group) { flex: none; color: var(--ink); }
 .tip-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-top: 6px; font-size: 22px; line-height: 1.35; }
 .tip-values > * { min-width: 0; overflow-wrap: anywhere; }
 .tip-values code { font-size: 18px; }

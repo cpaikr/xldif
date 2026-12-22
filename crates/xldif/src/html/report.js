@@ -7,10 +7,12 @@
   var desc = document.getElementById('desc');
   var sheets = [].slice.call(document.querySelectorAll('section.sheet'));
   var links = [].slice.call(document.querySelectorAll('nav a[data-t]'));
-  // The open sheet, its stops in order (every place in its grids a change
-  // shows, then each change listed under them), and the current stop. A
-  // stop's place in `stops` is its number, on its tag and its card.
-  var current = 0, stops = [], at = -1;
+  // The open sheet, its stops in order (the first place in its grids of
+  // every change shown, then each change listed under them), the current
+  // stop, and the place selected for it: the stop's own, or another cell
+  // of its change that was clicked. A stop's place in `stops` is its
+  // number, on its tags and its card.
+  var current = 0, stops = [], at = -1, chosen = null;
   // The element the pinned card belongs to, and what it describes.
   var pinned = null, pinnedWith = null;
 
@@ -54,6 +56,41 @@
   // Where a change is on each side, once when the two agree or one side
   // has none.
   function span(c) { var b = where(c.base), o = where(c.other); return !b || !o || b === o ? b || o : b + ' → ' + o; }
+  // A block's first row and column and its size, or null for one cell and
+  // for an object's ranges, which are the object's own. Changes that repeat
+  // over a block are folded into one, which names its first cell too.
+  function columnNumber(col) { return col.split('').reduce(function (n, x) { return n * 26 + x.charCodeAt(0) - 64; }, 0); }
+  function columnName(n) { var s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
+  function block(l) {
+    var m = l && l.cell && l.range && /^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(l.range);
+    return m ? { row: +m[2], col: columnNumber(m[1]), rows: m[4] - m[2] + 1, cols: columnNumber(m[3]) - columnNumber(m[1]) + 1 } : null;
+  }
+  // Change `i` of sheet `s` as the card shows it at a cell, which `sides`
+  // gives as each grid has it (none for a listed change: its first cell).
+  // A folded change holds its first cell's address, formulas, `expected`,
+  // and marks; here they are the cell's own, and `group` says what it is
+  // part of.
+  function seenAt(c, s, i, sides) {
+    var sheet = data.sheets[s] || {}, marks = (sheet.marks || {})[i];
+    var b = block(c.base), o = block(c.other), size = o || b;
+    if (!size) return { c: c, i: i, marks: marks };
+    // The cell's place in the block, row by row, from whichever side has it.
+    function placeIn(l, side) {
+      var m = l && side && /^([A-Z]+)(\d+)$/.exec(side.at);
+      return m ? (m[2] - l.row) * l.cols + columnNumber(m[1]) - l.col : -1;
+    }
+    var n = Math.max(0, placeIn(o, sides && sides.o), placeIn(b, sides && sides.b));
+    function own(l, from, side) {
+      if (!from) return l;
+      var x = { cell: columnName(from.col + n % from.cols) + (from.row + Math.floor(n / from.cols)) };
+      if (l.formula !== undefined) x.formula = n && side ? side.formula.slice(1) : l.formula;
+      return x;
+    }
+    var cells = (sheet.cells || {})[i] || {}, it = Object.assign({}, c, { base: own(c.base, b, sides && sides.b), other: own(c.other, o, sides && sides.o) });
+    if (n && cells.expected) it.expected = cells.expected[n - 1];
+    (cells.marks || []).forEach(function (m) { if (m[0] <= n) marks = m[1]; });
+    return { c: it, i: i, marks: marks, group: span(c) + ', 같은 변경 ' + (size.rows * size.cols).toLocaleString('en-US') + '개' };
+  }
   var NONE = '(없음)';
   function blank(t) { return t === '' || t == null ? NONE : String(t); }
   function isFormula(c) { return !!((c.base && c.base.formula !== undefined) || (c.other && c.other.formula !== undefined)); }
@@ -118,11 +155,11 @@
     tr.appendChild(side('td', 'tip-new', blank(b), code, '이후 '));
     table.appendChild(tr);
   }
-  // A change: its head (number, kind, status, where), then what changed.
-  // `s` is its sheet, or -1 for a workbook change; `n` its number, shown
-  // on the first change of a place.
-  function describe(c, s, i, box, n) {
-    var sheet = data.sheets[s] || {}, marks = sheet.marks || {}, dif = (sheet.dif || {})[i];
+  // A change as `seenAt` gives it: its head (number, kind, status, the
+  // cell, the group it is part of), then what changed. `s` is its sheet, or
+  // -1 for a workbook change; `n` its number, where the card shows it.
+  function describe(seen, s, box, n) {
+    var c = seen.c, i = seen.i, sheet = data.sheets[s] || {}, marks = sheet.marks || {}, dif = (sheet.dif || {})[i];
     var row = el('div', 'tip-diff tone ' + toneOf(c, s, i));
     var head = el('div', 'tip-head');
     if (n) head.appendChild(el('span', 'tag', n));
@@ -130,10 +167,11 @@
     head.appendChild(el('span', 'tip-status', STATUS[c.status] || c.status));
     var loc = s < 0 ? c.id : span(c);
     if (loc) head.appendChild(el('span', 'tip-at', loc));
+    if (seen.group) head.appendChild(el('span', 'tip-group', '(' + seen.group + ')'));
     row.appendChild(head);
     var table = el('table', 'tip-props');
     if (c.kind === 'value' || c.kind === 'formula') {
-      values(row, val(c.base), val(c.other), marks[i], isFormula(c));
+      values(row, val(c.base), val(c.other), seen.marks, isFormula(c));
       if (dif) {
         var line = el('div', 'tip-dif');
         var d = line.appendChild(el('span', null, '차이 '));
@@ -172,12 +210,10 @@
     if (table.rows.length) row.appendChild(table);
     box.appendChild(row);
   }
-  // The selected cell as each grid has it, where that adds to the changes
-  // `cs` described above it: its address when no heading names it, and its
-  // formula when no change shows one.
+  // A cell as each grid has it: its address, formula, and text.
   function formulaOf(td) { return td.getAttribute('data-f') || (td.tip ? td.formula : td.title) || ''; }
-  function cell(stop, cs, box) {
-    if (!stop || stop.row < 0 || stop.col < 1) return;
+  function sidesOf(stop) {
+    if (!stop || stop.row < 0 || stop.col < 1) return null;
     var view = sheets[current].view, sides = { b: null, o: null };
     (view.rows[stop.row] || []).forEach(function (tr) {
       var td = tr.children[stop.col];
@@ -185,13 +221,17 @@
       var head = tr.closest('table').tHead.rows[0].children[stop.col];
       sides[tr.closest('.pane').classList.contains('b') ? 'b' : 'o'] = { at: head.textContent + tr.firstChild.textContent, formula: formulaOf(td), text: td.textContent };
     });
-    if (!sides.b && !sides.o) return;
+    return sides.b || sides.o ? sides : null;
+  }
+  // The selected cell, where it adds to the changes `cs` described above
+  // it: its address when no heading names it, and its formula when no
+  // change shows one.
+  function cell(sides, cs, box) {
     function get(s, key) { return blank(sides[s] && sides[s][key]); }
     var table = el('table', 'tip-props');
     if (!cs.some(function (c) { return where(c.base) === get('b', 'at') || where(c.other) === get('o', 'at'); })) prop(table, '셀', get('b', 'at'), get('o', 'at'));
     var vf = cs.filter(function (c) { return c.kind === 'value' || c.kind === 'formula'; });
-    // A value change on a formula cell (its result moved) has no formula,
-    // and a change folded over a range has its first cell's.
+    // A value change on a formula cell (its result moved) has no formula.
     if (((sides.b && sides.b.formula) || (sides.o && sides.o.formula)) && !vf.some(function (c) { return isFormula(c) && blank(val(c.base)) === get('b', 'formula') && blank(val(c.other)) === get('o', 'formula'); })) {
       prop(table, '수식', get('b', 'formula'), get('o', 'formula'), true);
     }
@@ -205,15 +245,22 @@
     box.appendChild(wrap);
   }
   // Fills the card with changes `ids` of sheet `s` (-1: the workbook's),
-  // the place's number `n` on the first.
+  // each with its number where it differs from the one above it; `n` is
+  // the number of a listed change.
   function fill(ids, s, stop, n) {
     tip.textContent = '';
     var list = s < 0 ? data.objects : data.sheets[s] ? data.sheets[s].changes : [];
     // A hover shows a few; the pinned card scrolls, so it holds more.
     var room = tip.classList.contains('pinned') ? 50 : 4;
-    ids.slice(0, room).forEach(function (i, k) { describe(list[i], s, i, tip, k ? null : n); });
+    var sides = s >= 0 ? sidesOf(stop) : null, last = null;
+    var seen = ids.map(function (i) { return seenAt(list[i], s, i, sides); });
+    seen.slice(0, room).forEach(function (x) {
+      var no = stop ? sheets[s].view.numbers[x.i] : n;
+      describe(x, s, tip, no === last ? null : no);
+      last = no;
+    });
     if (ids.length > room) tip.appendChild(el('div', 'tip-more', '외 ' + (ids.length - room) + '건' + (room < 50 ? ' (클릭하면 더 보입니다)' : '')));
-    if (s >= 0) cell(stop, ids.map(function (i) { return list[i]; }), tip);
+    if (sides) cell(sides, seen.map(function (x) { return x.c; }), tip);
   }
   function place(anchor) {
     var r = anchor.getBoundingClientRect();
@@ -270,7 +317,7 @@
     } else {
       // Every change the grid does not mark (sheet properties, formatting
       // of rows with no values, changes too large to mark) is listed here.
-      var sheet = data.sheets[s], all = sec.querySelector('[data-nogrid]'), marked = load(sec, s).marked;
+      var sheet = data.sheets[s], all = sec.querySelector('[data-nogrid]'), marked = load(sec, s).numbers;
       (sheet ? sheet.changes : []).forEach(function (c, i) { if ((all || !marked[i]) && shown(s, i)) rest.push(i); });
       ul.innerHTML = rest.map(function (i, k) { return line(sheet.changes[i], i, s, first + k + 1); }).join('');
       if (rest.length) ul.insertAdjacentHTML('beforebegin', '<p class="off-title">' + (all ? '이 시트의 변경' : '셀에 표시되지 않은 변경') + ' ' + rest.length + '건</p>');
@@ -281,12 +328,16 @@
 
   // A sheet's content waits in a <template> until the sheet is first
   // opened (or searched); its grids are then read once into `sec.view`:
-  // - stops: every place a change shows, on either side (column headers,
-  //   row headers, cells), top to bottom, left to right. A place on both
-  //   sides is one stop (the other side's element); a change only on the
-  //   base side (a removed comment) still gets a stop.
-  // - index: 'row:col' → its stop; rows: row → its <tr> in each pane;
-  //   heads: each pane's header row; marked: the changes the grid marks.
+  // - places: 'row:col' → a place a change shows, on either side (column
+  //   headers, row headers, cells). A place on both sides is one (the other
+  //   side's element); a change only on the base side (a removed comment)
+  //   still has one.
+  // - stops: the places, top to bottom and left to right, where a change
+  //   shows first. A change over several cells is one stop, at its first
+  //   cell, unless another change starts at one of the others.
+  // - numbers: change → its stop's number; a place's `n` is its stop's, or
+  //   else that of the first change it shows.
+  // - rows: row → its <tr> in each pane; heads: each pane's header row.
   // Only the changes shown count, so a sheet has one view for each set of
   // filters; `sec.view` is the one in use.
   function unfold(sec) {
@@ -298,12 +349,12 @@
     var mode = mask;
     if (sec.views[mode]) return sec.view = sec.views[mode];
     unfold(sec);
-    var view = sec.view = sec.views[mode] = { stops: [], index: {}, rows: {}, heads: [], marked: {} }, seen = {};
+    var view = sec.view = sec.views[mode] = { stops: [], places: {}, numbers: {}, rows: {}, heads: [] };
     function add(e, owner, row, col) {
       var ids = owner.getAttribute('data-c').split(' ').filter(function (i) { return shown(s, Number(i)); });
       if (!ids.length) return;
-      ids.forEach(function (i) { view.marked[i] = 1; });
-      var k = row + ':' + col; if (seen[k]) return; seen[k] = 1; view.stops.push({ el: e, row: row, col: col });
+      var k = row + ':' + col, p = view.places[k] = view.places[k] || { el: e, row: row, col: col, ids: [] };
+      p.ids = p.ids.concat(ids.map(Number));
     }
     ['.pane.o', '.pane.b'].forEach(function (p) {
       var pane = sec.querySelector(p); if (!pane) return;
@@ -317,8 +368,12 @@
         if (tr.classList.contains('chg')) [].forEach.call(tr.children, function (td, col) { if (td.hasAttribute('data-c')) add(td, td, i, col); });
       });
     });
-    view.stops.sort(function (a, b) { return a.row - b.row || a.col - b.col; });
-    view.stops.forEach(function (st, k) { view.index[st.row + ':' + st.col] = k; });
+    Object.keys(view.places).map(function (k) { return view.places[k]; }).sort(function (a, b) { return a.row - b.row || a.col - b.col; }).forEach(function (p) {
+      var fresh = p.ids.filter(function (i) { return !view.numbers[i]; });
+      if (fresh.length) view.stops.push(p);
+      fresh.forEach(function (i) { view.numbers[i] = view.stops.length; });
+      p.n = fresh.length ? view.stops.length : view.numbers[Math.min.apply(null, p.ids)];
+    });
     return view;
   }
   // A sheet changed as a whole (added, removed, renamed, moved; html.rs's
@@ -348,6 +403,7 @@
     stops = grid.concat(items.map(function (li) { return { el: li, li: true }; }));
     hot(null);
     at = -1;
+    chosen = null;
     counter();
     rows();
     // Opened during a search, not by it: Enter goes on from this sheet.
@@ -391,23 +447,28 @@
   }
   function ids(e) { return (e.getAttribute('data-c') || (e.parentNode && e.parentNode.getAttribute('data-c')) || '').split(' ').filter(Boolean).map(Number).filter(function (i) { return shown(current, i); }); }
   // Every shown change at a place, from both sides: a change one side alone
-  // has there (a removed comment) shares the place's number and card.
+  // has there (a removed comment) shares the place's number and card. Those
+  // of the place's own number lead, before a group it is also part of.
   function placeIds(p) {
     var seen = {}, out = [];
     places(p.row, p.col).forEach(function (x) { ids(x).forEach(function (i) { if (!seen[i]) { seen[i] = 1; out.push(i); } }); });
-    return out.sort(function (a, b) { return a - b; });
+    var n = numberAt(p), numbers = sheets[current].view.numbers;
+    return out.sort(function (a, b) { return (numbers[b] === n) - (numbers[a] === n) || a - b; });
   }
   // A grid element's place: its row (-1 for the header) and column.
   function placeOf(e) {
     var tr = e.parentNode, row = tr.parentNode.tagName === 'THEAD' ? -1 : Number(tr.getAttribute('data-i'));
     return { row: row, col: [].indexOf.call(tr.children, e) };
   }
-  // A grid place's number, if it is a stop.
-  function numberAt(p) { var view = sheets[current].view, k = view && view.index[p.row + ':' + p.col]; return k === undefined ? null : k + 1; }
-  function select(k) {
+  // The place in the grid at a row and column, if a change shows there, and
+  // its number.
+  function known(p) { var view = sheets[current].view; return view && view.places[p.row + ':' + p.col]; }
+  function numberAt(p) { var k = known(p); return k ? k.n : null; }
+  // Selects stop `k`, at its own place or at another of its places.
+  function select(k, place) {
     if (!stops.length) return;
     at = (k + stops.length) % stops.length;
-    var stop = stops[at], e = stop.el, n = at + 1;
+    var stop = chosen = place || stops[at], e = stop.el, n = at + 1;
     unspot();
     hot(stop, n);
     counter();
@@ -477,10 +538,10 @@
       body.classList.toggle(f.cls, f.box.checked);
       tally();
       // Keep the selected place when the other view has a stop there too.
-      var was = at >= 0 && !stops[at].li ? stops[at] : null;
+      var was = at >= 0 && !chosen.li ? chosen : null;
       open(current);
-      var k = was && sheets[current].view ? sheets[current].view.index[was.row + ':' + was.col] : undefined;
-      if (k !== undefined) select(k);
+      var p = was && known(was);
+      if (p) select(p.n - 1, p);
       // Only a search of changed cells depends on the filters.
       if (words && within.checked) search();
     };
@@ -499,8 +560,8 @@
   document.addEventListener('click', function (e) {
     var t = target(e);
     if (t) {
-      var p = placeOf(t), k = sheets[current].view.index[p.row + ':' + p.col];
-      if (k !== undefined) select(k);
+      var p = placeOf(t), to = known(p);
+      if (to) select(to.n - 1, to);
       else if (ids(t).length) pin(t, placeIds(p), current, p, null);
       return;
     }

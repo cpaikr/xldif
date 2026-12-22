@@ -980,3 +980,70 @@ fn the_report_gives_a_difference_only_between_plain_numbers() {
     ];
     assert_eq!(difs, want.map(|(cell, text)| (cell.to_owned(), text.to_owned())));
 }
+
+#[test]
+fn the_report_holds_each_cell_of_a_folded_formula_change() {
+    // Rows 8 to 11 divide by another column, below a row the later workbook
+    // inserts: one change, whose own `formula` and `expected` are its first
+    // cell's. The card shows the selected cell's, so the grids carry each
+    // formula, and the data each `expected` and the marks that differ.
+    let rows = |later: bool| -> Vec<Vec<String>> {
+        let mut rows: Vec<Vec<String>> = (1..=11).map(|r| vec![format!("label {r}")]).collect();
+        if later {
+            rows.insert(1, vec!["inserted".into()]);
+        }
+        for i in 7..11 {
+            let (at, column) = if later { (i + 1, "D") } else { (i, "C") };
+            let n = at + 1;
+            rows[at].extend([
+                format!("{}", 100 + i),
+                "20".into(),
+                "40".into(),
+                format!("=ROUND(SUM(B{n})/SUM(${column}{n}),2)|{i}"),
+            ]);
+        }
+        rows
+    };
+    let book = |later| {
+        let rows = rows(later);
+        let rows: Vec<Vec<&str>> = rows.iter().map(|r| r.iter().map(String::as_str).collect()).collect();
+        let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        read_bytes(grid_book(&[("S", &rows)])).unwrap()
+    };
+    let (b, o) = (book(false), book(true));
+    let c = compare("a", &b, "b", &o, CompareOptions::default());
+    let formulas: Vec<&Change> = sheet(&c, "S").changes.iter().filter(|c| c.kind == Kind::Formula).collect();
+    assert_eq!(formulas.len(), 1, "the grouping stays");
+    assert_eq!(formulas[0].id, "s0:formula:E8:E11:E9:E12");
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], false);
+    for (at, column, rows) in [("base", "C", 8..=11), ("other", "D", 9..=12)] {
+        for n in rows {
+            let cell = format!("data-a=\"E{n}\" data-f=\"=ROUND(SUM(B{n})/SUM(${column}{n}),2)\"");
+            assert!(html.contains(&cell), "{at} E{n}");
+        }
+    }
+    let data = html.split_once("id=\"data\">").unwrap().1.split_once("</script>").unwrap().0;
+    let data: serde_json::Value = serde_json::from_str(data).unwrap();
+    let s = &data["sheets"][0];
+    let at = s["changes"].as_array().unwrap().iter().position(|c| c["kind"] == "formula").unwrap().to_string();
+    assert_eq!(s["changes"][at.parse::<usize>().unwrap()]["expected"], "ROUND(SUM(B9)/SUM($C9),2)");
+    let cells = &s["cells"][&at];
+    assert_eq!(
+        cells["expected"],
+        serde_json::json!([
+            "ROUND(SUM(B10)/SUM($C10),2)",
+            "ROUND(SUM(B11)/SUM($C11),2)",
+            "ROUND(SUM(B12)/SUM($C12),2)"
+        ])
+    );
+    // The marks part where a side's row number gains a digit (E9 → E10,
+    // then E10 → E11) and are shared by the last two cells.
+    let marks = cells["marks"].as_array().unwrap();
+    assert_eq!(marks.iter().map(|m| m[0].as_u64().unwrap()).collect::<Vec<_>>(), [1, 2]);
+    let (old, new) = ("=ROUND(SUM(B11)/SUM($C11),2)", "=ROUND(SUM(B12)/SUM($D12),2)");
+    let part = |kind: u64, text: &str| -> Vec<String> {
+        let parts = marks[1][1].as_array().unwrap().iter().filter(|m| m[0] == kind);
+        parts.map(|m| text[m[1].as_u64().unwrap() as usize..m[2].as_u64().unwrap() as usize].to_owned()).collect()
+    };
+    assert_eq!((part(1, old), part(2, new)), (vec!["B11".into(), "C11".into()], vec!["B12".into(), "D12".into()]));
+}
