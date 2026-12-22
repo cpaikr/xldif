@@ -10,6 +10,11 @@ permissions:
   contents: read
 
 jobs:
+  # The full suite on every CI platform, against the tagged commit.
+  verify:
+    if: github.actor == 'sjunepark'
+    uses: ./.github/workflows/ci.yml
+
   build:
     if: github.actor == 'sjunepark'
     # Windows only: xldif is used beside Excel. Other platforms build from
@@ -55,7 +60,7 @@ jobs:
           path: xldif-*.zip
 
   publish:
-    needs: build
+    needs: [verify, build]
     runs-on: ubuntu-26.04
     # Only this job writes: it creates the release.
     permissions:
