@@ -233,6 +233,48 @@ fn the_first_of_two_names_or_notes_is_read() {
     assert_eq!(against_itself(&book), xldif::diff::Summary::default());
 }
 
+/// A name is said again in each change to what it names, so one of 200 KB
+/// used by 2,000 formulas or formats made 400 MB of changes.
+#[test]
+fn a_name_longer_than_any_program_writes_is_refused() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let styles = |inside: &str| {
+        let xml = format!(r#"<styleSheet xmlns="{main}">{inside}</styleSheet>"#);
+        RawBook::new().sheet("S", "").workbook_rel("styles", "styles.xml").part("xl/styles.xml", xml.as_bytes())
+    };
+    let beside = |kind: &str, xml: &str| {
+        RawBook::new().sheet("S", "").sheet_rel(kind, "beside.xml").part("xl/worksheets/beside.xml", xml.as_bytes())
+    };
+    type Naming<'a> = &'a dyn Fn(&str) -> RawBook;
+    let places: [(&str, Naming<'_>); 11] = [
+        ("sheet", &|name| RawBook::new().sheet(name, "")),
+        ("defined name", &|name| {
+            let names = format!(r#"<definedNames><definedName name="{name}">S!$A$1</definedName></definedNames>"#);
+            RawBook::new().sheet("S", "").workbook_after(&names)
+        }),
+        ("font", &|name| styles(&format!(r#"<fonts><font><name val="{name}"/></font></fonts>"#))),
+        ("colour", &|name| styles(&format!(r#"<fonts><font><color rgb="{name}"/></font></fonts>"#))),
+        ("fill", &|name| styles(&format!(r#"<fills><fill><patternFill patternType="{name}"/></fill></fills>"#))),
+        ("edge", &|name| styles(&format!(r#"<borders><border><left style="{name}"/></border></borders>"#))),
+        ("alignment", &|name| styles(&format!(r#"<cellXfs><xf><alignment vertical="{name}"/></xf></cellXfs>"#))),
+        ("number format", &|name| {
+            styles(&format!(r#"<numFmts><numFmt numFmtId="170" formatCode="{name}"/></numFmts>"#))
+        }),
+        ("cell style", &|name| styles(&format!(r#"<cellStyles><cellStyle name="{name}" xfId="0"/></cellStyles>"#))),
+        ("author", &|name| {
+            beside("comments", &format!("<comments><authors><author>{name}</author></authors></comments>"))
+        }),
+        ("person", &|name| {
+            let people = format!(r#"<personList><person id="1" displayName="{name}"/></personList>"#);
+            RawBook::new().sheet("S", "").workbook_rel("person", "people.xml").part("xl/people.xml", people.as_bytes())
+        }),
+    ];
+    for (what, book) in places {
+        assert!(read_bytes(book(&"가".repeat(1_024)).build()).is_ok(), "{what}");
+        assert_eq!(code(read_bytes(book(&"가".repeat(1_025)).build())), ErrorCode::InvalidArchive, "{what}");
+    }
+}
+
 /// Each reads as absent, which a comparison would show as deleted.
 #[test]
 fn what_the_file_refers_to_but_lacks_is_counted() {

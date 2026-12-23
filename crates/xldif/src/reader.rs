@@ -15,10 +15,11 @@ use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
-use dif_core::package::{self, Format, Package, Relationships};
+use dif_core::package::{Format, Package, Relationships};
 use dif_core::xml::{Event, Parser};
 
 use crate::cellref::{MAX_COL, MAX_ROW, cell_name, parse_cell};
+use crate::limits::{Budget, Limits, short};
 use crate::model::{
     BookFormat, CalcMode, Calculation, Cell, Comment, DefinedName, Formula, FormulaKind, LineProps, Row, Sheet,
     SheetKind, Value, Visibility, Warning, Workbook,
@@ -28,27 +29,6 @@ use crate::{Error, ErrorCode};
 
 /// The files xldif reads, as its messages name them.
 const WORKBOOK: Format = Format { tool: "xldif", app: "Excel", noun: "workbook", legacy: ".xls", extension: ".xlsx" };
-
-/// Bounds on what one workbook may make the reader do. The defaults sit far
-/// above real workbooks; tests lower them to exercise each bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Limits {
-    /// What the container may hold.
-    pub package: package::Limits,
-    /// Cells, rows, shared strings, sheets, and defined names together
-    /// (about 100 bytes of memory each).
-    pub max_records: usize,
-    /// Formula text written out for the cells of shared formulas, which the
-    /// file stores once: a long anchor shared by many cells would otherwise
-    /// cost its length once per cell.
-    pub max_formula_bytes: u64,
-}
-
-impl Default for Limits {
-    fn default() -> Self {
-        Self { package: package::Limits::default(), max_records: 20_000_000, max_formula_bytes: 1 << 29 }
-    }
-}
 
 /// Child elements of a string item that are not part of its text: phonetic
 /// readings shown above East Asian text.
@@ -72,32 +52,6 @@ pub fn read_bytes_with(bytes: Vec<u8>, limits: &Limits) -> Result<Workbook, Erro
 
 fn missing(part: &str) -> Error {
     Error::new(ErrorCode::InvalidXml, format!("the workbook has no {part} part"))
-}
-
-/// Counts records (cells, rows, shared strings, sheets, names) against
-/// [`Limits::max_records`], so memory stays proportional to the limit
-/// whatever the file's compression ratio.
-struct Budget {
-    left: usize,
-    limit: usize,
-    formula_bytes_left: u64,
-}
-
-impl Budget {
-    fn take_n(&mut self, n: usize) -> Result<(), Error> {
-        for _ in 0..n.min(self.left.saturating_add(1)) {
-            self.take()?;
-        }
-        Ok(())
-    }
-
-    fn take(&mut self) -> Result<(), Error> {
-        self.left = self.left.checked_sub(1).ok_or_else(|| {
-            Error::new(ErrorCode::InvalidArchive, format!("the workbook has more than {} records", self.limit))
-                .with_hint("cells, rows, shared strings, sheets, and names all count toward this bound")
-        })?;
-        Ok(())
-    }
 }
 
 /// A warning reading may leave: its code, and what it says of the things it
@@ -238,8 +192,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     }
     let format = if content_type.contains("macroEnabled") { BookFormat::Xlsm } else { BookFormat::Xlsx };
 
-    let mut budget =
-        Budget { left: limits.max_records, limit: limits.max_records, formula_bytes_left: limits.max_formula_bytes };
+    let mut budget = Budget::new(limits);
     let text = pkg.read_text(&workbook_part)?.ok_or_else(|| missing(&workbook_part))?;
     let wb = parse_workbook(&text, &workbook_part, &mut budget)?;
     let rels = pkg.relationships(&workbook_part)?;
@@ -249,7 +202,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         parse_shared_strings(text, part, &mut budget)
     })?;
     let styles = related_part(pkg, &rels, "styles", "cell styles", &mut notes, |text, part| {
-        crate::styles::parse_styles(text, part, &mut budget.left)
+        crate::styles::parse_styles(text, part, &mut budget)
     })?;
     let theme =
         related_part(pkg, &rels, "theme", "theme", &mut notes, |text, part| theme_colors(text, part).map(Some))?;
@@ -477,6 +430,7 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
                     let (Some(name), Some(rel_id)) = (e.attr("name"), e.attr("id")) else {
                         return Err(Error::new(ErrorCode::InvalidXml, format!("{part}: a sheet lacks name or r:id")));
                     };
+                    let name = short(format_args!("a sheet name in {part}"), name)?;
                     // A formula names a sheet without regard to case, so with
                     // two of one name nothing says which of them it reads.
                     if !sheet_names.insert(name.to_lowercase()) {
@@ -489,11 +443,11 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
                         Some("veryHidden") => Visibility::VeryHidden,
                         _ => Visibility::Visible,
                     };
-                    wb.sheets.push(SheetEntry { name: name.to_owned(), visibility, rel_id: rel_id.to_owned() });
+                    wb.sheets.push(SheetEntry { name, visibility, rel_id: rel_id.to_owned() });
                 }
                 "definedName" => {
                     budget.take()?;
-                    let name = e.attr("name").unwrap_or_default().to_owned();
+                    let name = short(format_args!("a defined name in {part}"), e.attr("name").unwrap_or_default())?;
                     let local_sheet = e.attr("localSheetId").map(str::to_owned);
                     let hidden = truthy(e.attr("hidden"));
                     let refers_to = p.text_until_end(&[])?;
@@ -653,7 +607,7 @@ fn parse_sheet(
                     }
                     next_row = index + 1;
                     next_col = 1;
-                    if let Some(props) = crate::sheet_objects::row_props(&e, index) {
+                    if let Some(props) = crate::sheet_objects::row_props(&e, index)? {
                         sheet.layout.rows.push(props);
                     }
                     row = Some(Row { index, cells: Vec::new() });
@@ -692,7 +646,7 @@ fn parse_sheet(
                 "sheetData" | "cols" | "mergeCells" | "hyperlinks" | "dataValidations" | "tableParts" => {}
                 "col" => {
                     budget.take()?;
-                    if let Some(props) = crate::sheet_objects::col_props(&e) {
+                    if let Some(props) = crate::sheet_objects::col_props(&e)? {
                         sheet.layout.cols.push(props);
                     }
                 }

@@ -33,6 +33,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   no process I/O:
   - [reader.rs](crates/xldif/src/reader.rs): workbook, shared strings,
     sheet parts, and the files external links name, into the model;
+  - [limits.rs](crates/xldif/src/limits.rs): what one workbook may cost: its
+    records, the length of its names;
   - [model.rs](crates/xldif/src/model.rs): the immutable workbook model;
   - [cellref.rs](crates/xldif/src/cellref.rs): A1 references and ranges;
   - [views.rs](crates/xldif/src/views.rs): `inspect` and `cells` results;
@@ -99,7 +101,9 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   ([package.rs](crates/dif-core/src/package.rs),
   [xml.rs](crates/dif-core/src/xml.rs), [reader.rs](crates/xldif/src/reader.rs)).
   Hostile input fails with `invalid_archive` instead of exhausting memory or
-  the stack. Alignment work is capped per gap; a gap beyond the cap, with
+  the stack. So does a name longer than 1,024 characters (`short` in
+  [limits.rs](crates/xldif/src/limits.rs)): each change to what a sheet, font,
+  number format, style, or author names says the name again. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
   diagonal, or paired by position, each with an `alignment_fallback`
   warning: the best alignment may have been missed. The same goes for sheets

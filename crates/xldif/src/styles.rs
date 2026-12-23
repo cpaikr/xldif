@@ -19,6 +19,7 @@ use std::fmt;
 use dif_core::xml::{Element, Event, Parser};
 
 use crate::Error;
+use crate::limits::{Budget, short};
 
 /// A color as the file names it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -51,19 +52,26 @@ impl fmt::Display for Color {
     }
 }
 
-fn color(e: &Element) -> Color {
-    if e.attr("auto").is_some_and(|v| v == "1" || v == "true") {
+/// A text attribute as [`short`] allows it, empty when absent: a format gives
+/// it to every cell that has the format.
+fn text(e: &Element, name: &str) -> Result<String, Error> {
+    short(format_args!("the {name} of <{}>", e.name), e.attr(name).unwrap_or_default())
+}
+
+fn color(e: &Element) -> Result<Color, Error> {
+    let color = if e.attr("auto").is_some_and(|v| v == "1" || v == "true") {
         Color::Auto
-    } else if let Some(rgb) = e.attr("rgb") {
-        Color::Rgb(rgb.to_ascii_uppercase())
-    } else if let Some(theme) = e.attr("theme").and_then(|t| t.parse().ok()) {
-        let tint = e.attr("tint").filter(|t| t.parse::<f64>().is_ok_and(|v| v != 0.0)).unwrap_or_default();
-        Color::Theme { index: theme, tint: tint.to_owned() }
+    } else if e.attr("rgb").is_some() {
+        Color::Rgb(text(e, "rgb")?.to_ascii_uppercase())
+    } else if let Some(index) = e.attr("theme").and_then(|t| t.parse().ok()) {
+        let tint = Some(text(e, "tint")?).filter(|t| t.parse::<f64>().is_ok_and(|v| v != 0.0)).unwrap_or_default();
+        Color::Theme { index, tint }
     } else if let Some(i) = e.attr("indexed").and_then(|t| t.parse().ok()) {
         Color::Indexed(i)
     } else {
         Color::None
-    }
+    };
+    Ok(color)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -379,14 +387,15 @@ fn read_font(p: &mut Parser<'_>) -> Result<Font, Error> {
                 depth += 1;
                 let val = e.attr("val");
                 match e.name.as_str() {
-                    "name" | "rFont" => val.unwrap_or_default().clone_into(&mut font.name),
-                    "sz" => val.unwrap_or_default().clone_into(&mut font.size),
+                    "name" | "rFont" => font.name = text(&e, "val")?,
+                    "sz" => font.size = text(&e, "val")?,
                     "b" => font.bold = val.is_none_or(|v| v != "0" && v != "false"),
                     "i" => font.italic = val.is_none_or(|v| v != "0" && v != "false"),
                     "strike" => font.strike = val.is_none_or(|v| v != "0" && v != "false"),
-                    "u" => val.unwrap_or("single").clone_into(&mut font.underline),
-                    "vertAlign" => val.unwrap_or_default().clone_into(&mut font.vert_align),
-                    "color" => font.color = color(&e),
+                    "u" if val.is_none() => "single".clone_into(&mut font.underline),
+                    "u" => font.underline = text(&e, "val")?,
+                    "vertAlign" => font.vert_align = text(&e, "val")?,
+                    "color" => font.color = color(&e)?,
                     _ => {}
                 }
             }
@@ -412,11 +421,12 @@ fn read_fill(p: &mut Parser<'_>) -> Result<Fill, Error> {
             Event::Start(e) => {
                 depth += 1;
                 match e.name.as_str() {
-                    "patternFill" => e.attr("patternType").unwrap_or_default().clone_into(&mut fill.pattern),
-                    "fgColor" => fill.fg = color(&e),
-                    "bgColor" => fill.bg = color(&e),
+                    "patternFill" => fill.pattern = text(&e, "patternType")?,
+                    "fgColor" => fill.fg = color(&e)?,
+                    "bgColor" => fill.bg = color(&e)?,
                     // Gradient fills are rare; they compare by their type only.
-                    "gradientFill" => fill.pattern = format!("gradient:{}", e.attr("type").unwrap_or("linear")),
+                    "gradientFill" if e.attr("type").is_none() => "gradient:linear".clone_into(&mut fill.pattern),
+                    "gradientFill" => fill.pattern = format!("gradient:{}", text(&e, "type")?),
                     _ => {}
                 }
             }
@@ -445,14 +455,14 @@ fn read_border(e: &Element, p: &mut Parser<'_>) -> Result<Border, Error> {
                 depth += 1;
                 match e.name.as_str() {
                     "left" | "start" | "right" | "end" | "top" | "bottom" | "diagonal" if depth == 2 => {
-                        let style = e.attr("style").unwrap_or_default().to_owned();
+                        let style = text(&e, "style")?;
                         let slot = edge_slot(&mut border, &e.name);
                         slot.style = if style == "none" { String::new() } else { style };
                         edge = Some(e.name.clone());
                     }
                     "color" => {
                         if let Some(name) = &edge {
-                            edge_slot(&mut border, name).color = color(&e);
+                            edge_slot(&mut border, name).color = color(&e)?;
                         }
                     }
                     _ => {}
@@ -509,8 +519,8 @@ fn read_xf(e: &Element, p: &mut Parser<'_>, nested: bool) -> Result<Xf, Error> {
                 match c.name.as_str() {
                     "alignment" => {
                         xf.alignment = Alignment {
-                            horizontal: c.attr("horizontal").unwrap_or_default().to_owned(),
-                            vertical: c.attr("vertical").unwrap_or_default().to_owned(),
+                            horizontal: text(&c, "horizontal")?,
+                            vertical: text(&c, "vertical")?,
                             wrap: truthy(c.attr("wrapText")),
                             indent: c.attr("indent").and_then(|v| v.parse().ok()).unwrap_or(0),
                             rotation: c.attr("textRotation").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -535,45 +545,40 @@ fn read_xf(e: &Element, p: &mut Parser<'_>, nested: bool) -> Result<Xf, Error> {
 /// Parses `styles.xml` into its tables. Every entry (number format, font,
 /// fill, border, format, differential format, named style) counts against
 /// `budget`, so a small file cannot declare an unbounded table.
-pub fn parse_styles(text: &str, part: &str, budget: &mut usize) -> Result<Styles, Error> {
-    let mut p = Parser::new(text, part);
+pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles, Error> {
+    let mut p = Parser::new(xml, part);
     p.root(&["styleSheet"])?;
     let mut styles = Styles::default();
-    let mut take = || -> Result<(), Error> {
-        *budget = budget.checked_sub(1).ok_or_else(|| {
-            Error::new(crate::ErrorCode::InvalidArchive, format!("{part} defines more styles than xldif reads"))
-        })?;
-        Ok(())
-    };
     // Which list an element belongs to.
     let mut section = "";
     loop {
         match p.next()? {
             Event::Start(e) => match e.name.as_str() {
                 "numFmt" => {
-                    take()?;
+                    budget.take()?;
                     if let Some(id) = e.attr("numFmtId").and_then(|v| v.parse().ok()) {
-                        styles.num_fmts.push((id, e.attr("formatCode").unwrap_or_default().to_owned()));
+                        let code = text(&e, "formatCode")?;
+                        styles.num_fmts.push((id, code));
                     }
                 }
                 "font" if section == "fonts" => {
-                    take()?;
+                    budget.take()?;
                     styles.fonts.push(read_font(&mut p)?);
                 }
                 "fill" if section == "fills" => {
-                    take()?;
+                    budget.take()?;
                     styles.fills.push(read_fill(&mut p)?);
                 }
                 "border" if section == "borders" => {
-                    take()?;
+                    budget.take()?;
                     styles.borders.push(read_border(&e, &mut p)?);
                 }
                 "dxf" if section == "dxfs" => {
-                    take()?;
+                    budget.take()?;
                     styles.dxfs.push(p.describe_rest()?);
                 }
                 "xf" => {
-                    take()?;
+                    budget.take()?;
                     // Self-closing <xf/> ends at once; read_xf consumes children otherwise.
                     let xf = read_xf(&e, &mut p, true)?;
                     if section == "cellXfs" {
@@ -581,16 +586,16 @@ pub fn parse_styles(text: &str, part: &str, budget: &mut usize) -> Result<Styles
                     }
                 }
                 "cellStyle" => {
-                    take()?;
+                    budget.take()?;
                     if let Some(xf) = e.attr("xfId").and_then(|v| v.parse().ok()) {
                         // A built-in style is named in the language of the
                         // Excel that saved it (Normal, 표준), so it is known
                         // by its builtinId instead.
-                        let name = e
+                        let known = e
                             .attr("builtinId")
                             .and_then(|id| id.parse().ok())
-                            .and_then(|id| builtin_style_name(id, e.attr("iLevel")))
-                            .unwrap_or_else(|| e.attr("name").unwrap_or_default().to_owned());
+                            .and_then(|id| builtin_style_name(id, e.attr("iLevel")));
+                        let name = known.map_or_else(|| text(&e, "name"), Ok)?;
                         styles.style_names.push((xf, name));
                     }
                 }
@@ -621,7 +626,13 @@ pub fn parse_styles(text: &str, part: &str, budget: &mut usize) -> Result<Styles
 
 #[cfg(test)]
 mod tests {
-    use super::{Color, parse_styles};
+    use super::{Color, Styles};
+    use crate::Error;
+    use crate::limits::{Budget, Limits};
+
+    fn parse(xml: &str, max_records: usize) -> Result<Styles, Error> {
+        super::parse_styles(xml, "styles.xml", &mut Budget::new(&Limits { max_records, ..Limits::default() }))
+    }
 
     const STYLES: &str = r##"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
       <numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0;[Red]\(#,##0\)"/></numFmts>
@@ -650,7 +661,7 @@ mod tests {
 
     #[test]
     fn cell_formats_resolve_every_property() {
-        let styles = parse_styles(STYLES, "styles.xml", &mut 1000).unwrap();
+        let styles = parse(STYLES, 1000).unwrap();
         assert_eq!(styles.len(), 3);
         assert_eq!(styles.dxfs, ["font{b{}}"]);
         let plain = styles.format(0);
@@ -680,24 +691,24 @@ mod tests {
         let korean = STYLES
             .replace(r#"name="Normal" xfId="0" builtinId="0""#, r#"name="표준" xfId="0" builtinId="0""#)
             .replace(r#"name="Comma [0]""#, r#"name="쉼표 [0]""#);
-        let styles = parse_styles(&korean, "styles.xml", &mut 1000).unwrap();
+        let styles = parse(&korean, 1000).unwrap();
         assert_eq!((styles.format(0).style.as_str(), styles.format(1).style.as_str()), ("Normal", "Comma [0]"));
         assert_eq!(super::builtin_style_name(31, None).as_deref(), Some("40% - Accent1"));
         assert_eq!(super::builtin_style_name(52, None).as_deref(), Some("60% - Accent6"));
         assert_eq!(super::builtin_style_name(1, Some("2")).as_deref(), Some("RowLevel_3"));
         // A custom style keeps the name it was given.
         let custom = STYLES.replace(r#"name="Comma [0]" xfId="1" builtinId="6""#, r#"name="합계" xfId="1""#);
-        assert_eq!(parse_styles(&custom, "styles.xml", &mut 1000).unwrap().format(1).style, "합계");
+        assert_eq!(parse(&custom, 1000).unwrap().format(1).style, "합계");
     }
 
     #[test]
     fn style_tables_count_against_the_budget() {
-        assert!(parse_styles(STYLES, "styles.xml", &mut 5).is_err());
+        assert!(parse(STYLES, 5).is_err());
     }
 
     #[test]
     fn differences_name_each_property() {
-        let styles = parse_styles(STYLES, "styles.xml", &mut 1000).unwrap();
+        let styles = parse(STYLES, 1000).unwrap();
         let diff = styles.format(0).differences(&styles.format(2));
         assert_eq!(diff, [("numberFormat", "General".to_owned(), "mm-dd-yy".to_owned())]);
         assert!(styles.format(1).differences(&styles.format(1)).is_empty());

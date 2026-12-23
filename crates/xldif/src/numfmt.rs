@@ -1371,7 +1371,9 @@ mod tests {
           <cellXfs count="6"><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="10"/><xf numFmtId="14"/>
             <xf numFmtId="5"/><xf numFmtId="60"/></cellXfs>
         </styleSheet>"#;
-        let styles = crate::styles::parse_styles(xml, "styles.xml", &mut 1000).unwrap();
+        let styles =
+            crate::styles::parse_styles(xml, "styles.xml", &mut crate::limits::Budget::new(&crate::Limits::default()))
+                .unwrap();
         let formats = Formats::new(&styles, false);
         let codes: Vec<Option<String>> = (0..6).map(|s| formats.code(s)).collect();
         let want = [None, Some("0.0%"), Some("0.00%"), Some("yyyy-mm-dd"), Some(locale_builtin(5)), None];

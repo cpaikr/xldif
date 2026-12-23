@@ -11,6 +11,7 @@ use dif_core::package::Relationships;
 use dif_core::xml::{Element, Event, Parser};
 
 use crate::cellref::Range;
+use crate::limits::short;
 use crate::model::{Comment, LineProps, RangeRule};
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
@@ -29,22 +30,25 @@ pub fn parse_sqref(text: &str) -> Vec<Range> {
 }
 
 /// A `<row>` element's record, when it sets anything a person sees.
-pub fn row_props(e: &Element, index: u32) -> Option<LineProps> {
-    let size = truthy(e.attr("customHeight")).then(|| e.attr("ht").unwrap_or_default().to_owned());
+pub fn row_props(e: &Element, index: u32) -> Result<Option<LineProps>, Error> {
+    let size = truthy(e.attr("customHeight")).then(|| short("a row's height", e.attr("ht").unwrap_or_default()));
+    let size = size.transpose()?;
     let hidden = truthy(e.attr("hidden"));
     let style = truthy(e.attr("customFormat")).then(|| e.attr("s").and_then(|s| s.parse().ok()).unwrap_or(0));
-    (size.is_some() || hidden || style.is_some()).then_some(LineProps { index, last: index, size, hidden, style })
+    Ok((size.is_some() || hidden || style.is_some()).then_some(LineProps { index, last: index, size, hidden, style }))
 }
 
 /// A `<col>` element's record (it may cover several columns), when it sets
 /// anything a person sees.
-pub fn col_props(e: &Element) -> Option<LineProps> {
-    let index: u32 = e.attr("min")?.parse().ok().filter(|m| (1..=crate::cellref::MAX_COL).contains(m))?;
+pub fn col_props(e: &Element) -> Result<Option<LineProps>, Error> {
+    let first = e.attr("min").and_then(|m| m.parse().ok()).filter(|m| (1..=crate::cellref::MAX_COL).contains(m));
+    let Some(index) = first else { return Ok(None) };
     let last: u32 = e.attr("max").and_then(|m| m.parse().ok()).unwrap_or(index).clamp(index, crate::cellref::MAX_COL);
-    let size = truthy(e.attr("customWidth")).then(|| e.attr("width").unwrap_or_default().to_owned());
+    let size = truthy(e.attr("customWidth")).then(|| short("a column's width", e.attr("width").unwrap_or_default()));
+    let size = size.transpose()?;
     let hidden = truthy(e.attr("hidden"));
     let style = e.attr("style").and_then(|s| s.parse().ok()).filter(|s| *s != 0);
-    (size.is_some() || hidden || style.is_some()).then_some(LineProps { index, last, size, hidden, style })
+    Ok((size.is_some() || hidden || style.is_some()).then_some(LineProps { index, last, size, hidden, style }))
 }
 
 /// Reads a `<dataValidation>` (just started) into a rule.
@@ -132,7 +136,10 @@ pub fn legacy_comments(text: &str, part: &str) -> Result<Vec<Comment>, Error> {
     let mut out = Vec::new();
     loop {
         match p.next()? {
-            Event::Start(e) if e.name == "author" => authors.push(decode_xstring(&p.text_until_end(&[])?)),
+            Event::Start(e) if e.name == "author" => {
+                let name = decode_xstring(&p.text_until_end(&[])?);
+                authors.push(short(format_args!("an author in {part}"), &name)?);
+            }
             Event::Start(e) if e.name == "comment" => {
                 let Some((row, col)) = e.attr("ref").and_then(crate::cellref::parse_cell) else {
                     p.skip_element()?;
@@ -158,7 +165,7 @@ pub fn persons(text: &str, part: &str) -> Result<HashMap<String, String>, Error>
         match p.next()? {
             Event::Start(e) if e.name == "person" => {
                 if let (Some(id), Some(name)) = (e.attr("id"), e.attr("displayName")) {
-                    out.insert(id.to_owned(), name.to_owned());
+                    out.insert(id.to_owned(), short(format_args!("a displayName in {part}"), name)?);
                 }
             }
             Event::Eof => return Ok(out),

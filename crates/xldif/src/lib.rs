@@ -10,6 +10,7 @@ pub mod diff;
 mod diff_objects;
 pub mod formula;
 pub mod html;
+mod limits;
 mod links;
 pub mod model;
 pub mod numfmt;
@@ -21,4 +22,5 @@ pub mod views;
 mod xstring;
 
 pub use dif_core::{Error, ErrorCode};
-pub use reader::{Limits, read_bytes, read_bytes_with, read_path, read_path_with};
+pub use limits::Limits;
+pub use reader::{read_bytes, read_bytes_with, read_path, read_path_with};
