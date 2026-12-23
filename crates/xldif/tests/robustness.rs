@@ -45,6 +45,20 @@ fn size_bounds_are_enforced() {
     }
 }
 
+#[test]
+fn a_workbook_without_sheets_or_with_two_of_one_name_is_refused() {
+    let message = |book: RawBook| {
+        let error = read_bytes(book.build()).expect_err("should fail");
+        assert_eq!(error.code, ErrorCode::InvalidXml);
+        error.message
+    };
+    assert_eq!(message(RawBook::new()), "xl/workbook.xml lists no sheets");
+    for (one, two) in [("Data", "Data"), ("Data", "DATA"), ("Été", "ÉTÉ")] {
+        let twice = message(RawBook::new().sheet(one, "").sheet("Between", "").sheet(two, ""));
+        assert_eq!(twice, format!("xl/workbook.xml lists two sheets named {two:?}"));
+    }
+}
+
 /// An empty part, or one with another root element, has none of the elements
 /// its reader looks for. Reading it as a part with nothing in it would show
 /// a damaged file as one with its cells, formats, or comments deleted.
@@ -75,6 +89,7 @@ fn a_part_that_is_not_what_it_should_be_is_refused() {
     };
     let sheet = |_: &str, xml: &str| RawBook::new().sheet_part("S", xml).build();
     let workbook = |kind: &str, xml: &str| {
+        let xml = &xml.replace("<workbook/>", r#"<workbook><sheets><sheet name="S" r:id="r1"/></sheets></workbook>"#);
         let rels =
             format!(r#"<Relationships><Relationship Id="r1" Type="{rel}/{kind}" Target="w.xml"/></Relationships>"#);
         let parts = [("[Content_Types].xml", "<Types/>"), ("_rels/.rels", &rels), ("w.xml", xml)];

@@ -389,6 +389,7 @@ fn truthy(v: Option<&str>) -> bool {
 
 fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<WorkbookPart, Error> {
     let mut p = Parser::new(text, part);
+    let mut sheet_names = HashSet::new();
     let mut wb = WorkbookPart {
         sheets: Vec::new(),
         names: Vec::new(),
@@ -419,6 +420,13 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
                     let (Some(name), Some(rel_id)) = (e.attr("name"), e.attr("id")) else {
                         return Err(Error::new(ErrorCode::InvalidXml, format!("{part}: a sheet lacks name or r:id")));
                     };
+                    // A formula names a sheet without regard to case, so with
+                    // two of one name nothing says which of them it reads.
+                    if !sheet_names.insert(name.to_lowercase()) {
+                        let twice = format!("{part} lists two sheets named {name:?}");
+                        return Err(Error::new(ErrorCode::InvalidXml, twice)
+                            .with_hint("Excel ignores case in a sheet's name and gives no two sheets one name"));
+                    }
                     let visibility = match e.attr("state") {
                         Some("hidden") => Visibility::Hidden,
                         Some("veryHidden") => Visibility::VeryHidden,
@@ -447,6 +455,9 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
                 }
                 _ => p.skip_element()?,
             },
+            Event::Eof if wb.sheets.is_empty() => {
+                return Err(Error::new(ErrorCode::InvalidXml, format!("{part} lists no sheets")));
+            }
             Event::Eof => return Ok(wb),
             _ => {}
         }

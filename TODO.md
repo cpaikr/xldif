@@ -76,12 +76,9 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: damaged or hostile files
 
-12. Two sheets with one name, or with names equal but for their case, are
-    accepted and paired wrongly. Two names in one scope, and two notes on one
-    cell, make a workbook differ from itself: one of each is kept as the
-    other's change. (A renamed sheet beside a new one with its old name keeps
-    ids unique.) Decided: refuse the sheets (`invalid_xml`); keep the first
-    name or note and warn (`duplicate_entry`, with Korean text in `html.rs`).
+12. Two names in one scope, and two notes on one cell, make a workbook differ
+    from itself: one of each is kept as the other's change. Decided: keep the
+    first and warn (`duplicate_entry`, with Korean text in `html.rs`).
 13. A shared-formula cell whose first cell is missing loses its formula
     without a warning. Decided: one warning with a count.
 23. A part that a relationship names but the archive lacks reads as absent
@@ -89,8 +86,6 @@ Numbers are never reused; a missing one has landed.
     comment is "deleted", with `styles.xml` missing formats change, and the
     same goes for a sheet's own relationships. Decided: warn, as
     `sheet_part_missing` does; good files may have dangling relationships.
-24. A workbook part that lists no sheets is accepted. Decided: refuse
-    (`invalid_xml`).
 
 ### Reproduced: quadratic time or memory
 
