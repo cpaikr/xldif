@@ -490,33 +490,42 @@ fn a_rule_is_read_at_the_first_cell_left_of_its_range() {
     }
 }
 
+/// Columns of figures under their names, on the lines `lines`, with one rule.
+fn table(kind: Kind, columns: &[(&str, u32)], lines: &[u32], rule: (&str, &str)) -> xldif::model::Workbook {
+    use std::fmt::Write as _;
+    let mut rows = String::new();
+    for (r, line) in (1..).zip([0].iter().chain(lines)) {
+        let _ = write!(rows, r#"<row r="{r}">"#);
+        for ((name, n), col) in columns.iter().zip('A'..) {
+            let _ = if r == 1 {
+                write!(rows, r#"<c r="{col}1" t="inlineStr"><is><t>{name}</t></is></c>"#)
+            } else {
+                write!(rows, r#"<c r="{col}{r}"><v>{}</v></c>"#, n * line * line)
+            };
+        }
+        rows.push_str("</row>");
+    }
+    let sheet = ruled_sheet(kind, &rows, &[rule]);
+    read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &sheet).build()).unwrap()
+}
+
 #[test]
 fn a_rule_is_read_at_the_first_column_left_of_its_range() {
-    use std::fmt::Write as _;
-    // Columns name, low, mid, and high; `low`, the first of the rule's, was
-    // deleted.
-    let book = |kind: Kind, columns: &[(&str, u32)], range: &str| {
-        let mut rows = String::new();
-        for r in 1..=8u32 {
-            let _ = write!(rows, r#"<row r="{r}">"#);
-            for ((name, n), col) in columns.iter().zip('A'..) {
-                let _ = if r == 1 {
-                    write!(rows, r#"<c r="{col}1" t="inlineStr"><is><t>{name}</t></is></c>"#)
-                } else {
-                    write!(rows, r#"<c r="{col}{r}"><v>{}</v></c>"#, n * r * r)
-                };
-            }
-            rows.push_str("</row>");
-        }
-        let sheet = ruled_sheet(kind, &rows, &[(range, "B2&gt;$A2")]);
-        read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &sheet).build()).unwrap()
-    };
+    // The second column, the first of the rule's, was deleted.
     let columns = [("name", 11), ("low", 23), ("mid", 37), ("high", 53)];
+    let without = [columns[0], columns[2], columns[3]];
+    let lines = [2, 3, 4, 5, 6, 7, 8];
     for kind in RULE_KINDS {
-        let base = book(kind, &columns, "B2:D8");
-        let other = book(kind, &[columns[0], columns[2], columns[3]], "B2:C8");
+        let base = table(kind, &columns, &lines, ("B2:D8", "B2&gt;$A2"));
+        let other = table(kind, &without, &lines, ("B2:C8", "B2&gt;$A2"));
         let c = compare("a", &base, "b", &other, CompareOptions::default());
         assert_eq!(c.summary.columns_only_base, 1);
+        assert!(of_kind(&c, kind).is_empty(), "{:?}", of_kind(&c, kind));
+        // A whole column that moved is whole still, a row less or not.
+        let base = table(kind, &columns, &lines, ("C1:C1048576", "C1&gt;$A1"));
+        let other = table(kind, &without, &lines[1..], ("B1:B1048576", "B1&gt;$A1"));
+        let c = compare("a", &base, "b", &other, CompareOptions::default());
+        assert_eq!((c.summary.columns_only_base, c.summary.rows_only_base), (1, 1));
         assert!(of_kind(&c, kind).is_empty(), "{:?}", of_kind(&c, kind));
     }
 }
@@ -536,10 +545,123 @@ fn a_rule_moved_or_extended_is_one_change_of_its_ranges() {
 }
 
 #[test]
-fn a_rule_whose_range_cannot_be_read_is_no_change_against_itself() {
-    // Other tools write whole columns without rows, which Excel does not.
+fn whole_columns_and_rows_are_ranges() {
+    // Excel writes a whole column with its first and last cell, other tools
+    // by its letter alone.
+    let shorter: Vec<&str> = LINES.iter().copied().filter(|l| *l != "land").collect();
     for kind in RULE_KINDS {
-        let rules: &[(&str, &str)] = &[("B:B", "B1&gt;0")];
+        let column: &[(&str, &str)] = &[("B:B", "B1&gt;0")];
+        let written: &[(&str, &str)] = &[("B1:B1048576", "B1&gt;0")];
+        // It is the whole column still when a row of it is deleted or added.
+        for (base, other) in [(&LINES[..], &LINES[..]), (&LINES, &shorter), (&shorter, &LINES)] {
+            assert!(rule_changes(kind, (base, column), (other, column)).is_empty());
+            assert!(rule_changes(kind, (base, column), (other, written)).is_empty());
+        }
+        let found = rule_changes(kind, (&LINES, column), (&LINES, &[("C:C", "C1&gt;0")]));
+        assert_eq!(found, ["Changed ranges B1:B1048576→C1:C1048576"]);
+        let found = rule_changes(kind, (&LINES, &[("3:5", "A3&gt;0")]), (&LINES, &[("3:6", "A3&gt;0")]));
+        assert_eq!(found, ["Changed ranges A3:XFD5→A3:XFD6"]);
+        // One range of several.
+        let several = |s: &'static str| -> [(&'static str, &'static str); 1] { [(s, "B2&gt;0")] };
+        let found = rule_changes(kind, (&LINES, &several("B2:B10 D:D")), (&LINES, &several("B2:B10 E:E")));
+        assert_eq!(found, ["Changed ranges D1:D1048576 B2:B10→E1:E1048576 B2:B10"]);
+        // A range nothing can be made of is no change against itself.
+        let rules: &[(&str, &str)] = &[("B2:", "B2&gt;0")];
         assert!(rule_changes(kind, (&LINES, rules), (&LINES, rules)).is_empty());
     }
+}
+
+/// `LINES` with one line typed over by another.
+fn typed_over(line: &str) -> Vec<&'static str> {
+    LINES.iter().map(|l| if *l == line { "unrelated" } else { *l }).collect()
+}
+
+#[test]
+fn a_rule_that_was_not_touched_is_no_change_where_a_row_was_typed_over() {
+    let with_a_row_above = |lines: &[&'static str]| -> Vec<&'static str> {
+        lines[..1].iter().copied().chain(["added"]).chain(lines[1..].iter().copied()).collect()
+    };
+    for kind in RULE_KINDS {
+        // The first or the last row of the list it reads on another sheet,
+        // also when the rule moved down a row itself.
+        let rule = |range: &'static str| [(range, "Lists!$A$2:$A$4")];
+        let base = ruled(kind, &LINES, &rule("B2:B10"), LISTS);
+        for list in [&["codes", "red", "green", "violet"], &["codes", "violet", "green", "blue"]] {
+            let other = ruled(kind, &LINES, &rule("B2:B10"), ("Lists", list));
+            let c = compare("a", &base, "b", &other, CompareOptions::default());
+            assert!(of_kind(&c, kind).is_empty(), "{:?}", of_kind(&c, kind));
+            let other = ruled(kind, &with_a_row_above(&LINES), &rule("B3:B11"), ("Lists", list));
+            let c = compare("a", &base, "b", &other, CompareOptions::default());
+            assert!(of_kind(&c, kind).is_empty(), "{:?}", of_kind(&c, kind));
+        }
+        // The first or the last row of its own ranges, and all of them, on
+        // which its formula reads the row above too.
+        let rules: &[(&str, &str)] = &[("B2:B10", "B2&gt;0"), ("C4:C6", "C4&gt;C3"), ("B5", "$C$5&gt;0")];
+        for line in ["cash", "stock", "land", "plant", "loans", "reserves"] {
+            let found = rule_changes(kind, (&LINES, rules), (&typed_over(line), rules));
+            assert!(found.is_empty(), "{line}: {found:?}");
+        }
+    }
+}
+
+#[test]
+fn a_rule_left_as_it_was_over_a_deleted_row_says_what_was_expected() {
+    // A line of the list was deleted, and the rule in C still names the row
+    // after the last one. The rule in B was adjusted, so the row was not
+    // typed over but deleted.
+    for kind in RULE_KINDS {
+        let base = ruled(kind, &LINES, &[("B2:B10", "Lists!$A$2:$A$4"), ("C2:C10", "Lists!$A$2:$A$4")], LISTS);
+        for list in [["codes", "red", "blue"], ["codes", "red", "green"]] {
+            let rules = [("B2:B10", "Lists!$A$2:$A$3"), ("C2:C10", "Lists!$A$2:$A$4")];
+            let c = compare("a", &base, "b", &ruled(kind, &LINES, &rules, ("Lists", &list)), CompareOptions::default());
+            let found = of_kind(&c, kind);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert_eq!(found[0].base.as_ref().unwrap().range().as_deref(), Some("C2:C10"));
+            let expected = found[0].expected.as_deref().unwrap();
+            assert!(expected.ends_with("; formula=Lists!$A$2:$A$3"), "{expected}");
+        }
+        // The same for the rows a rule covers: the last one was deleted.
+        let found = rule_changes(
+            kind,
+            (&LINES, &[("B2:B10", "$B$2&gt;0"), ("B2:B10", "$C$2&gt;0")]),
+            (&LINES[..9], &[("B2:B9", "$B$2&gt;0"), ("B2:B10", "$C$2&gt;0")]),
+        );
+        assert_eq!(found, ["Changed ranges B2:B9→B2:B10"]);
+    }
+}
+
+/// A sheet of these lines with a merge and a note on row 5.
+fn marked(lines: &[&str], merge: &str, note: &str) -> xldif::model::Workbook {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let sheet = format!(
+        r#"<worksheet xmlns="{main}"><sheetData>{}</sheetData><mergeCells count="1"><mergeCell ref="{merge}"/></mergeCells></worksheet>"#,
+        labelled(lines)
+    );
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let rels = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/comments" Target="../comments1.xml"/></Relationships>"#
+    );
+    let comments = format!(
+        r#"<comments xmlns="{main}"><authors><author>Kim</author></authors><commentList><comment ref="C5" authorId="0"><text><t>{note}</t></text></comment></commentList></comments>"#
+    );
+    let book = xldif_fixtures::raw::RawBook::new()
+        .sheet_part("Entry", &sheet)
+        .part("xl/worksheets/_rels/sheet1.xml.rels", rels.as_bytes())
+        .part("xl/comments1.xml", comments.as_bytes());
+    read_bytes(book.build()).unwrap()
+}
+
+#[test]
+fn merges_and_notes_stay_on_a_row_that_was_typed_over() {
+    let base = marked(&LINES, "D3:E5", "checked");
+    let c = compare("a", &base, "b", &marked(&typed_over("plant"), "D3:E5", "checked"), CompareOptions::default());
+    let kinds: Vec<Kind> = c.sheets[0].changes.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, [Kind::Row, Kind::Row], "{:?}", c.sheets[0].changes);
+    // What was changed on it is still found.
+    let c = compare("a", &base, "b", &marked(&typed_over("plant"), "D3:E6", "agreed"), CompareOptions::default());
+    let merges: Vec<Status> = of_kind(&c, Kind::Merge).iter().map(|m| m.status).collect();
+    assert_eq!(merges, [Status::OnlyBase, Status::OnlyOther]);
+    let notes = of_kind(&c, Kind::Comment);
+    assert_eq!((notes.len(), notes[0].status), (1, Status::Changed), "{notes:?}");
+    assert_eq!((notes[0].properties[0].base.as_str(), notes[0].properties[0].other.as_str()), ("checked", "agreed"));
 }

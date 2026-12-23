@@ -5,6 +5,7 @@
 //! for the module map and `PLAN.md` for the milestones.
 
 pub mod align;
+mod carry;
 pub mod cellref;
 pub mod diff;
 mod diff_objects;

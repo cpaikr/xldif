@@ -142,6 +142,12 @@ impl Naming {
         replace_sheets(tokens, |sheet| self.renumbered(sheet))
     }
 
+    /// A formula of either workbook with a renamed sheet's old name read as
+    /// its new one, so that both read alike whichever of the two they use.
+    pub fn rename<'a>(&self, tokens: &'a [Token]) -> Cow<'a, [Token]> {
+        replace_sheets(tokens, |sheet| self.renamed(sheet))
+    }
+
     /// A base formula's tokens under the names the other workbook uses, for
     /// links and sheets both.
     pub fn read<'a>(&self, tokens: &'a [Token]) -> Cow<'a, [Token]> {

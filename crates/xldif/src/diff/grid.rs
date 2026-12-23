@@ -1,7 +1,6 @@
 //! One sheet as alignment sees it: its content rows and columns, their
 //! labels, and the tokens their cells contribute.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::align::Item;
@@ -149,9 +148,10 @@ pub(super) struct Reading<'a> {
     /// When the two workbooks use different date systems: what to add to
     /// this workbook's date serials to put them on the 1900 scale.
     pub(super) date_offset: Option<f64>,
-    /// For the base workbook: what its formulas' links and sheets are called
-    /// in the other.
-    pub(super) naming: Option<&'a Naming>,
+    /// What the base workbook's links and sheets are called in the other.
+    pub(super) naming: &'a Naming,
+    /// Whether this is the base workbook.
+    pub(super) base: bool,
 }
 
 pub(super) fn display_label(text: &str) -> String {
@@ -258,13 +258,16 @@ impl<'a> Grid<'a> {
     /// What a cell at `row` contributes to alignment: its value and, when it
     /// has one, its formula in position-free form (so `=B5*2` in row 5 and
     /// `=B6*2` in row 6 are the same token, as they are after an insertion),
-    /// with links and sheets under the other workbook's names. A cell with
-    /// neither (formatting only, or an empty string) contributes nothing, so
-    /// its row or column is not an item at all.
+    /// with links and sheets under the other workbook's names. Formulas there
+    /// that still have a renamed sheet's old name are read under its new one
+    /// too, or rows of them would pair only with the files the other way
+    /// round. A cell with neither (formatting only, or an empty string)
+    /// contributes nothing, so its row or column is not an item at all.
     fn cell_tokens(&self, cell: &Cell, row: u32) -> impl Iterator<Item = Vec<u8>> {
         let formula = cell.formula.as_ref().filter(|f| !f.text.is_empty()).map(|f| {
             let tokens = formula::tokenize(&f.text);
-            let read = self.reading.naming.map_or(Cow::Borrowed(&tokens[..]), |naming| naming.read(&tokens));
+            let Reading { naming, base, .. } = self.reading;
+            let read = if base { naming.read(&tokens) } else { naming.rename(&tokens) };
             let form = formula::relative_form(&read, row, cell.col);
             [b"f".as_slice(), form.as_bytes()].concat()
         });

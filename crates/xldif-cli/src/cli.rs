@@ -145,7 +145,8 @@ Reading the result:
   conditional-format, hyperlink, sheet, name, theme, external-link), a status (changed, onlyBase, onlyOther, moved), base
   and other locations, and a numeric delta. A
   formula change shows both formulas and `expected`: the base formula as
-  Excel would have adjusted it for inserted and deleted rows and columns.
+  Excel would have adjusted it for inserted and deleted rows and columns
+  (also on a changed validation, conditional format, or name).
   The same change filled down a column folds into one change with a range;
   formulas that differ only by that adjustment are counted in
   summary.formulasAdjusted and not listed. summary.valueInput counts value
@@ -237,7 +238,7 @@ every cell that shares it, the formula as that cell reads it (formulaKind
         /// Only the sheet with this exact name; every worksheet when absent.
         #[arg(long)]
         sheet: Option<String>,
-        /// Only cells inside this range, such as A1:F40 or B5.
+        /// Only cells inside this range, such as A1:F40, B5, B:D, or 3:5.
         #[arg(long)]
         range: Option<String>,
         /// The most cells to list; 0 lists every cell.

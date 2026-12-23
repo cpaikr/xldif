@@ -21,7 +21,7 @@
 
 use std::fmt::Write as _;
 
-use crate::cellref::{MAX_COL, MAX_ROW, col_name, parse_col};
+use crate::cellref::{MAX_COL, MAX_ROW, Range, col_name, parse_col};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
@@ -47,6 +47,24 @@ pub enum Point {
 /// `#REF!A1`. No sheet can have this name: brackets are not allowed in one.
 const DELETED_SHEET: &str = "[#REF]";
 
+impl Point {
+    /// Its row, unless it is a whole column.
+    pub fn row(&self) -> Option<u32> {
+        match *self {
+            Self::Cell { row, .. } | Self::Row { row, .. } => Some(row),
+            Self::Col { .. } => None,
+        }
+    }
+
+    /// Its column, unless it is a whole row.
+    pub fn col(&self) -> Option<u32> {
+        match *self {
+            Self::Cell { col, .. } | Self::Col { col, .. } => Some(col),
+            Self::Row { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
     /// What stands before the `!`, unquoted: a sheet, a 3-D span
@@ -63,12 +81,19 @@ pub enum Target {
         /// The far corner of a range; both points have the same kind.
         end: Option<Point>,
     },
-    /// A defined name, table, or function of the sheet or workbook before
-    /// it (`Sheet1!Rate`). Compared without case; one with nothing before
-    /// it is [`Token::Text`].
+    /// A defined name, table, function, or link item (with its quotes) of
+    /// the sheet or workbook before it (`Sheet1!Rate`). Compared without
+    /// case; one with nothing before it is [`Token::Text`].
     Name(String),
     /// `#REF!`: the cells were deleted or shifted off the grid.
     Gone,
+}
+
+impl From<Range> for Target {
+    fn from(r: Range) -> Self {
+        let corner = |row, col| Point::Cell { row, col, row_abs: false, col_abs: false };
+        Self::Cells { start: corner(r.first_row, r.first_col), end: Some(corner(r.last_row, r.last_col)) }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,7 +193,9 @@ fn parse_reference(s: &str) -> Option<(Reference, usize)> {
     let gone = |s: &str| starts_with_ref_error(s).then_some((Target::Gone, 5));
     if let Some((sheet, used)) = parse_sheet(s) {
         let rest = &s[used..];
-        let name = || Some(name_len(rest)).filter(|n| *n > 0).map(|n| (Target::Name(rest[..n].to_owned()), n));
+        // What a DDE or OLE link reads is quoted: `[1]!'item 1'`.
+        let len = || if rest.starts_with('\'') { quoted(rest, '\'').1 } else { name_len(rest) };
+        let name = || Some(len()).filter(|n| *n > 0).map(|n| (Target::Name(rest[..n].to_owned()), n));
         if let Some((target, len)) = gone(rest).or_else(|| parse_cells(rest)).or_else(name) {
             return Some((Reference { sheet: Some(sheet), target }, used + len));
         }
@@ -385,62 +412,6 @@ pub fn same(a: &[Token], b: &[Token]) -> bool {
             _ => return false,
         }
     }
-}
-
-/// Whether a reference in the formula points at a row or column that exists
-/// on both sides (paired or moved) but under a different number: the cell
-/// it read moved, so unchanged text now reads something else. With the maps
-/// from the other side back to the base side, the same question asks whether
-/// the address the formula reads now was another row or column before.
-///
-/// A range is judged by its ends, and an end that stays inside the range
-/// does not count: rows reordered within a total leave it reading the same
-/// cells.
-pub fn retargets<'a>(tokens: &[Token], this: &'a SheetMap, sheet: impl Fn(&str) -> Option<&'a SheetMap>) -> bool {
-    let row = |p: &Point| match *p {
-        Point::Cell { row, .. } | Point::Row { row, .. } => Some(row),
-        Point::Col { .. } => None,
-    };
-    let col = |p: &Point| match *p {
-        Point::Cell { col, .. } | Point::Col { col, .. } => Some(col),
-        Point::Row { .. } => None,
-    };
-    // Whether an end of the span `a..=b` went outside it. A single reference
-    // is a span of one, so any other number is outside.
-    let leaves = |a: Option<u32>, b: Option<u32>, axis: &AxisMap| {
-        let (Some(a), Some(b)) = (a.or(b), b.or(a)) else { return false };
-        let span = a.min(b)..=a.max(b);
-        [a, b].iter().any(|&n| axis.exact(n).is_some_and(|m| !span.contains(&m)))
-    };
-    tokens.iter().any(|t| {
-        let Token::Ref(Reference { sheet: name, target: Target::Cells { start, end } }) = t else { return false };
-        let Some(map) = name.as_deref().map_or(Some(this), &sheet) else { return false };
-        let end = end.as_ref().unwrap_or(start);
-        leaves(row(start), row(end), &map.rows) || leaves(col(start), col(end), &map.cols)
-    })
-}
-
-/// Whether carrying a formula through an alignment (`moved`, from
-/// [`remap`] of `base`) made some range cover more rows or columns: rows or
-/// columns were inserted inside it, which Excel would have absorbed.
-pub fn widens(base: &[Token], moved: &[Token]) -> bool {
-    let span = |p: &Point, q: &Point| -> (u32, u32) {
-        match (*p, *q) {
-            (Point::Cell { row: r1, col: c1, .. }, Point::Cell { row: r2, col: c2, .. }) => {
-                (r1.abs_diff(r2), c1.abs_diff(c2))
-            }
-            (Point::Row { row: a, .. }, Point::Row { row: b, .. }) => (a.abs_diff(b), 0),
-            (Point::Col { col: a, .. }, Point::Col { col: b, .. }) => (0, a.abs_diff(b)),
-            _ => (0, 0),
-        }
-    };
-    let range = |t: &Token| match t {
-        Token::Ref(Reference { target: Target::Cells { start, end: Some(end) }, .. }) => Some(span(start, end)),
-        _ => None,
-    };
-    base.iter()
-        .zip(moved)
-        .any(|(b, m)| range(b).zip(range(m)).is_some_and(|(before, after)| after.0 > before.0 || after.1 > before.1))
 }
 
 /// The formula as written in the cell at `row`, `col`, in a position-free
@@ -727,7 +698,7 @@ pub struct SheetMap {
 impl SheetMap {
     /// The top left cell of what is left of a range, by its base numbers;
     /// `None` when nothing is.
-    pub fn first_kept(&self, r: crate::cellref::Range) -> Option<(u32, u32)> {
+    pub fn first_kept(&self, r: Range) -> Option<(u32, u32)> {
         Some((self.rows.first_kept(r.first_row, r.last_row)?, self.cols.first_kept(r.first_col, r.last_col)?))
     }
 }
@@ -735,18 +706,10 @@ impl SheetMap {
 /// A cell range carried through an alignment the way Excel moves a range:
 /// its corners follow their rows and columns, a deleted corner moves inward,
 /// and a range with nothing left is `None`.
-pub fn map_range(r: crate::cellref::Range, map: &SheetMap) -> Option<crate::cellref::Range> {
-    let corner = |row, col| Point::Cell { row, col, row_abs: false, col_abs: false };
-    let (a, b) = remap_range(&corner(r.first_row, r.first_col), &corner(r.last_row, r.last_col), &map.rows, &map.cols)?;
-    match (a, b) {
-        (Point::Cell { row: r1, col: c1, .. }, Point::Cell { row: r2, col: c2, .. }) => Some(crate::cellref::Range {
-            first_row: r1.min(r2),
-            first_col: c1.min(c2),
-            last_row: r1.max(r2),
-            last_col: c1.max(c2),
-        }),
-        _ => None,
-    }
+pub fn map_range(r: Range, map: &SheetMap) -> Option<Range> {
+    let (first_row, last_row) = remap_span(r.first_row, r.last_row, &map.rows)?;
+    let (first_col, last_col) = remap_span(r.first_col, r.last_col, &map.cols)?;
+    Some(Range { first_row, first_col, last_row, last_col })
 }
 
 fn remap_point(p: &Point, rows: &AxisMap, cols: &AxisMap) -> Option<Point> {
@@ -759,32 +722,38 @@ fn remap_point(p: &Point, rows: &AxisMap, cols: &AxisMap) -> Option<Point> {
     })
 }
 
-/// A range's corners after the alignment: a deleted corner moves inward to
-/// the nearest surviving row or column, as Excel shrinks a range when rows
-/// at its edge are deleted; a range with nothing left is `#REF!`.
+/// The ends of a range's rows or columns after the alignment, the lower
+/// first: a deleted end moves inward to the nearest surviving row or column,
+/// as Excel shrinks a range when rows at its edge are deleted, and every row
+/// is still every row. `None` when nothing is left.
+fn remap_span(a: u32, b: u32, axis: &AxisMap) -> Option<(u32, u32)> {
+    let (lo, hi) = (a.min(b), a.max(b));
+    if (lo, hi) == (1, axis.max) {
+        return Some((lo, hi));
+    }
+    Some((axis.map(axis.first_kept(lo, hi)?)?, axis.map(axis.last_kept(hi, lo)?)?))
+}
+
+/// A range's corners after the alignment.
 fn remap_range(start: &Point, end: &Point, rows: &AxisMap, cols: &AxisMap) -> Option<(Point, Point)> {
-    let span = |a: u32, b: u32, axis: &AxisMap| -> Option<(u32, u32)> {
-        let (lo, hi) = (a.min(b), a.max(b));
-        Some((axis.map(axis.first_kept(lo, hi)?)?, axis.map(axis.last_kept(hi, lo)?)?))
-    };
     match (*start, *end) {
         (
             Point::Cell { row: r1, col: c1, row_abs: ra1, col_abs: ca1 },
             Point::Cell { row: r2, col: c2, row_abs: ra2, col_abs: ca2 },
         ) => {
-            let (r1, r2) = span(r1, r2, rows)?;
-            let (c1, c2) = span(c1, c2, cols)?;
+            let (r1, r2) = remap_span(r1, r2, rows)?;
+            let (c1, c2) = remap_span(c1, c2, cols)?;
             Some((
                 Point::Cell { row: r1, col: c1, row_abs: ra1, col_abs: ca1 },
                 Point::Cell { row: r2, col: c2, row_abs: ra2, col_abs: ca2 },
             ))
         }
         (Point::Row { row: a, abs: x }, Point::Row { row: b, abs: y }) => {
-            let (a, b) = span(a, b, rows)?;
+            let (a, b) = remap_span(a, b, rows)?;
             Some((Point::Row { row: a, abs: x }, Point::Row { row: b, abs: y }))
         }
         (Point::Col { col: a, abs: x }, Point::Col { col: b, abs: y }) => {
-            let (a, b) = span(a, b, cols)?;
+            let (a, b) = remap_span(a, b, cols)?;
             Some((Point::Col { col: a, abs: x }, Point::Col { col: b, abs: y }))
         }
         _ => None,
@@ -814,6 +783,7 @@ pub fn remap<'a>(tokens: &[Token], this: &'a SheetMap, sheet: impl Fn(&str) -> O
 #[cfg(test)]
 mod tests {
     use super::{AxisMap, Point, Reference, SheetMap, Target, Token, remap, render, same, shift, tokenize};
+    use crate::carry::{Carry, Ways};
     use crate::links::Naming;
 
     /// The characters the tokenizer branches on.
@@ -870,18 +840,18 @@ mod tests {
             texts.sort_unstable();
             texts.dedup();
         }
-        let map = SheetMap {
-            rows: AxisMap::new(vec![(1, 2)], Vec::new(), Vec::new(), vec![1], 100),
-            cols: AxisMap::identity(100),
-        };
+        let rows = |pair, inserted| AxisMap::new(vec![pair], Vec::new(), Vec::new(), inserted, 100);
+        let map = |rows| SheetMap { rows, cols: AxisMap::identity(100) };
+        let ways = Ways { to: map(rows((1, 2), vec![1])), back: map(rows((2, 1), Vec::new())) };
+        let sheets = std::collections::HashMap::from([("a".to_owned(), ways)]);
         let naming = Naming::new(&["x".into()], &["y".into(), "x".into()], [("A".into(), "1".into())]);
         for text in &texts {
             let tokens = tokenize(text);
             let _ = super::relative_form(&tokens, 1, 1);
             let _ = render(&shift(&tokens, -1, -1));
             let read = naming.read(&tokens);
-            let moved = remap(&read, &map, |_| Some(&map));
-            let _ = (super::widens(&read, &moved), super::retargets(&read, &map, |_| None));
+            let carry = Carry { this: &sheets["a"], sheets: &sheets, naming: &naming };
+            let moved = carry.follow(&read, &tokens);
             // Every formula written back reads as the same one.
             for tokens in [&tokens[..], &read, &moved] {
                 let written = render(tokens);
@@ -950,6 +920,7 @@ mod tests {
             "Table1[Weight'[kg']]+B2",
             "Table1[Weight'[kg]+B2",
             "'It''s here'!Rate",
+            "[1]!'item 1'*2",
         ] {
             round_trip(f);
         }
@@ -970,6 +941,7 @@ mod tests {
             ("Calc!Rate", Some("Calc"), Target::Name("Rate".into())),
             ("'[1]Price list'!Rate", Some("[1]Price list"), Target::Name("Rate".into())),
             ("[1]!Rates[Amount]", Some("[1]"), Target::Name("Rates[Amount]".into())),
+            ("[1]!'item 1'", Some("[1]"), Target::Name("'item 1'".into())),
             ("Calc:End!#REF!", Some("Calc:End"), Target::Gone),
             ("#REF!A1", Some("[#REF]"), super::parse_cells("A1").unwrap().0),
             ("#REF!", None, Target::Gone),

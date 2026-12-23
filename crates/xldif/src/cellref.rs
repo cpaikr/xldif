@@ -40,12 +40,13 @@ pub fn parse_cell(text: &str) -> Option<(u32, u32)> {
     let text = text.replace('$', "");
     let split = text.find(|c: char| c.is_ascii_digit())?;
     let col = parse_col(&text[..split])?;
-    let digits = &text[split..];
-    if !digits.bytes().all(|b| b.is_ascii_digit()) || digits.starts_with('0') {
-        return None;
-    }
-    let row: u32 = digits.parse().ok()?;
-    (row <= MAX_ROW).then_some((row, col))
+    Some((parse_row(&text[split..])?, col))
+}
+
+/// Parses a row number as a reference writes it: digits, no leading zero.
+fn parse_row(digits: &str) -> Option<u32> {
+    let plain = digits.bytes().all(|b| b.is_ascii_digit()) && !digits.starts_with('0');
+    digits.parse().ok().filter(|row| plain && *row <= MAX_ROW)
 }
 
 /// A rectangle of cells, inclusive on both ends.
@@ -58,12 +59,31 @@ pub struct Range {
 }
 
 impl Range {
-    /// Parses `A1:C9` or a single cell `B5`; corners may come in any order.
+    /// Parses `A1:C9`, a single cell `B5`, whole columns `B:D`, or whole rows
+    /// `3:5`; corners may come in any order.
     pub fn parse(text: &str) -> Option<Self> {
-        let (a, b) = text.split_once(':').unwrap_or((text, text));
-        let (r1, c1) = parse_cell(a.trim())?;
-        let (r2, c2) = parse_cell(b.trim())?;
-        Some(Self { first_row: r1.min(r2), first_col: c1.min(c2), last_row: r1.max(r2), last_col: c1.max(c2) })
+        let Some((a, b)) = text.split_once(':') else {
+            return parse_cell(text.trim()).map(|(row, col)| Self::cell(row, col));
+        };
+        let (a, b) = (a.trim(), b.trim());
+        if let Some((a, b)) = parse_cell(a).zip(parse_cell(b)) {
+            return Some(Self::between(a, b));
+        }
+        let col = |s: &str| parse_col(s.strip_prefix('$').unwrap_or(s));
+        if let Some((a, b)) = col(a).zip(col(b)) {
+            return Some(Self::between((1, a), (MAX_ROW, b)));
+        }
+        let row = |s: &str| parse_row(s.strip_prefix('$').unwrap_or(s));
+        row(a).zip(row(b)).map(|(a, b)| Self::between((a, 1), (b, MAX_COL)))
+    }
+
+    pub fn cell(row: u32, col: u32) -> Self {
+        Self { first_row: row, first_col: col, last_row: row, last_col: col }
+    }
+
+    /// The range with these two cells as opposite corners.
+    fn between((r1, c1): (u32, u32), (r2, c2): (u32, u32)) -> Self {
+        Self { first_row: r1.min(r2), first_col: c1.min(c2), last_row: r1.max(r2), last_col: c1.max(c2) }
     }
 
     pub fn contains(&self, row: u32, col: u32) -> bool {
@@ -109,5 +129,21 @@ mod tests {
         assert_eq!(r.name(), "A1:C9");
         assert!(r.contains(5, 2) && !r.contains(10, 1));
         assert_eq!(Range::parse("B5").unwrap().name(), "B5");
+    }
+
+    #[test]
+    fn whole_columns_and_rows_reach_the_edges() {
+        for (text, name) in [
+            ("B:D", "B1:D1048576"),
+            ("$D:b", "B1:D1048576"),
+            ("C:C", "C1:C1048576"),
+            ("3:5", "A3:XFD5"),
+            ("$5:$3", "A3:XFD5"),
+        ] {
+            assert_eq!(Range::parse(text).map(|r| r.name()).as_deref(), Some(name), "{text}");
+        }
+        for bad in ["B", "3", "B:", ":5", "B:3", "B2:D", "0:3", "B:XFE", "1:1048577", "+3:5", "$$3:5"] {
+            assert_eq!(Range::parse(bad), None, "{bad}");
+        }
     }
 }

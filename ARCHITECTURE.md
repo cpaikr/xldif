@@ -32,6 +32,10 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     by the file they name, so a formula's `[1]` is read in the other
     workbook's numbering, and a renamed sheet under its new name, before it
     is compared;
+  - [carry.rs](crates/xldif/src/carry.rs): what a base formula, rule, name,
+    or range should be in the other workbook: as Excel would have adjusted
+    it, or as written where the other workbook still has it so and nothing it
+    reads went elsewhere (a row typed over aligns as deleted and inserted);
   - [styles.rs](crates/xldif/src/styles.rs): cell formats from `styles.xml`,
     resolved into comparable properties with symbolic colors;
   - [numfmt.rs](crates/xldif/src/numfmt.rs): number format codes rendered
@@ -236,11 +240,14 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - [`crates/xldif/tests/formulas.rs`](crates/xldif/tests/formulas.rs) covers
   formulas adjusted by inserted rows and by other sheets' rows, renamed
   and deleted sheets, rewrites with `expected`, formulas replaced by values, unchanged
-  text that reads a different cell after rows moved, malformed formulas,
-  folding, and external links renumbered or pointed at another file.
+  text that reads a different cell after rows moved, references over a row
+  typed over, malformed formulas, folding, external links renumbered or
+  pointed at another file, and defined names.
 - [`crates/xldif/tests/objects.rs`](crates/xldif/tests/objects.rs) covers
   formats, layout, and every object kind on `rust_xlsxwriter` output,
-  including an inserted row that every object must follow.
+  including an inserted row that every object must follow, and, on written
+  XML, rules whose ranges or formulas read deleted, inserted, moved, or
+  typed-over rows and other sheets.
 - [`crates/xldif/tests/compare.rs`](crates/xldif/tests/compare.rs) covers each
   alignment case: inserted, deleted, and moved rows; an inserted column with
   inserted rows; spacer rows; renumbered labels; renamed and moved sheets;

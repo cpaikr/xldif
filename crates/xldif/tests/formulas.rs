@@ -189,6 +189,19 @@ fn a_total_left_unchanged_over_an_inserted_row_is_a_change() {
 }
 
 #[test]
+fn a_total_down_to_a_blank_row_left_unchanged_over_inserted_rows_is_a_change() {
+    // The total covers the spacer row as well, which no row pairs with. Two
+    // lines were added above it and the total no longer reaches the second.
+    let base: Grid = &[&["Item", "Amount"], &["a", "1"], &["b", "2"], &[], &["Total", "=SUM(B2:B4)|3"]];
+    let other: Grid =
+        &[&["Item", "Amount"], &["a", "1"], &["b", "2"], &["c", "4"], &["d", "8"], &[], &["Total", "=SUM(B2:B4)|7"]];
+    let c = run(&[("S", base)], &[("S", other)]);
+    let f = formulas(&c);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].expected.as_deref(), Some("SUM(B2:B6)"));
+}
+
+#[test]
 fn folded_ranges_cover_only_changed_cells() {
     // The same edit on both sides of an inserted row: a folded range would
     // cover the inserted row too, so the edits stay separate, each with the
@@ -571,6 +584,95 @@ fn a_formula_left_on_a_renamed_sheets_old_name_is_a_change() {
     let f = formulas(&c);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].expected.as_deref(), Some("Model!B2"));
+}
+
+#[test]
+fn a_formula_beside_an_inserted_row_reads_a_list_whose_last_line_was_typed_over() {
+    // Each lookup moved down a row with its label, and the last rate it
+    // covers was replaced by another: Excel moved the one reference and left
+    // the other as it was.
+    let rates = |last: [&'static str; 2]| [["Won", "1"], ["Dollar", "1400"], last];
+    let look = |r: u32| format!("=VLOOKUP(A{r},Rates!$A$1:$B$3,2,0)+$B$1|9");
+    let sheet = |added: bool| -> Vec<Vec<String>> {
+        let mut rows = vec![vec!["Base".to_owned(), "5".to_owned()]];
+        if added {
+            rows.insert(0, vec!["New".to_owned(), "7".to_owned()]);
+        }
+        for label in ["Alpha", "Bravo", "Charlie"] {
+            let r = rows.len() as u32 + 1;
+            let formula = look(r).replace("$B$1|", if added { "$B$2|" } else { "$B$1|" });
+            rows.push(vec![label.to_owned(), formula]);
+        }
+        rows
+    };
+    let (sb, so) = (sheet(false), sheet(true));
+    let (gb, go) = (as_grid(&sb), as_grid(&so));
+    let (gb, go): (Vec<&[&str]>, Vec<&[&str]>) =
+        (gb.iter().map(Vec::as_slice).collect(), go.iter().map(Vec::as_slice).collect());
+    let (rb, ro) = (rates(["Euro", "1500"]), rates(["Yen", "9.5"]));
+    let (rb, ro): (Vec<&[&str]>, Vec<&[&str]>) =
+        (rb.iter().map(|r| &r[..]).collect(), ro.iter().map(|r| &r[..]).collect());
+    let c = run(&[("Lines", &gb), ("Rates", &rb)], &[("Lines", &go), ("Rates", &ro)]);
+    assert_eq!((c.summary.rows_only_base, c.summary.rows_only_other), (1, 2), "{:?}", c.sheets[1].changes);
+    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    assert_eq!(c.summary.formulas_adjusted, 3);
+}
+
+#[test]
+fn rows_of_formulas_left_on_a_sheets_old_name_pair_either_way_round() {
+    use std::fmt::Write as _;
+    // Another tool renamed Calc and left the formulas into it. The rows have
+    // no labels, and one was added at the top.
+    let book = |sheet: &str, added: u32| {
+        let (mut figures, mut pull) = (String::new(), String::new());
+        for r in 1..=12u32 {
+            let _ = write!(figures, r#"<row r="{r}"><c r="A{r}"><v>{}</v></c></row>"#, r * 7);
+            let at = r + added;
+            let _ = write!(
+                pull,
+                r#"<row r="{at}"><c r="A{at}"><f>Calc!$A${r}</f><v>{}</v></c><c r="B{at}"><f>Calc!Rate*{r}</f><v>{}</v></c></row>"#,
+                r * 10,
+                r * 1000,
+            );
+        }
+        if added > 0 {
+            pull.insert_str(0, r#"<row r="1"><c r="A1"><v>5</v></c><c r="B1"><v>6</v></c></row>"#);
+        }
+        named_book(&[(sheet, &figures), ("Pull", &pull)], "1")
+    };
+    let (base, other) = (book("Calc", 0), book("Model", 1));
+    let (there, back) = (compare_books(&base, &other), compare_books(&other, &base));
+    assert_eq!((there.summary.sheets_renamed, back.summary.sheets_renamed), (1, 1));
+    assert_eq!((there.summary.rows_only_base, there.summary.rows_only_other), (0, 1), "{:?}", there.summary);
+    assert_eq!((back.summary.rows_only_base, back.summary.rows_only_other), (1, 0), "{:?}", back.summary);
+}
+
+#[test]
+fn a_quoted_item_of_a_link_follows_its_number() {
+    // What a DDE or OLE link reads is an item, quoted when it is no name.
+    let book = |links: &[&str], n: u8| {
+        let rows = [("Widgets", format!("[{n}]!'item 1'"), 1.0), ("Gadgets", format!("[{n}]!'item 2'*2"), 2.0)];
+        let rows: Vec<(&str, &str, f64)> = rows.iter().map(|(l, f, v)| (*l, f.as_str(), *v)).collect();
+        linked_book(links, &rows, "1")
+    };
+    let c = compare_books(&book(&["Prices.xlsx", "Rates.xlsx"], 1), &book(&["Rates.xlsx", "Prices.xlsx"], 2));
+    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    let c = compare_books(&book(&["Prices.xlsx", "Rates.xlsx"], 1), &book(&["Prices.xlsx", "Rates.xlsx"], 2));
+    assert_eq!(formulas(&c).len(), 2);
+}
+
+#[test]
+fn a_defined_name_over_a_row_typed_over_is_not_a_change() {
+    let sheet = |last: &str, n: u32| {
+        format!(
+            r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Red</t></is></c><c r="B1"><v>41</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Green</t></is></c><c r="B2"><v>42</v></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>{last}</t></is></c><c r="B3"><v>{n}</v></c></row>"#
+        )
+    };
+    let base = named_book(&[("Codes", &sheet("Blue", 43))], "Codes!$A$1:$A$3");
+    let other = named_book(&[("Codes", &sheet("Violet", 97))], "Codes!$A$1:$A$3");
+    let c = compare_books(&base, &other);
+    assert_eq!((c.summary.rows_only_base, c.summary.rows_only_other), (1, 1), "{:?}", c.summary);
+    assert!(c.objects.is_empty(), "{:?}", c.objects);
 }
 
 #[test]

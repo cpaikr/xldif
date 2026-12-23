@@ -200,6 +200,7 @@
         prop(table, p.name, p.base, p.other);
       }
     });
+    if (c.expected && c.kind !== 'value' && c.kind !== 'formula') prop(table, '예상', '', c.expected);
     if (s < 0 && !(c.properties || []).length) {
       var t = (c.other && (c.other.text || val(c.other))) || (c.base && (c.base.text || val(c.base)));
       if (t) prop(table, '내용', c.base ? val(c.base) || c.base.text : '', c.other ? val(c.other) || c.other.text : '');

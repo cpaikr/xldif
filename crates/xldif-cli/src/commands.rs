@@ -196,7 +196,7 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 .map(|r| {
                     Range::parse(&r).ok_or_else(|| {
                         Error::new(ErrorCode::InvalidArgument, format!("--range {r:?} is not a cell or range"))
-                            .with_hint("use A1 notation, such as B5 or A1:F40")
+                            .with_hint("use A1 notation, such as B5, A1:F40, or B:D")
                     })
                 })
                 .transpose()?;
@@ -452,6 +452,11 @@ fn change_text(c: &Change) -> String {
     }
     for p in &c.properties {
         let _ = write!(line, "\t{}: {} → {}", p.name, escape(&p.base), escape(&p.other));
+    }
+    if c.kind != diff::Kind::Formula
+        && let Some(e) = &c.expected
+    {
+        let _ = write!(line, " (expected {})", escape(e));
     }
     if c.properties.is_empty()
         && let Some(text) = c.other.as_ref().or(c.base.as_ref()).and_then(|l| l.text.as_deref())

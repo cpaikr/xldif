@@ -88,7 +88,7 @@ two serial numbers: date cells are then compared by `date`, and their
 | `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it |
 | `format` | with `--formats`: number format, font, fill, borders, alignment, protection, or named style; `properties` lists each one; neighbouring cells with the same change fold into a range |
 | `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
-| `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, carried through the alignment before comparing |
+| `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, carried through the alignment before comparing; a changed `validation` or `conditionalFormat` has `rule` or `ranges` in `properties`, and `expected` where Excel would have adjusted its formulas |
 | `sheet` | visibility; added, removed, renamed, and moved sheets are sheet statuses |
 | `name`, `theme` | workbook-level, under `objects` |
 | `externalLink` | workbook-level, under `objects`: a file another workbook is linked to on one side only (`onlyBase`, `onlyOther`), or a link that names another file on each side (`changed`, with both targets) |
@@ -105,6 +105,8 @@ are not changes.
 - A formula whose text did not change but now reads a different cell, or a
   total that no longer covers an inserted row, is listed with `expected`;
   explain it as "Excel would have adjusted this to …, but it still reads …".
+  The same goes for a validation, a conditional format, or a defined name
+  with the same text on both sides.
 - A formula names another workbook by number (`[1]Prices!A1`), and the
   number is only a position in that workbook's list of links: xldif
   compares the files, so a renumbered link is not a change. A link

@@ -39,6 +39,7 @@ use std::collections::{HashMap, HashSet};
 use serde::Serialize;
 
 use crate::align::{self, Item};
+use crate::carry::{Carry, Ways};
 use crate::cellref::{MAX_COL, MAX_ROW, Range, cell_name, col_name};
 use crate::formula::{self, AxisMap, SheetMap};
 use crate::links::Naming;
@@ -555,32 +556,28 @@ pub fn compare(
     let aligned: Vec<(usize, usize, bool, Grid, Grid, Aligned)> = pairs
         .iter()
         .map(|&(bi, oi, renamed)| {
-            let reading = |offset: f64, naming| Reading {
+            let reading = |offset: f64, base: bool| Reading {
                 tolerance: options.tolerance,
                 date_offset: date_offsets.map(|_| offset),
-                naming,
+                naming: &naming,
+                base,
             };
-            let gb = Grid::new(&base.sheets[bi], &formats.0, reading(date_offset(base), Some(&naming)));
-            let go = Grid::new(&other.sheets[oi], &formats.1, reading(date_offset(other), None));
+            let gb = Grid::new(&base.sheets[bi], &formats.0, reading(date_offset(base), true));
+            let go = Grid::new(&other.sheets[oi], &formats.1, reading(date_offset(other), false));
             let al = align_grids(&gb, &go, options);
             (bi, oi, renamed, gb, go, al)
         })
         .collect();
     // By the other workbook's sheet names, which a base formula is read
     // under before its cells are carried over.
-    let by_name = |map: fn(&Aligned) -> SheetMap| -> HashMap<String, SheetMap> {
-        aligned.iter().map(|(_, oi, _, _, _, al)| (other.sheets[*oi].name.to_lowercase(), map(al))).collect()
-    };
-    let maps = by_name(Aligned::sheet_map);
-    // The same maps read from the other side: what an address there held on
-    // the base side.
-    let inverse = by_name(Aligned::inverse_map);
+    let ways: HashMap<String, Ways> =
+        aligned.iter().map(|(_, oi, _, _, _, al)| (other.sheets[*oi].name.to_lowercase(), al.ways())).collect();
 
     let mut sheets = Vec::new();
     let mut adjusted = 0;
     let mut computed = 0;
     let mut paired_other = vec![false; other.sheets.len()];
-    let shared = Shared { maps: &maps, inverse: &inverse, options, formats, date_offsets, naming: &naming };
+    let shared = Shared { options, formats, date_offsets };
     for (bi, b) in base.sheets.iter().enumerate() {
         let id = format!("s{}", sheets.len());
         let Some((_, oi, renamed, gb, go, al)) = aligned.iter().find(|a| a.0 == bi) else {
@@ -589,17 +586,15 @@ pub fn compare(
         };
         paired_other[*oi] = true;
         let o = &other.sheets[*oi];
-        let name = o.name.to_lowercase();
-        let (this, back) = (&maps[&name], &inverse[&name]);
-        let (mut changes, n_adjusted, n_computed) = sheet_changes(&id, gb, go, al, (this, back), &shared);
+        let carry = Carry { this: &ways[&o.name.to_lowercase()], sheets: &ways, naming: &naming };
+        let (mut changes, n_adjusted, n_computed) = sheet_changes(&id, gb, go, al, carry, &shared);
         adjusted += n_adjusted;
         computed += n_computed;
         let (bs, os) = (
             crate::diff_objects::Side { sheet: b, styles: &base.styles },
             crate::diff_objects::Side { sheet: o, styles: &other.styles },
         );
-        let carry = crate::diff_objects::Carry { this, maps: &maps, naming: &naming };
-        changes.extend(crate::diff_objects::sheet_object_changes(&id, bs, os, back, carry));
+        changes.extend(crate::diff_objects::sheet_object_changes(&id, bs, os, carry));
         changes.sort_by_key(order_key);
         if al.fell_back {
             pair_warnings.push(Warning {
@@ -632,7 +627,7 @@ pub fn compare(
             sheets.push(lone_sheet(id, Status::OnlyOther, &o.name));
         }
     }
-    let mut objects = workbook_objects(base, other, &maps, &naming);
+    let mut objects = workbook_objects(base, other, &ways, &naming);
     objects.extend(crate::links::changes(&base.external_links, &other.external_links));
     let mut summary = summarize(&sheets);
     summary.formulas_adjusted = adjusted;
@@ -652,12 +647,7 @@ pub fn compare(
 
 /// Defined names (compared by name and scope, their references carried
 /// through the alignments like formulas) and the theme.
-fn workbook_objects(
-    base: &Workbook,
-    other: &Workbook,
-    maps: &HashMap<String, SheetMap>,
-    naming: &Naming,
-) -> Vec<Change> {
+fn workbook_objects(base: &Workbook, other: &Workbook, sheets: &HashMap<String, Ways>, naming: &Naming) -> Vec<Change> {
     let blank = || Change {
         id: String::new(),
         kind: Kind::Name,
@@ -681,7 +671,9 @@ fn workbook_objects(
     };
     let other_names: HashMap<(String, String), &crate::model::DefinedName> =
         other.defined_names.iter().map(|n| (key(n, false), n)).collect();
-    let workbook_scope = SheetMap { rows: AxisMap::identity(MAX_ROW), cols: AxisMap::identity(MAX_COL) };
+    // A name's references all say their sheet.
+    let nowhere = || SheetMap { rows: AxisMap::identity(MAX_ROW), cols: AxisMap::identity(MAX_COL) };
+    let carry = Carry { this: &Ways { to: nowhere(), back: nowhere() }, sheets, naming };
     let mut out = Vec::new();
     let mut matched = HashSet::new();
     for n in &base.defined_names {
@@ -691,7 +683,7 @@ fn workbook_objects(
             Some(o) => {
                 matched.insert(k.clone());
                 let (stored, to) = (formula::tokenize(&n.refers_to), formula::tokenize(&o.refers_to));
-                let moved = formula::remap(&naming.read(&stored), &workbook_scope, |s| maps.get(&s.to_lowercase()));
+                let moved = carry.follow(&naming.read(&stored), &to);
                 if !formula::same(&moved, &to) {
                     out.push(Change {
                         id: format!("name:{}", label(n)),

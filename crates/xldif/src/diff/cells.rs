@@ -6,9 +6,9 @@ use std::collections::HashMap;
 use super::axis::Aligned;
 use super::grid::{Grid, numeric_text, value_bytes};
 use super::{Change, CompareOptions, Kind, Location, Place, Status};
+use crate::carry::Carry;
 use crate::cellref::{Range, cell_name, col_name};
-use crate::formula::{self, SheetMap};
-use crate::links::Naming;
+use crate::formula;
 use crate::model::{Formula, FormulaKind, Value, Workbook};
 use crate::numfmt::Formats;
 use crate::views::json_value;
@@ -39,16 +39,10 @@ pub(super) enum FormulaDiff {
     },
 }
 
-pub(super) fn diff_formulas(
-    fb: Option<&Formula>,
-    fo: Option<&Formula>,
-    (this, back): (&SheetMap, &SheetMap),
-    shared: &Shared,
-) -> FormulaDiff {
-    pub(super) fn usable(f: Option<&Formula>) -> Option<&Formula> {
+pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: Carry<'_>) -> FormulaDiff {
+    fn usable(f: Option<&Formula>) -> Option<&Formula> {
         f.filter(|f| f.kind != FormulaKind::DataTable && !f.text.is_empty())
     }
-    let (maps, inverse) = (shared.maps, shared.inverse);
     let text = |f: Option<&Formula>| f.map(|f| f.text.clone());
     match (usable(fb), usable(fo)) {
         (None, None) => FormulaDiff::Same,
@@ -60,29 +54,13 @@ pub(super) fn diff_formulas(
             // External workbooks are numbered per workbook and sheets can be
             // renamed, so the base formula is read under the other
             // workbook's names first.
-            let read = shared.naming.read(&stored);
+            let read = carry.naming.read(&stored);
             // The adjusted base formula is what the other side should read.
-            let moved = formula::remap(&read, this, |name| maps.get(&name.to_lowercase()));
-            let unchanged = formula::same(&read, &to);
-            // Unchanged text whose address now holds a cell that came from
-            // another row or column: a deleted row's place taken by the row
-            // below it.
-            let displaced = unchanged && formula::retargets(&to, back, |name| inverse.get(&name.to_lowercase()));
-            // Unchanged text where the adjustment only reflects a deleted row
-            // at a range's edge: a row edited in place can align as deleted
-            // plus inserted, so this is not evidence of a change. Unchanged
-            // text is reported when Excel would have widened a range over
-            // inserted rows (a total no longer covering a new line) or when a
-            // referenced cell that still exists moved.
-            let untouched = || {
-                unchanged
-                    && !formula::widens(&read, &moved)
-                    && !formula::retargets(&read, this, |name| maps.get(&name.to_lowercase()))
-            };
-            if !displaced && (formula::same(&moved, &to) || untouched()) {
+            let moved = carry.follow(&read, &to);
+            if formula::same(&moved, &to) {
                 // Another number for a link is no change to the text a person
                 // sees; another name for a sheet is one Excel made.
-                if formula::same(&shared.naming.relink(&stored), &to) {
+                if formula::same(&carry.naming.relink(&stored), &to) {
                     FormulaDiff::Same
                 } else {
                     FormulaDiff::Adjusted
@@ -114,22 +92,15 @@ pub(super) struct FormulaEdit {
     pub(super) shape: (String, String, String),
 }
 
-/// What every sheet pair's comparison reads besides its own grids.
+/// What every sheet pair's comparison reads besides its own grids and
+/// [`Carry`].
 pub(super) struct Shared<'a> {
-    /// Every sheet's row and column maps, for references across sheets, by
-    /// the other workbook's sheet names.
-    pub(super) maps: &'a HashMap<String, SheetMap>,
-    /// Those maps from the other side back to the base side, by the same
-    /// names.
-    pub(super) inverse: &'a HashMap<String, SheetMap>,
     pub(super) options: CompareOptions,
     /// The base and other workbooks' number formats.
     pub(super) formats: (Formats<'a>, Formats<'a>),
     /// When the workbooks use different date systems: what to add to each
     /// side's serials to put them on one scale.
     pub(super) date_offsets: Option<(f64, f64)>,
-    /// What the base workbook's links and sheets are called in the other.
-    pub(super) naming: &'a Naming,
 }
 
 /// What to add to a workbook's date serials to get 1900-system serials: the
@@ -143,7 +114,7 @@ pub(super) fn sheet_changes(
     gb: &Grid,
     go: &Grid,
     al: &Aligned,
-    (this, back): (&SheetMap, &SheetMap),
+    carry: Carry<'_>,
     shared: &Shared,
 ) -> (Vec<Change>, usize, usize) {
     let Shared { options, formats, .. } = shared;
@@ -199,7 +170,7 @@ pub(super) fn sheet_changes(
         for (cb, co) in cols {
             let (cell_b, cell_o) = (gb.cell(rb, cb), go.cell(ro, co));
             let (fb, fo) = (cell_b.and_then(|c| c.formula.as_ref()), cell_o.and_then(|c| c.formula.as_ref()));
-            match diff_formulas(fb, fo, (this, back), shared) {
+            match diff_formulas(fb, fo, carry) {
                 FormulaDiff::Same => {}
                 FormulaDiff::Adjusted => adjusted += 1,
                 FormulaDiff::Changed { expected, moved, base, other } => {

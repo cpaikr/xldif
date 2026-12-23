@@ -19,7 +19,8 @@ fn truthy(v: Option<&str>) -> bool {
 }
 
 /// `A1:B2 C3` (space-separated, as `sqref` writes it) into ranges; parts
-/// that are not ranges are skipped.
+/// that are not ranges are skipped. Excel writes a whole column as
+/// `B1:B1048576`, other tools as `B:B`.
 pub fn parse_sqref(text: &str) -> Vec<Range> {
     text.split_whitespace().filter_map(Range::parse).collect()
 }

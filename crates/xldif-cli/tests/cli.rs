@@ -380,6 +380,16 @@ fn reading_failures_have_stable_codes() {
     let env = failure(&xldif(["cells", s(&book), "--sheet", "Nope"]), "invalid_argument");
     assert!(env["error"]["hint"].as_str().unwrap().contains(r#""BS", "Notes""#));
     failure(&xldif(["cells", s(&book), "--sheet", "BS", "--range", "B0"]), "invalid_argument");
+    // Whole columns and rows.
+    for (range, column) in [("B:B", true), ("3:3", false)] {
+        let env = ok(&xldif(["cells", s(&book), "--sheet", "BS", "--range", range]), "cells");
+        let cells: Vec<&str> =
+            env["result"]["cells"].as_array().unwrap().iter().map(|c| c["cell"].as_str().unwrap()).collect();
+        assert!(
+            !cells.is_empty() && cells.iter().all(|c| if column { c.starts_with('B') } else { c.ends_with('3') }),
+            "{cells:?}"
+        );
+    }
     failure(&xldif(["inspect", s(&work.0.join("missing.xlsx"))]), "file_not_found");
     failure(&xldif(["inspect", s(&work.0)]), "file_not_found");
     let text = work.file("notes.xlsx", b"just text");

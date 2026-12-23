@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use super::grid::Grid;
 use super::{AlignMode, AlignmentView, CompareOptions, Run};
 use crate::align::{self, Alignment, Options};
+use crate::carry::Ways;
 use crate::cellref::{MAX_COL, MAX_ROW};
 use crate::formula::{AxisMap, SheetMap};
 
@@ -109,20 +110,14 @@ impl Aligned {
         AlignmentView { method: self.method, fell_back: self.fell_back, rows, row_moves, cols, col_moves }
     }
 
-    pub(super) fn sheet_map(&self) -> SheetMap {
-        let axis = |a: &Axis, max: u32| {
-            AxisMap::new(a.pairs.clone(), a.moves.clone(), a.lone_base.clone(), a.lone_other.clone(), max)
+    /// Where a base reference's rows and columns went, and back.
+    pub(super) fn ways(&self) -> Ways {
+        let map = |rows: Axis, cols: Axis| {
+            let axis = |a: Axis, max| AxisMap::new(a.pairs, a.moves, a.lone_base, a.lone_other, max);
+            SheetMap { rows: axis(rows, MAX_ROW), cols: axis(cols, MAX_COL) }
         };
-        SheetMap { rows: axis(&self.rows, MAX_ROW), cols: axis(&self.cols, MAX_COL) }
-    }
-
-    /// The map from the other side back to the base side.
-    pub(super) fn inverse_map(&self) -> SheetMap {
-        let flip = |v: &[(u32, u32)]| v.iter().map(|&(b, o)| (o, b)).collect::<Vec<_>>();
-        let axis = |a: &Axis, max: u32| {
-            AxisMap::new(flip(&a.pairs), flip(&a.moves), a.lone_other.clone(), a.lone_base.clone(), max)
-        };
-        SheetMap { rows: axis(&self.rows, MAX_ROW), cols: axis(&self.cols, MAX_COL) }
+        let (rows, cols) = (self.rows.clone(), self.cols.clone());
+        Ways { back: map(rows.clone().flipped(), cols.clone().flipped()), to: map(rows, cols) }
     }
 }
 
