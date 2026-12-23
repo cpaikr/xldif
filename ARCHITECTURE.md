@@ -22,7 +22,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   - [package.rs](crates/dif-core/src/package.rs): the bounded ZIP archive,
     member lookup, content types, and relationships;
   - [xml.rs](crates/dif-core/src/xml.rs): a pull parser with local names,
-    resolved references, and a depth cap;
+    resolved references, and a depth cap, for parts with the one root
+    element the reader asks for;
   - [align.rs](crates/dif-core/src/align.rs): sequence alignment of rows or
     columns (anchors on unique content, similarity in the gaps, moves);
   - [textdiff.rs](crates/dif-core/src/textdiff.rs): which words of two texts
@@ -92,15 +93,23 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
 
 - **No writes to inputs.** xldif only reads workbooks. A report written with
   `-o` never replaces an input, even with `--force`.
-- **Bounds.** File size, member count, each member's decompressed size
-  (measured while reading), total decompressed size, XML depth, and cell
-  count are capped ([package.rs](crates/dif-core/src/package.rs),
+- **Bounds.** File size, member count (before the list of members is read
+  whole), each member's decompressed size (measured while reading), total
+  decompressed size, relationships, XML depth, and cell count are capped
+  ([package.rs](crates/dif-core/src/package.rs),
   [xml.rs](crates/dif-core/src/xml.rs), [reader.rs](crates/xldif/src/reader.rs)).
   Hostile input fails with `invalid_archive` instead of exhausting memory or
   the stack. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
   diagonal, or paired by position, each with an `alignment_fallback`
   warning: the best alignment may have been missed.
+- **Damage is an error, not less content.** A part must hold the root
+  element its reader asks for, and only that one (`Parser::root`). An empty
+  part, or one of another kind, would otherwise read as a sheet or a style
+  table with nothing in it, and the comparison would show everything
+  deleted. A member is refused when the archive has another of that name
+  with different contents, because which of them is read depends on the
+  program.
 - **Excel converts; it never reads.** Where a workbook reaches the reader
   only through Excel, Excel saves a copy and that copy goes through the same
   reader as any other file, in a scratch directory removed before the

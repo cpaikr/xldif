@@ -3,7 +3,9 @@
 //! It yields namespace-agnostic local names (generators differ in prefixes:
 //! `<c>` and `<x:c>` are the same element), resolves entity and character
 //! references in text and attributes, and caps nesting depth so hostile
-//! input fails instead of exhausting the stack of a recursive consumer.
+//! input fails instead of exhausting the stack of a recursive consumer. A
+//! part that ends early, or that holds more than one root element, is an
+//! error and never a smaller document.
 
 use quick_xml::escape::resolve_xml_entity;
 use quick_xml::events::{BytesStart, Event as QEvent};
@@ -18,16 +20,42 @@ use crate::{Error, ErrorCode};
 pub const MAX_DEPTH: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attribute {
+    /// Local name, without any namespace prefix.
+    pub name: String,
+    /// Unescaped.
+    pub value: String,
+    /// Written with a namespace prefix.
+    pub prefixed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Element {
     /// Local name, without any namespace prefix.
     pub name: String,
-    /// Attributes by local name, values unescaped, in document order.
-    pub attrs: Vec<(String, String)>,
+    /// In document order.
+    pub attrs: Vec<Attribute>,
 }
 
 impl Element {
+    fn find(&self, wanted: impl Fn(&Attribute) -> bool) -> Option<&str> {
+        self.attrs.iter().find(|a| wanted(a)).map(|a| a.value.as_str())
+    }
+
+    /// The first attribute called `name`, with a prefix or without one.
     pub fn attr(&self, name: &str) -> Option<&str> {
-        self.attrs.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+        self.find(|a| a.name == name)
+    }
+
+    /// The attribute `name` without a prefix. An element may have both:
+    /// `<p:sldId id="256" r:id="rId2"/>`.
+    pub fn plain_attr(&self, name: &str) -> Option<&str> {
+        self.find(|a| a.name == name && !a.prefixed)
+    }
+
+    /// The attribute `name` with a prefix, such as `r:id`.
+    pub fn prefixed_attr(&self, name: &str) -> Option<&str> {
+        self.find(|a| a.name == name && a.prefixed)
     }
 }
 
@@ -42,12 +70,16 @@ pub enum Event {
     Eof,
 }
 
+/// Clone it to read an element twice.
+#[derive(Clone)]
 pub struct Parser<'a> {
     reader: Reader<&'a [u8]>,
     part: &'a str,
     depth: usize,
     /// The `End` owed for a self-closing tag.
     pending_end: Option<String>,
+    /// The root element was opened.
+    seen_root: bool,
 }
 
 fn local(name: &str) -> String {
@@ -59,7 +91,7 @@ impl<'a> Parser<'a> {
     pub fn new(text: &'a str, part: &'a str) -> Self {
         let mut reader = Reader::from_str(text);
         reader.config_mut().trim_text(false);
-        Self { reader, part, depth: 0, pending_end: None }
+        Self { reader, part, depth: 0, pending_end: None, seen_root: false }
     }
 
     fn error(&self, detail: impl std::fmt::Display) -> Error {
@@ -70,10 +102,36 @@ impl<'a> Parser<'a> {
         let mut attrs = Vec::new();
         for attr in start.attributes() {
             let attr = attr.map_err(|e| self.error(e))?;
-            let value = attr.normalized_value(XmlVersion::Implicit1_0).map_err(|e| self.error(e))?;
-            attrs.push((local(attr.key.as_ref()), value.into_owned()));
+            let value = attr.normalized_value(XmlVersion::Implicit1_0).map_err(|e| self.error(e))?.into_owned();
+            let key: &str = attr.key.as_ref();
+            attrs.push(Attribute { name: local(key), value, prefixed: key.contains(':') });
         }
         Ok(Element { name: local(start.name().as_ref()), attrs })
+    }
+
+    /// Counts an element that opens. At the top level only one may.
+    fn open(&mut self) -> Result<(), Error> {
+        if self.depth == 0 && std::mem::replace(&mut self.seen_root, true) {
+            return Err(self.error("more than one root element"));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
+    /// The root element, which must be one of `names`. A reader that looks
+    /// for the elements it knows finds none in an empty part or in one of
+    /// another kind, and would take that for a part with nothing in it.
+    pub fn root(&mut self, names: &[&str]) -> Result<Element, Error> {
+        let part = self.part;
+        let invalid = |detail: String| Err(Error::new(ErrorCode::InvalidXml, format!("{part} {detail}")));
+        loop {
+            match self.next()? {
+                Event::Start(e) if names.contains(&e.name.as_str()) => return Ok(e),
+                Event::Start(e) => return invalid(format!("holds <{}>, not <{}>", e.name, names.join("> or <"))),
+                Event::Eof => return invalid("is empty".to_owned()),
+                Event::Text(_) | Event::End(_) => {}
+            }
+        }
     }
 
     /// The next event, for ever [`Event::Eof`] after the last: there is
@@ -88,7 +146,7 @@ impl<'a> Parser<'a> {
             let event = self.reader.read_event().map_err(|e| self.error(e))?;
             return Ok(match event {
                 QEvent::Start(start) => {
-                    self.depth += 1;
+                    self.open()?;
                     if self.depth > MAX_DEPTH {
                         return Err(Error::new(
                             ErrorCode::InvalidArchive,
@@ -98,8 +156,8 @@ impl<'a> Parser<'a> {
                     Event::Start(self.element(&start)?)
                 }
                 QEvent::Empty(start) => {
+                    self.open()?;
                     let element = self.element(&start)?;
-                    self.depth += 1;
                     self.pending_end = Some(element.name.clone());
                     Event::Start(element)
                 }
@@ -213,7 +271,7 @@ impl<'a> Parser<'a> {
             match self.next()? {
                 Event::Start(e) => {
                     depth += 1;
-                    let mut attrs: Vec<String> = e.attrs.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                    let mut attrs: Vec<String> = e.attrs.iter().map(|a| format!("{}={}", a.name, a.value)).collect();
                     attrs.sort();
                     out.push_str(&e.name);
                     if !attrs.is_empty() {
@@ -263,6 +321,7 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::{Event, Parser};
+    use crate::ErrorCode;
 
     fn events(xml: &str) -> Vec<Event> {
         let mut p = Parser::new(xml, "test.xml");
@@ -283,6 +342,42 @@ mod tests {
         assert_eq!(e.name, "c");
         assert_eq!(e.attr("t"), Some("s"));
         assert_eq!(ev[1], Event::End("c".into()));
+    }
+
+    #[test]
+    fn an_attribute_may_be_asked_for_by_its_prefix() {
+        let ev = events(r#"<p:sldId r:id="rId2" id="256"/>"#);
+        let Event::Start(e) = &ev[0] else { panic!("{ev:?}") };
+        assert_eq!(
+            (e.attr("id"), e.plain_attr("id"), e.prefixed_attr("id")),
+            (Some("rId2"), Some("256"), Some("rId2"))
+        );
+        assert_eq!((e.plain_attr("name"), e.prefixed_attr("name")), (None, None));
+    }
+
+    #[test]
+    fn a_part_must_have_the_root_asked_for() {
+        let root = |xml: &str| Parser::new(xml, "t.xml").root(&["sst", "styleSheet"]).map_err(|e| (e.code, e.message));
+        let declared = "<?xml version=\"1.0\"?>\n<!-- by hand -->\n<x:sst count=\"1\"><si/></x:sst>";
+        assert_eq!(root(declared).unwrap().attr("count"), Some("1"));
+        assert_eq!(root("<styleSheet/>").unwrap().name, "styleSheet");
+        for (bad, message) in [
+            ("", "t.xml is empty"),
+            (" \n", "t.xml is empty"),
+            ("<html><sst/></html>", "t.xml holds <html>, not <sst> or <styleSheet>"),
+        ] {
+            assert_eq!(root(bad).unwrap_err(), (ErrorCode::InvalidXml, message.to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_second_root_element_is_malformed() {
+        for xml in [r#"<Types/><Types><Override PartName="/x"/></Types>"#, "<a></a><b/>", "<a/><a/>"] {
+            let mut p = Parser::new(xml, "t.xml");
+            assert!(matches!(p.next(), Ok(Event::Start(_))));
+            assert!(matches!(p.next(), Ok(Event::End(_))));
+            assert_eq!(p.next().unwrap_err().code, ErrorCode::InvalidXml, "{xml}");
+        }
     }
 
     #[test]
@@ -318,7 +413,7 @@ mod tests {
                 Err(e) => break e,
             }
         };
-        assert_eq!(err.code, crate::ErrorCode::InvalidXml);
+        assert_eq!(err.code, ErrorCode::InvalidXml);
     }
 
     #[test]
@@ -332,6 +427,6 @@ mod tests {
                 Err(e) => break e,
             }
         };
-        assert_eq!(err.code, crate::ErrorCode::InvalidArchive);
+        assert_eq!(err.code, ErrorCode::InvalidArchive);
     }
 }

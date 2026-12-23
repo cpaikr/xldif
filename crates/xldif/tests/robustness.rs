@@ -45,6 +45,63 @@ fn size_bounds_are_enforced() {
     }
 }
 
+/// An empty part, or one with another root element, has none of the elements
+/// its reader looks for. Reading it as a part with nothing in it would show
+/// a damaged file as one with its cells, formats, or comments deleted.
+#[test]
+fn a_part_that_is_not_what_it_should_be_is_refused() {
+    type Build<'a> = &'a dyn Fn(&str, &str) -> Vec<u8>;
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let rows = r#"<row r="1"><c r="A1"><v>1</v></c></row>"#;
+    let on_workbook = |kind: &str, xml: &str| {
+        RawBook::new().sheet("S", rows).workbook_rel(kind, "part.xml").part("xl/part.xml", xml.as_bytes()).build()
+    };
+    let on_sheet = |kind: &str, xml: &str| {
+        let rels =
+            format!(r#"<Relationships><Relationship Id="r1" Type="{rel}/{kind}" Target="part.xml"/></Relationships>"#);
+        RawBook::new()
+            .sheet("S", rows)
+            .part("xl/worksheets/_rels/sheet1.xml.rels", rels.as_bytes())
+            .part("xl/worksheets/part.xml", xml.as_bytes())
+            .build()
+    };
+    let link = |_: &str, xml: &str| {
+        RawBook::new()
+            .sheet("S", rows)
+            .workbook_rel("externalLink", "part.xml")
+            .workbook_after(r#"<externalReferences><externalReference r:id="rIdX1"/></externalReferences>"#)
+            .part("xl/part.xml", xml.as_bytes())
+            .build()
+    };
+    let sheet = |_: &str, xml: &str| RawBook::new().sheet_part("S", xml).build();
+    let workbook = |kind: &str, xml: &str| {
+        let rels =
+            format!(r#"<Relationships><Relationship Id="r1" Type="{rel}/{kind}" Target="w.xml"/></Relationships>"#);
+        let parts = [("[Content_Types].xml", "<Types/>"), ("_rels/.rels", &rels), ("w.xml", xml)];
+        zip_parts(&parts.map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec())))
+    };
+    let parts: [(&str, &str, Build); 10] = [
+        ("officeDocument", "workbook", &workbook),
+        ("worksheet", "worksheet", &sheet),
+        ("sharedStrings", "sst", &on_workbook),
+        ("styles", "styleSheet", &on_workbook),
+        ("theme", "theme", &on_workbook),
+        ("person", "personList", &on_workbook),
+        ("externalLink", "externalLink", &link),
+        ("comments", "comments", &on_sheet),
+        ("threadedComment", "ThreadedComments", &on_sheet),
+        ("worksheet", "macrosheet", &sheet),
+    ];
+    for (kind, root, build) in parts {
+        assert!(read_bytes(build(kind, &format!("<{root}/>"))).is_ok(), "{root}");
+        let nested = format!("<html><{root}/></html>");
+        let twice = format!("<{root}/><{root}/>");
+        for bad in ["", "\n", &nested, &twice] {
+            assert_eq!(code(read_bytes(build(kind, bad))), ErrorCode::InvalidXml, "{root}: {bad:?}");
+        }
+    }
+}
+
 #[test]
 fn repeated_shared_strings_are_not_copied() {
     let rows: String = (1..=100).map(|r| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#)).collect();

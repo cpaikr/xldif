@@ -14,7 +14,7 @@ use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
-use dif_core::package::{self, Format, Package, Relationship};
+use dif_core::package::{self, Format, Package, Relationships};
 use dif_core::xml::{Event, Parser};
 
 use crate::cellref::{MAX_COL, MAX_ROW, parse_cell};
@@ -187,10 +187,9 @@ struct WorkbookPart {
 }
 
 fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result<Workbook, Error> {
-    let root = pkg.relationships("")?;
-    let workbook_part = root
-        .iter()
-        .find(|r| r.kind == "officeDocument")
+    let workbook_part = pkg
+        .relationships("")?
+        .part("officeDocument")
         .map(|r| r.target.clone())
         .ok_or_else(|| missing("officeDocument relationship"))?;
     let content_type = pkg.content_type(&workbook_part)?.unwrap_or_default();
@@ -205,9 +204,8 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     let text = pkg.read_text(&workbook_part)?.ok_or_else(|| missing(&workbook_part))?;
     let wb = parse_workbook(&text, &workbook_part, &mut budget)?;
     let rels = pkg.relationships(&workbook_part)?;
-    let by_id: HashMap<&str, &Relationship> = rels.iter().map(|r| (r.id.as_str(), r)).collect();
 
-    let shared = match rels.iter().find(|r| r.kind == "sharedStrings" && !r.external) {
+    let shared = match rels.part("sharedStrings") {
         Some(rel) => match pkg.read_text(&rel.target)? {
             Some(text) => parse_shared_strings(&text, &rel.target, &mut budget)?,
             None => Vec::new(),
@@ -215,7 +213,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         None => Vec::new(),
     };
 
-    let styles = match rels.iter().find(|r| r.kind == "styles" && !r.external) {
+    let styles = match rels.part("styles") {
         Some(rel) => match pkg.read_text(&rel.target)? {
             Some(text) => crate::styles::parse_styles(&text, &rel.target, &mut budget.left)?,
             None => crate::styles::Styles::default(),
@@ -223,14 +221,14 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         None => crate::styles::Styles::default(),
     };
 
-    let theme = match rels.iter().find(|r| r.kind == "theme" && !r.external) {
+    let theme = match rels.part("theme") {
         Some(rel) => match pkg.read_text(&rel.target)? {
             Some(text) => Some(theme_colors(&text, &rel.target)?),
             None => None,
         },
         None => None,
     };
-    let people = match rels.iter().find(|r| r.kind == "person" && !r.external) {
+    let people = match rels.part("person") {
         Some(rel) => match pkg.read_text(&rel.target)? {
             Some(text) => crate::sheet_objects::persons(&text, &rel.target)?,
             None => HashMap::new(),
@@ -248,7 +246,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     // Formulas keep `[1]Sheet!A1`; which file `[1]` names is here.
     let mut external_links = Vec::with_capacity(wb.external.len());
     for rel_id in &wb.external {
-        let target = match by_id.get(rel_id.as_str()).copied().filter(|r| !r.external) {
+        let target = match rels.get(rel_id).filter(|r| !r.external) {
             Some(rel) => external_target(pkg, &rel.target)?,
             None => None,
         };
@@ -259,7 +257,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     }
     let mut sheets = Vec::with_capacity(wb.sheets.len());
     for entry in &wb.sheets {
-        let rel = by_id.get(entry.rel_id.as_str()).copied().filter(|r| !r.external);
+        let rel = rels.get(&entry.rel_id).filter(|r| !r.external);
         let kind = match rel.map(|r| r.kind.as_str()) {
             Some("chartsheet") => SheetKind::Chartsheet,
             Some("dialogsheet") => SheetKind::Dialogsheet,
@@ -353,9 +351,9 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
 fn external_target<R: Read + Seek>(pkg: &mut Package<R>, part: &str) -> Result<Option<String>, Error> {
     let Some(text) = pkg.read_text(part)? else { return Ok(None) };
     let mut p = Parser::new(&text, part);
+    p.root(&["externalLink"])?;
     let rel_id = loop {
         match p.next()? {
-            Event::Start(e) if e.name == "externalLink" => {}
             Event::Start(e) if e.name == "externalBook" => break e.attr("id").map(str::to_owned),
             Event::Start(_) => p.skip_element()?,
             Event::Eof => break None,
@@ -363,8 +361,7 @@ fn external_target<R: Read + Seek>(pkg: &mut Package<R>, part: &str) -> Result<O
         }
     };
     let Some(rel_id) = rel_id else { return Ok(None) };
-    let rels = pkg.relationships(part)?;
-    Ok(rels.into_iter().find(|r| r.id == rel_id).map(|r| percent_decode(&r.target)))
+    Ok(pkg.relationships(part)?.get(&rel_id).map(|r| percent_decode(&r.target)))
 }
 
 /// A relationship target with its `%XX` escapes decoded, so a file name
@@ -400,19 +397,10 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
         calculation: Calculation { mode: CalcMode::Auto, full_calc_on_load: false },
         protected: false,
     };
-    // The officeDocument of a Word or PowerPoint file is not a workbook.
-    let root = loop {
-        match p.next()? {
-            Event::Text(t) if t.trim().is_empty() => {}
-            other => break other,
-        }
-    };
-    match root {
-        Event::Start(e) if e.name == "workbook" => {}
-        _ => {
-            return Err(Error::new(ErrorCode::UnsupportedFormat, "the file is an Office document but not a workbook")
-                .with_hint("xldif compares Excel workbooks (.xlsx, .xlsm)"));
-        }
+    // A Word or PowerPoint file is no damaged workbook.
+    if p.root(&["workbook", "document", "presentation"])?.name != "workbook" {
+        return Err(Error::new(ErrorCode::UnsupportedFormat, "the file is an Office document but not a workbook")
+            .with_hint("xldif compares Excel workbooks (.xlsx, .xlsm)"));
     }
     loop {
         match p.next()? {
@@ -470,6 +458,7 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
 /// indented part) is not text.
 fn parse_shared_strings(text: &str, part: &str, budget: &mut Budget) -> Result<Vec<Arc<str>>, Error> {
     let mut p = Parser::new(text, part);
+    p.root(&["sst"])?;
     let mut out = Vec::new();
     loop {
         match p.next()? {
@@ -496,7 +485,7 @@ struct RawCell {
 /// keeps only the thread, so one comment is not reported twice.
 fn read_comments<R: Read + Seek>(
     pkg: &mut Package<R>,
-    rels: &[Relationship],
+    rels: &Relationships,
     people: &HashMap<String, String>,
     sheet: &mut Sheet,
 ) -> Result<(), Error> {
@@ -521,7 +510,7 @@ fn read_comments<R: Read + Seek>(
 /// What a sheet part refers to outside itself.
 struct SheetContext<'a> {
     shared: &'a [Arc<str>],
-    rels: &'a [Relationship],
+    rels: &'a Relationships,
     styles: &'a crate::styles::Styles,
     date1904: bool,
 }
@@ -531,6 +520,7 @@ struct SheetContext<'a> {
 /// extensions) differ between writers without changing what cells look like.
 fn theme_colors(text: &str, part: &str) -> Result<u64, Error> {
     let mut p = Parser::new(text, part);
+    p.root(&["theme"])?;
     loop {
         match p.next()? {
             Event::Start(e) if e.name == "clrScheme" => {
@@ -552,6 +542,9 @@ fn parse_sheet(
     notes: &mut Notes,
 ) -> Result<(), Error> {
     let mut p = Parser::new(text, part);
+    // Macro and dialog sheets share the worksheet's cell layout (their roots
+    // are unverified against an Excel-saved file).
+    p.root(&["worksheet", "macrosheet", "dialogsheet"])?;
     let mut row: Option<Row> = None;
     let mut next_row = 1u32;
     let mut next_col = 1u32;
@@ -616,10 +609,7 @@ fn parse_sheet(
                     };
                     current.cells.push(Cell { col, value, formula: raw.formula, style });
                 }
-                // Macro and dialog sheets share the worksheet's cell layout
-                // (macrosheet roots are unverified against an Excel-saved file).
-                "worksheet" | "macrosheet" | "dialogsheet" | "sheetData" | "cols" | "mergeCells" | "hyperlinks"
-                | "dataValidations" => {}
+                "sheetData" | "cols" | "mergeCells" | "hyperlinks" | "dataValidations" => {}
                 "col" => {
                     budget.take()?;
                     if let Some(props) = crate::sheet_objects::col_props(&e) {

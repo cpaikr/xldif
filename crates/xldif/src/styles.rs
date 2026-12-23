@@ -537,6 +537,7 @@ fn read_xf(e: &Element, p: &mut Parser<'_>, nested: bool) -> Result<Xf, Error> {
 /// `budget`, so a small file cannot declare an unbounded table.
 pub fn parse_styles(text: &str, part: &str, budget: &mut usize) -> Result<Styles, Error> {
     let mut p = Parser::new(text, part);
+    p.root(&["styleSheet"])?;
     let mut styles = Styles::default();
     let mut take = || -> Result<(), Error> {
         *budget = budget.checked_sub(1).ok_or_else(|| {

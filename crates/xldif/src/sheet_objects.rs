@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
-use dif_core::package::Relationship;
-use dif_core::xml::{Element, Event, Parser};
+use dif_core::package::Relationships;
+use dif_core::xml::{Attribute, Element, Event, Parser};
 
 use crate::cellref::Range;
 use crate::model::{Comment, LineProps, RangeRule};
@@ -46,6 +46,10 @@ pub fn col_props(e: &Element) -> Option<LineProps> {
     (size.is_some() || hidden || style.is_some()).then_some(LineProps { index, last, size, hidden, style })
 }
 
+fn written(a: &Attribute) -> String {
+    format!("{}={}", a.name, a.value)
+}
+
 /// Reads a `<dataValidation>` (just started) into a rule.
 pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Error> {
     let mut formulas: Vec<(String, String)> = Vec::new();
@@ -67,8 +71,7 @@ pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Err
     }
     // Every attribute but the ranges (type, operator, messages, drop-down…),
     // in a fixed order, then the formulas.
-    let mut attrs: Vec<String> =
-        e.attrs.iter().filter(|(k, _)| k != "sqref" && k != "uid").map(|(k, v)| format!("{k}={v}")).collect();
+    let mut attrs: Vec<String> = e.attrs.iter().filter(|a| a.name != "sqref" && a.name != "uid").map(written).collect();
     attrs.sort();
     let rule = attrs.join("; ");
     let formulas = formulas.into_iter().map(|(_, text)| text).collect();
@@ -92,12 +95,8 @@ pub fn conditional_formatting(
     while depth > 0 {
         match p.next()? {
             Event::Start(c) if c.name == "cfRule" => {
-                let mut attrs: Vec<String> = c
-                    .attrs
-                    .iter()
-                    .filter(|(k, _)| k != "priority" && k != "dxfId")
-                    .map(|(k, v)| format!("{k}={v}"))
-                    .collect();
+                let mut attrs: Vec<String> =
+                    c.attrs.iter().filter(|a| a.name != "priority" && a.name != "dxfId").map(written).collect();
                 if let Some(dxf) = c.attr("dxfId").and_then(|d| d.parse::<usize>().ok()) {
                     attrs.push(format!("style={}", styles.dxf(dxf)));
                 }
@@ -111,8 +110,7 @@ pub fn conditional_formatting(
                     match p.next()? {
                         Event::Start(child) if child.name == "formula" => formulas.push(p.text_until_end(&[])?),
                         Event::Start(child) => {
-                            let mut child_attrs: Vec<String> =
-                                child.attrs.iter().map(|(k, v)| format!("{k}={v}")).collect();
+                            let mut child_attrs: Vec<String> = child.attrs.iter().map(written).collect();
                             child_attrs.sort();
                             let rest = p.describe_rest()?;
                             let _ = write!(rule, "; {}({}){{{rest}}}", child.name, child_attrs.join(","));
@@ -136,6 +134,7 @@ pub fn conditional_formatting(
 /// Legacy notes (`commentsN.xml`).
 pub fn legacy_comments(text: &str, part: &str) -> Result<Vec<Comment>, Error> {
     let mut p = Parser::new(text, part);
+    p.root(&["comments"])?;
     let mut authors = Vec::new();
     let mut out = Vec::new();
     loop {
@@ -160,6 +159,7 @@ pub fn legacy_comments(text: &str, part: &str) -> Result<Vec<Comment>, Error> {
 /// People named by threaded comments (`persons.xml`): id → display name.
 pub fn persons(text: &str, part: &str) -> Result<HashMap<String, String>, Error> {
     let mut p = Parser::new(text, part);
+    p.root(&["personList"])?;
     let mut out = HashMap::new();
     loop {
         match p.next()? {
@@ -178,6 +178,7 @@ pub fn persons(text: &str, part: &str) -> Result<HashMap<String, String>, Error>
 /// every entry as `author: text` on its own line, in file order.
 pub fn threaded_comments(text: &str, part: &str, people: &HashMap<String, String>) -> Result<Vec<Comment>, Error> {
     let mut p = Parser::new(text, part);
+    p.root(&["ThreadedComments"])?;
     let mut threads: Vec<Comment> = Vec::new();
     let mut at: HashMap<(u32, u32), usize> = HashMap::new();
     loop {
@@ -206,8 +207,8 @@ pub fn threaded_comments(text: &str, part: &str, people: &HashMap<String, String
 
 /// A hyperlink's target: its external address through the sheet's
 /// relationships, or `#location` inside the workbook.
-pub fn hyperlink_target(e: &Element, rels: &[Relationship]) -> String {
-    let external = e.attr("id").and_then(|id| rels.iter().find(|r| r.id == id)).map(|r| r.target.clone());
+pub fn hyperlink_target(e: &Element, rels: &Relationships) -> String {
+    let external = e.attr("id").and_then(|id| rels.get(id)).map(|r| r.target.clone());
     let location = e.attr("location").map(|l| format!("#{l}"));
     match (external, location) {
         (Some(t), Some(l)) => format!("{t}{l}"),
