@@ -73,12 +73,77 @@ Numbers are never reused; a missing one has landed.
     sides when the first row they cover is deleted (`B3<>B2` on `B3:B10`),
     and when any row is, for a whole column (`B1<>B1048576`: Excel wraps
     round). Reading the rule at another of its cells would settle both.
+28. **A moved row or column that is not the same in every cell** reads as one
+    deleted and one inserted, so its changed figure is never named. An
+    inserted row makes every moved column such a one, and a formula that
+    reads a line that stayed makes a row one. `align.rs::find_moves` wants an
+    equal label and equal content. Decided: an unpaired item whose label
+    occurs once in each whole input has moved, as such labels already anchor
+    in order. One without such a label needs equal content, as now, or to be
+    a clear mutual best of at least half its content; a neighbour of a moved
+    pair that is alike enough moved with it. dif-core is shared: its
+    documentation says what changes for pptdif and docdif.
+29. **A range or an object wholly on rows that moved together** does not
+    follow them: `SUM(B3:C3)` on a row moved to row 8 is expected to be
+    `SUM(#REF!)`, and the row's merge, rules, link, and note are listed as
+    added. Decided: it goes where they went. A row that leaves a range that
+    stays still leaves it.
+30. **A reference lost to a deletion says nothing.** `B2+B3+B2` that became
+    `#REF!+B2+#REF!` because row 3 was deleted counts as adjusted, and its
+    new `#REF!` value as computed, so neither the default listing nor the
+    report's default view shows it. Decided: a formula, name, or rule that
+    loses a reference this way is a change, with `expected` equal to what the
+    other workbook has. (For a deleted sheet it is listed already.)
+31. **One edit filled over 12 columns and 3 rows is 12 changes**: formula
+    changes fold down columns only, though `diff.rs` says down or across.
+    Fold into rectangles.
+32. **Rules are matched on their ranges as written**, so the same rule on the
+    same cells is a change when Excel wrote it in pieces: `B2:B20` against
+    `B2:B10 B11:B20`, one rule against two with the halves, an inserted row
+    whose cell has its own piece or none. Copying and moving rows makes
+    Excel write such pieces. Decided: compare what each rule covers of the
+    rows and columns both workbooks have, joining a side's rules that say the
+    same, except those whose result depends on the other cells of their range
+    (colour scales, data bars, icon sets, top or bottom ranks, averages,
+    duplicates).
+33. **What a listed row or column covers.** Objects on inserted rows are
+    listed and those on deleted rows are not. Decided: merges, rules, and
+    links wholly on inserted or deleted rows or columns are covered by that
+    change, and so is a merge that shrank to one cell. Comments are always
+    listed, since nothing else shows them.
+34. **Names scoped to a sheet only one workbook has** are listed one by one.
+    Decided: the sheet's change covers them.
+35. **False changes in a conditional format's text:** an `x14:id` that differs
+    between saves (leave `extLst` out), a style whose `numFmtId` alone was
+    renumbered, and `<b/>` against `<b val="1"/>`. Decided: describe the style
+    in the words cell formats use, without ids.
+36. **Formatting of part of a cell's text** changes without a word. Report it
+    with `--formats`, or say in comparing.md that it is not compared.
+37. **`not_compared` misses** data connections, query tables, the data model,
+    slicer and timeline caches, and scenarios. No document says that tab
+    colours, frozen panes, and page setup are left out.
+38. **More codes of the kind of 8:** under `[$-412]`, `ddd`, `dddd`, `mmmm`,
+    and `AM/PM` show English; `[$-F800]` shows an English long date; `e` for
+    the year shows the letter.
+
+### Reproduced: time and memory
+
+39. **JSON is built as a tree before it is written.** `compare --limit 0
+    --computed` with 200,000 changes peaks at 952 MB as JSON and 347 MB as
+    text, `cells --limit 0` with 300,000 cells at 412 MB against 159 MB.
+    Decided: serialize the result straight into the envelope, with the shared
+    CLI crate below.
+40. **A formula with very many references to a renamed sheet** repeats the
+    new name in each: up to 1,024 characters for a reference of four.
+    Decided: a change shows at most 32,767 characters of a formula, and
+    folding compares forms without keeping them.
 
 ### Reproduced: the report
 
 27. Once a report has spent its budget for marking changed words, which texts
     are still marked depends on which file is the base. docdif sorts the
     texts first (`mark` in its `diff.rs`).
+41. The card's `예상 수식` row shows `(없음)` in the old column.
 
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.
@@ -87,22 +152,14 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 
 ### Found by reading only
 
-- The `x14:id` in a conditional format's description may differ between saves
-  of the same rule. Decided: leave a `cfRule`'s `extLst` out of it.
-- Comments, merges, and rules on inserted rows are reported and those on
-  deleted rows are not; a moved row's merge or rule shows as added. Decide,
-  then document it.
-- `Calc!B2` becoming `#REF!B2` because the sheet was deleted is listed as a
-  formula change, and `SUM(B3:C3)` on a row moved to row 8 is expected to be
-  `SUM(#REF!)` there.
-- Names scoped to a removed sheet are listed one by one.
-- `not_compared` does not name data connections, query tables, Power Query,
-  the data model, slicer and timeline caches, or scenarios. No document says
-  that tab colours, frozen panes, and page setup are left out.
 - Validations that refer to another sheet may be stored in
   `x14:dataValidations` by newer Excel (from memory), which would put common
   lists among the content that is not compared.
 - `is_computed` scans every array range for each changed cell.
+- `series.rs::group` compares each file with every series.
+- If xldif is killed while Excel converts a workbook, the copy stays in
+  `%TEMP%\xldif-<pid>-<n>`. A later run could remove folders whose process is
+  gone; it needs Windows to test.
 - A run of more than 20,000 inserted or deleted rows: `html.rs::lines` keeps
   the first 20,000, so the last rows the report draws cannot be selected.
 - The report has no content security policy; docdif's has one.
