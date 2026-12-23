@@ -1209,7 +1209,8 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
         let which = which?;
         let more = which.strip_suffix(" more").and_then(|w| w.rsplit_once(" and "));
         let (first, more) = more.and_then(|(w, n)| Some((w, n.parse::<usize>().ok()?))).unwrap_or((which, 0));
-        let first = match first.split_once(" on sheet ") {
+        // A cell says its sheet. A sheet or a name stands in quotes.
+        let first = match first.split_once(" on sheet ").filter(|(cell, _)| !cell.starts_with('"')) {
             Some((cell, sheet)) => format!("{sheet} 시트의 {cell}"),
             None => first.to_owned(),
         };
@@ -1440,8 +1441,8 @@ mod tests {
             ),
             (
                 "sheet_part_missing",
-                r#"base: sheets without a readable part are read as empty: "Data""#,
-                r#"내용을 읽을 수 없어 빈 시트로 본 시트가 1개 있습니다("Data")."#,
+                r#"base: sheets without a readable part are read as empty: "Data on sheet 2""#,
+                r#"내용을 읽을 수 없어 빈 시트로 본 시트가 1개 있습니다("Data on sheet 2")."#,
             ),
             (
                 "defined_name_scope_invalid",

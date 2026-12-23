@@ -234,15 +234,16 @@ pub fn threaded_comments(
 }
 
 /// An external address as links share it: up to its first `#`, and from
-/// there. Excel splits an address so, and keeps the second part as the
-/// link's location; other programs leave the address whole.
+/// there. Excel divides an address so, and keeps the second part as the
+/// link's location; other programs leave it whole or divide it elsewhere.
 pub fn address(target: &str) -> [Arc<str>; 2] {
     let (page, place) = target.split_at(target.find('#').unwrap_or(target.len()));
     [page.into(), place.into()]
 }
 
 /// What a `<hyperlink>` points to: its external address, if any, and the
-/// `location` it names inside a workbook.
+/// `location` it names inside a workbook, in the pieces [`address`] gives the
+/// whole of it.
 pub fn hyperlink(e: &Element, address: Option<&[Arc<str>; 2]>, budget: &mut Budget) -> Result<Text, Error> {
     let mut pieces = <[Arc<str>; 3]>::default();
     if let Some([page, place]) = address {
@@ -250,7 +251,9 @@ pub fn hyperlink(e: &Element, address: Option<&[Arc<str>; 2]>, budget: &mut Budg
         pieces[1] = budget.share(place)?;
     }
     if let Some(location) = e.attr("location") {
-        pieces[if pieces[1].is_empty() { 1 } else { 2 }] = format!("#{location}").into();
+        // This link has the address's own part to itself from here on.
+        budget.take_n(pieces[1].len() / 8)?;
+        pieces[1] = format!("{}#{location}", pieces[1]).into();
     }
     Ok(Text(pieces))
 }

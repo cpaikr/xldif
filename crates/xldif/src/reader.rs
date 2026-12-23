@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use dif_core::package::{Format, Package, Relationships};
-use dif_core::xml::{Event, Parser};
+use dif_core::xml::{Element, Event, Parser};
 
 use crate::cellref::{MAX_COL, MAX_ROW, cell_name, parse_cell};
 use crate::limits::{Budget, Limits, short};
@@ -129,6 +129,12 @@ fn unread_element(name: &str) -> Option<&'static str> {
     }
 }
 
+/// The relationship an element names. Some programs leave the id empty where
+/// there is none.
+fn related(e: &Element) -> Option<&str> {
+    e.attr("id").filter(|id| !id.is_empty())
+}
+
 /// What a worksheet element names by relationship id that is not read, but
 /// is missed when the id leads nowhere.
 fn related_element(name: &str) -> Option<&'static str> {
@@ -217,16 +223,20 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         notes.kind(NOT_COMPARED, "VBA macros");
     }
     // Formulas keep `[1]Sheet!A1`; which file `[1]` names is here. A link part
-    // is read once, however often it is listed, and each listing is charged
-    // for the address it holds.
+    // is read once, however often it is listed. Each listing is charged for the
+    // address it holds, or counted in the warning of what it lacks.
     let mut external_links = Vec::with_capacity(wb.external.len());
     let mut targets = HashMap::new();
     for rel_id in &wb.external {
         let part = rels.get(rel_id).filter(|r| !r.external).map(|r| r.target.as_str());
         let target = match targets.entry(part) {
-            hash_map::Entry::Occupied(known) => String::clone(known.get()),
-            hash_map::Entry::Vacant(new) => new.insert(external_target(pkg, part, &mut notes)?).clone(),
+            hash_map::Entry::Occupied(known) => Clone::clone(known.get()),
+            hash_map::Entry::Vacant(new) => new.insert(external_target(pkg, part)?).clone(),
         };
+        let target = target.unwrap_or_else(|(note, what)| {
+            notes.kind(note, what);
+            String::new()
+        });
         budget.take_n(target.len() / 8)?;
         external_links.push(target);
     }
@@ -339,8 +349,8 @@ fn related_part<R: Read + Seek, T: Default>(
 
 /// The file an external link part names: the target of the relationship its
 /// `<externalBook r:id>` points at, as written but with percent-escapes
-/// decoded. Empty, with a note, for a link that is not a workbook or lacks one
-/// of its parts.
+/// decoded. A link that is no workbook or lacks one of its parts has a kind of
+/// thing to note instead.
 ///
 /// Observed in workbooks Excel saved (2026-11-11): `workbook.xml` lists the
 /// links as `<externalReferences><externalReference r:id>`, and `[1]` in a
@@ -355,14 +365,10 @@ fn related_part<R: Read + Seek, T: Default>(
 fn external_target<R: Read + Seek>(
     pkg: &mut Package<R>,
     part: Option<&str>,
-    notes: &mut Notes,
-) -> Result<String, Error> {
-    const LINKS: &str = "external links";
-    let Some(part) = part else {
-        notes.kind(PART_MISSING, LINKS);
-        return Ok(String::new());
-    };
-    let Some(text) = part_text(pkg, part, LINKS, notes)? else { return Ok(String::new()) };
+) -> Result<Result<String, (Note, &'static str)>, Error> {
+    const MISSING: (Note, &str) = (PART_MISSING, "external links");
+    let Some(part) = part else { return Ok(Err(MISSING)) };
+    let Some(text) = pkg.read_text(part)? else { return Ok(Err(MISSING)) };
     let mut p = Parser::new(&text, part);
     p.root(&["externalLink"])?;
     let rel_id = loop {
@@ -374,14 +380,9 @@ fn external_target<R: Read + Seek>(
         }
     };
     let Some(rel_id) = rel_id else {
-        notes.kind(NOT_COMPARED, "external links that name no workbook file");
-        return Ok(String::new());
+        return Ok(Err((NOT_COMPARED, "external links that name no workbook file")));
     };
-    let target = pkg.relationships(part)?.get(&rel_id).map(|r| percent_decode(&r.target));
-    if target.is_none() {
-        notes.kind(PART_MISSING, LINKS);
-    }
-    Ok(target.unwrap_or_default())
+    Ok(pkg.relationships(part)?.get(&rel_id).map(|r| percent_decode(&r.target)).ok_or(MISSING))
 }
 
 /// A relationship target with its `%XX` escapes decoded, so a file name
@@ -671,7 +672,7 @@ fn parse_sheet(
                 }
                 "hyperlink" => {
                     budget.take()?;
-                    let rel = e.attr("id").map(|id| context.rels.get(id));
+                    let rel = related(&e).map(|id| context.rels.get(id));
                     if rel.is_some_and(|rel| rel.is_none()) {
                         notes.kind(PART_MISSING, "hyperlink addresses");
                     }
@@ -698,7 +699,7 @@ fn parse_sheet(
                         notes.kind(NOT_COMPARED, what);
                     }
                     if let Some(what) = related_element(other)
-                        && e.attr("id").is_some_and(|id| context.rels.get(id).is_none())
+                        && related(&e).is_some_and(|id| context.rels.get(id).is_none())
                     {
                         notes.kind(PART_MISSING, what);
                     }

@@ -4,7 +4,8 @@
 
 use std::sync::Arc;
 
-use xldif::model::{SheetKind, Value};
+use xldif::diff::{CompareOptions, Summary, compare};
+use xldif::model::{SheetKind, Value, Workbook};
 use xldif::{ErrorCode, Limits, read_bytes, read_bytes_with};
 use xldif_fixtures::raw::{RawBook, zip_parts};
 
@@ -12,7 +13,7 @@ fn cells_xml(n: usize) -> String {
     (1..=n).map(|r| format!(r#"<row r="{r}"><c r="A{r}"><v>{r}</v></c></row>"#)).collect()
 }
 
-fn code(result: Result<xldif::model::Workbook, xldif::Error>) -> ErrorCode {
+fn code(result: Result<Workbook, xldif::Error>) -> ErrorCode {
     result.expect_err("should fail").code
 }
 
@@ -193,13 +194,17 @@ fn a_name_scoped_to_a_missing_sheet_is_dropped_with_a_warning() {
 }
 
 /// `(code, message)` of each warning about a workbook.
-fn warnings(book: &xldif::model::Workbook) -> Vec<(&str, &str)> {
+fn warnings(book: &Workbook) -> Vec<(&str, &str)> {
     book.warnings.iter().map(|w| (w.code, w.message.as_str())).collect()
 }
 
+fn summary(base: &Workbook, other: &Workbook) -> Summary {
+    compare("a", base, "b", other, CompareOptions::default()).summary
+}
+
 /// The changes a workbook has against itself.
-fn against_itself(book: &xldif::model::Workbook) -> xldif::diff::Summary {
-    xldif::diff::compare("a", book, "b", book, xldif::diff::CompareOptions::default()).summary
+fn against_itself(book: &Workbook) -> Summary {
+    summary(book, book)
 }
 
 fn notes_xml(notes: &[(&str, &str)]) -> String {
@@ -230,7 +235,7 @@ fn the_first_of_two_names_or_notes_is_read() {
     assert_eq!(notes, ["other", "first", "last"]);
     let says = "of entries that repeat where there can be one, only the first is read: defined names (2), notes (2)";
     assert_eq!(warnings(&book), [("duplicate_entry", says)]);
-    assert_eq!(against_itself(&book), xldif::diff::Summary::default());
+    assert_eq!(against_itself(&book), Summary::default());
 }
 
 type Naming<'a> = &'a dyn Fn(&str) -> RawBook;
@@ -332,17 +337,22 @@ fn what_many_links_rules_or_notes_name_is_stored_once() {
     }
 }
 
-/// Excel divides an address at its first `#`, other programs leave it whole.
+/// Excel divides an address at its first `#`, other programs leave it whole or
+/// divide it elsewhere.
 #[test]
 fn a_link_is_the_same_however_its_address_is_divided() {
     let link = |address: &str, location: &str| {
         let link = format!(r#"<hyperlinks><hyperlink ref="A1" r:id="rId1"{location}/></hyperlinks>"#);
         read_bytes(RawBook::new().sheet_part("S", &worksheet(&link)).sheet_rel("hyperlink", address).build()).unwrap()
     };
-    let (whole, divided) = (link("a.xlsx#S!B2", ""), link("a.xlsx", r#" location="S!B2""#));
-    let compare = |a, b| xldif::diff::compare("a", a, "b", b, xldif::diff::CompareOptions::default());
-    assert_eq!(compare(&whole, &divided).summary, xldif::diff::Summary::default());
-    assert_eq!(compare(&whole, &link("a.xlsx", r#" location="S!B3""#)).summary.objects, 1);
+    for (whole, divided) in [
+        (link("a.xlsx#S!B2", ""), link("a.xlsx", r#" location="S!B2""#)),
+        (link("a.htm#one#two", ""), link("a.htm#one", r#" location="two""#)),
+        (link("a.htm#", r#" location="one""#), link("a.htm", r##" location="#one""##)),
+    ] {
+        assert_eq!(summary(&whole, &divided), Summary::default());
+        assert_eq!(summary(&whole, &link("a.xlsx", r#" location="S!B3""#)).objects, 1);
+    }
 }
 
 /// A few KB of links, rules, notes, or threads can ask for a long text any
@@ -394,7 +404,7 @@ fn rules_on_one_list_of_ranges_place_it_once() {
     };
     let unlimited = Limits { max_records: usize::MAX, ..Limits::default() };
     let book = read_bytes_with(ruled(10_000, 1), &unlimited).unwrap();
-    assert_eq!(against_itself(&book), xldif::diff::Summary::default());
+    assert_eq!(against_itself(&book), Summary::default());
     // A change to a rule lists its ranges, so what every rule could write is
     // limited: this is a 15 KB file.
     assert_eq!(code(read_bytes(ruled(2_000, 1))), ErrorCode::InvalidArchive);
@@ -407,7 +417,6 @@ fn rules_on_one_list_of_ranges_place_it_once() {
 /// change that says it says only its start.
 #[test]
 fn a_change_shows_the_start_of_a_long_text_and_that_the_rest_differs() {
-    use xldif::diff::{CompareOptions, compare};
     let start = "k".repeat(4_096);
     let read = |end: &str| {
         let address = format!("{start}{end}");
@@ -438,15 +447,22 @@ fn what_the_file_refers_to_but_lacks_is_counted() {
     let main = xldif_fixtures::raw::MAIN_NS;
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     let sheet = format!(
-        r#"<worksheet xmlns="{main}" xmlns:r="{rel}"><sheetData/><hyperlinks><hyperlink ref="A1" r:id="rId8"/><hyperlink ref="A2" r:id="rId9"/><hyperlink ref="A3" location="S!B1"/></hyperlinks><drawing r:id="rId8"/><legacyDrawing r:id="rId8"/><tableParts count="2"><tablePart r:id="rId8"/><tablePart r:id="rId9"/></tableParts></worksheet>"#
+        r#"<worksheet xmlns="{main}" xmlns:r="{rel}"><sheetData/><hyperlinks><hyperlink ref="A1" r:id="rId8"/><hyperlink ref="A2" r:id="rId9"/><hyperlink ref="A3" location="S!B1"/><hyperlink ref="A4" r:id="" location="S!B2"/></hyperlinks><drawing r:id="rId8"/><legacyDrawing r:id="rId8"/><legacyDrawing r:id=""/><tableParts count="2"><tablePart r:id="rId8"/><tablePart r:id="rId9"/></tableParts></worksheet>"#
     );
     let mut book = RawBook::new()
         .sheet_part("S", &sheet)
         .sheet_rel("comments", "gone1.xml")
         .sheet_rel("comments", "gone2.xml")
         .sheet_rel("threadedComment", "gone.xml")
-        .workbook_after(r#"<externalReferences><externalReference r:id="rIdX5"/><externalReference r:id="gone"/><externalReference r:id="rIdX6"/></externalReferences>"#);
-    // The last link's own part is there, without the address it refers to.
+        .workbook_after(&format!(
+            "<externalReferences>{}</externalReferences>",
+            // Each is listed twice, and formulas may use either number.
+            ["rIdX5", "gone", "rIdX6", "rIdX7"]
+                .map(|id| format!(r#"<externalReference r:id="{id}"/>"#).repeat(2))
+                .concat()
+        ));
+    // A link's own part may be there without the address it refers to. The last
+    // names no workbook.
     for (kind, target) in [
         ("sharedStrings", "gone1.xml"),
         ("styles", "gone2.xml"),
@@ -454,17 +470,22 @@ fn what_the_file_refers_to_but_lacks_is_counted() {
         ("person", "gone4.xml"),
         ("externalLink", "gone5.xml"),
         ("externalLink", "link.xml"),
+        ("externalLink", "dde.xml"),
     ] {
         book = book.workbook_rel(kind, target);
     }
     let link = format!(r#"<externalLink xmlns="{main}"><externalBook xmlns:r="{rel}" r:id="rId1"/></externalLink>"#);
-    let book = read_bytes(book.part("xl/link.xml", link.as_bytes()).build()).unwrap();
+    let dde = format!(r#"<externalLink xmlns="{main}"><ddeLink/></externalLink>"#);
+    let book = book.part("xl/link.xml", link.as_bytes()).part("xl/dde.xml", dde.as_bytes());
+    let book = read_bytes(book.build()).unwrap();
     let says = "the workbook refers to parts that its file does not hold, so what they held reads as absent: \
         cell styles (1), comment authors (1), comment boxes and form controls (1), comments (2), \
-        drawings (charts, pictures, shapes) (1), external links (3), hyperlink addresses (2), shared strings (1), \
+        drawings (charts, pictures, shapes) (1), external links (6), hyperlink addresses (2), shared strings (1), \
         tables (2), theme (1), threaded comments (1)";
-    assert_eq!(warnings(&book), [("part_missing", says)]);
-    assert_eq!(against_itself(&book), xldif::diff::Summary::default());
+    let unread = "the workbook has content xldif does not read, so changes to it are never reported: \
+        external links that name no workbook file (2)";
+    assert_eq!(warnings(&book), [("not_compared", unread), ("part_missing", says)]);
+    assert_eq!(against_itself(&book), Summary::default());
 }
 
 #[test]
