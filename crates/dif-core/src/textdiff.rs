@@ -8,9 +8,11 @@
 //! `18,400원` is one token; in a formula a comma separates arguments, so
 //! `A1,100` stays three.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
-/// The token table a comparison may fill, in cells (four bytes each).
+/// The token table a comparison may fill, in cells (eight bytes each).
 /// Beyond it, only what the texts share at their start and end is found,
 /// and everything between is marked.
 const MAX_TABLE: usize = 4_000_000;
@@ -57,6 +59,13 @@ impl Serialize for Part {
 #[serde(transparent)]
 pub struct Marks(pub Vec<(Part, u32, u32)>);
 
+impl Marks {
+    /// The ranges of one kind of part.
+    pub fn ranges(&self, part: Part) -> Vec<(u32, u32)> {
+        self.0.iter().filter(|p| p.0 == part).map(|p| (p.1, p.2)).collect()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
     Word,
@@ -72,9 +81,9 @@ struct Token<'a> {
 }
 
 impl Token<'_> {
-    /// How much a word counts towards two texts being alike: its length,
-    /// with a number in it as one unit however many digits it has when
-    /// `figures` (see [`tokens`]).
+    /// How much a word counts, towards two texts being alike and for being
+    /// kept: its length, with a number in it as one unit however many digits
+    /// it has when `figures` (see [`tokens`]).
     fn weight(&self, figures: bool) -> u32 {
         let digits = if figures {
             self.text.bytes().filter(|b| b.is_ascii_digit() || matches!(b, b',' | b'.')).count()
@@ -119,7 +128,7 @@ fn tokens(text: &str, figures: bool) -> Vec<Token<'_>> {
             out.push(Token { text: "", class, span: (units, units) });
         }
         // A text's length in UTF-16 units is at most its length in bytes,
-        // and a cell's text is far below 4 GiB.
+        // and the text of one cell or paragraph is far below 4 GiB.
         units += u32::try_from(c.len_utf16()).expect("one or two units");
         let end = chars.peek().map_or(text.len(), |(next, _)| *next);
         let token = out.last_mut().expect("pushed above");
@@ -130,10 +139,12 @@ fn tokens(text: &str, figures: bool) -> Vec<Token<'_>> {
 }
 
 /// For each token of each text, whether the other text has it too, in
-/// the same order: a longest common subsequence, after what the texts share
-/// at their start and end. The table may have `limit` cells; the last value
-/// is how many it had.
-fn kept(base: &[Token<'_>], other: &[Token<'_>], limit: usize) -> (Vec<bool>, Vec<bool>, usize) {
+/// the same order: after what the texts share at their start and end, the
+/// common subsequence of the most weight ([`Token::weight`]), and of those
+/// the one with the most spaces, so that spaces never stand in the way of a
+/// word. The table may have `limit` cells; the last value is how many it
+/// had.
+fn kept<'a>(base: &[Token<'a>], other: &[Token<'a>], figures: bool, limit: usize) -> (Vec<bool>, Vec<bool>, usize) {
     let same = |x: &Token<'_>, y: &Token<'_>| x.text == y.text;
     let head = base.iter().zip(other).take_while(|(x, y)| same(x, y)).count();
     let tail = base[head..].iter().rev().zip(other[head..].iter().rev()).take_while(|(x, y)| same(x, y)).count();
@@ -146,14 +157,25 @@ fn kept(base: &[Token<'_>], other: &[Token<'_>], limit: usize) -> (Vec<bool>, Ve
     if table == 0 || table > limit {
         return (keep_a, keep_b, 0);
     }
-    // common[i * width + j]: the longest common subsequence of
-    // mid_a[i..] and mid_b[j..].
+    // An id for each distinct token, so that a table cell compares two
+    // numbers and not two possibly long texts.
+    let mut ids: HashMap<&str, usize> = HashMap::new();
+    let mut id_of = |t: &Token<'a>| -> usize {
+        let next = ids.len();
+        *ids.entry(t.text).or_insert(next)
+    };
+    let id_a: Vec<usize> = mid_a.iter().map(&mut id_of).collect();
+    let id_b: Vec<usize> = mid_b.iter().map(&mut id_of).collect();
+    let worth = |t: &Token<'_>| if t.class == Class::Space { 1 } else { u64::from(t.weight(figures)) << 32 };
+    let worth: Vec<u64> = mid_a.iter().map(worth).collect();
+    // common[i * width + j]: what the best common subsequence of
+    // mid_a[i..] and mid_b[j..] is worth.
     let width = cols + 1;
-    let mut common = vec![0u32; (rows + 1) * width];
+    let mut common = vec![0u64; (rows + 1) * width];
     for i in (0..rows).rev() {
         for j in (0..cols).rev() {
-            common[i * width + j] = if same(&mid_a[i], &mid_b[j]) {
-                common[(i + 1) * width + j + 1] + 1
+            common[i * width + j] = if id_a[i] == id_b[j] {
+                common[(i + 1) * width + j + 1] + worth[i]
             } else {
                 common[(i + 1) * width + j].max(common[i * width + j + 1])
             };
@@ -161,7 +183,7 @@ fn kept(base: &[Token<'_>], other: &[Token<'_>], limit: usize) -> (Vec<bool>, Ve
     }
     let (mut i, mut j) = (0, 0);
     while i < rows && j < cols {
-        if same(&mid_a[i], &mid_b[j]) {
+        if id_a[i] == id_b[j] {
             keep_a[head + i] = true;
             keep_b[head + j] = true;
             i += 1;
@@ -295,11 +317,20 @@ fn marks_within(base: &str, other: &str, left: &mut usize) -> Option<Marks> {
     if base == other {
         return None;
     }
-    // The report shows a formula with its `=`; a text value rarely starts
-    // with one.
+    // A report shows a formula with its `=`; other text rarely starts with
+    // one.
     let figures = !(base.starts_with('=') || other.starts_with('='));
     let (a, b) = (tokens(base, figures), tokens(other, figures));
-    let (mut keep_a, mut keep_b, used) = kept(&a, &b, MAX_TABLE.min(*left));
+    // Compared in a fixed order: of two words as long, of which only one can
+    // be kept, the common subsequence takes the one its order finds first, so
+    // swapping the texts could otherwise keep the other one.
+    let limit = MAX_TABLE.min(*left);
+    let (mut keep_a, mut keep_b, used) = if base <= other {
+        kept(&a, &b, figures, limit)
+    } else {
+        let (keep_b, keep_a, used) = kept(&b, &a, figures, limit);
+        (keep_a, keep_b, used)
+    };
     *left -= used;
     slide(&a, &mut keep_a);
     slide(&b, &mut keep_b);
@@ -351,23 +382,37 @@ mod tests {
         Marker::default().marks(base, other)
     }
 
-    /// The ranges of one kind of part.
-    fn parts(m: &Marks, part: Part) -> Vec<(u32, u32)> {
-        m.0.iter().filter(|p| p.0 == part).map(|p| (p.1, p.2)).collect()
-    }
-
     /// The marked parts of each text, as text.
     fn marked(base: &str, other: &str) -> Option<(Vec<String>, Vec<String>)> {
         let cut = |text: &str, runs: &[(u32, u32)]| -> Vec<String> {
             let units: Vec<u16> = text.encode_utf16().collect();
             runs.iter().map(|(s, e)| String::from_utf16(&units[*s as usize..*e as usize]).unwrap()).collect()
         };
-        marks(base, other).map(|m| (cut(base, &parts(&m, Part::Removed)), cut(other, &parts(&m, Part::Added))))
+        marks(base, other).map(|m| (cut(base, &m.ranges(Part::Removed)), cut(other, &m.ranges(Part::Added))))
     }
 
     fn texts(base: &[&str], other: &[&str]) -> (Vec<String>, Vec<String>) {
         let own = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect();
         (own(base), own(other))
+    }
+
+    #[test]
+    fn swapping_the_texts_mirrors_the_marks() {
+        for (base, other) in [
+            // `alpha` and `gamma` are as long, and cannot both be kept.
+            ("one alpha gamma two three", "one gamma alpha two three"),
+            ("fee library bindery volume", "fee shelf library volume"),
+            ("Paid in cash by the buyer", "Paid by bank transfer by the buyer"),
+            ("=SUM(B2:B10)", "=ROUND(SUM(B2:B10),0)"),
+        ] {
+            let (there, back) = (marks(base, other).unwrap(), marks(other, base).unwrap());
+            assert_eq!(there.ranges(Part::Removed), back.ranges(Part::Added), "{base}");
+            assert_eq!(there.ranges(Part::Added), back.ranges(Part::Removed), "{base}");
+            for m in [(&there, base, other), (&back, other, base)] {
+                assert_eq!(spell(m.1, m.2, m.0, Part::Removed), m.1);
+                assert_eq!(spell(m.1, m.2, m.0, Part::Added), m.2);
+            }
+        }
     }
 
     #[test]
@@ -414,6 +459,27 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_word_is_kept_before_shared_spaces() {
+        assert_eq!(
+            marked("fee library bindery volume", "fee shelf library volume"),
+            Some(texts(&["bindery "], &["shelf "]))
+        );
+        // Of one character, against three spaces.
+        assert_eq!(
+            marked("Total of 3 new long leases in the year", "Total of old short sale 3 in the year"),
+            Some(texts(&["new long leases "], &["old short sale "]))
+        );
+    }
+
+    #[test]
+    fn a_figure_that_moved_is_marked_and_not_the_words_it_passed() {
+        assert_eq!(
+            marked("Fees 1,234,567,890 due in May", "Fees due in May 1,234,567,890"),
+            Some(texts(&["1,234,567,890 "], &[" 1,234,567,890"]))
+        );
+    }
+
+    #[test]
     fn a_rewritten_phrase_is_one_mark() {
         assert_eq!(
             marked("Paid in cash by the buyer on closing", "Paid by bank transfer by the buyer on closing"),
@@ -434,7 +500,7 @@ mod tests {
     fn ranges_count_utf16_units() {
         // Hangul is three bytes and one unit; the emoji is four bytes and two units.
         let m = marks("전환권 😀 평가 완료", "전환권 😀 재평가 완료").unwrap();
-        assert_eq!((parts(&m, Part::Removed), parts(&m, Part::Added)), (vec![(7, 9)], vec![(7, 10)]));
+        assert_eq!((m.ranges(Part::Removed), m.ranges(Part::Added)), (vec![(7, 9)], vec![(7, 10)]));
         assert_eq!(marked("가 나 😀 다", "가 나 😃 다"), Some(texts(&["😀"], &["😃"])));
     }
 
@@ -490,11 +556,11 @@ mod tests {
     fn a_report_that_has_spent_its_work_keeps_shared_ends() {
         let (base, other) =
             ("alpha beta gamma delta one two three four five six", "alpha beta gamma delta one 2 three four 5 six");
-        let mut marker = Marker { left: 60 };
+        let mut marker = Marker::with_budget(60);
         // 7 × 7 tokens between the shared ends: within the bound once.
-        assert_eq!(parts(&marker.marks(base, other).unwrap(), Part::Removed), [(27, 30), (42, 46)]);
+        assert_eq!(marker.marks(base, other).unwrap().ranges(Part::Removed), [(27, 30), (42, 46)]);
         assert_eq!(marker.left, 11);
-        assert_eq!(parts(&marker.marks(base, other).unwrap(), Part::Removed), [(27, 46)]);
+        assert_eq!(marker.marks(base, other).unwrap().ranges(Part::Removed), [(27, 46)]);
         assert_eq!(marker.left, 11);
     }
 
@@ -504,7 +570,7 @@ mod tests {
         let middle = |salt: &str| (0..1500).map(|i| word(i, salt)).collect::<String>();
         let (base, other) = (format!("start {}end", middle("a")), format!("start {}end", middle("b")));
         let m = marks(&format!("{base} {base}"), &format!("{base} {other}")).unwrap();
-        let (removed, added) = (parts(&m, Part::Removed), parts(&m, Part::Added));
+        let (removed, added) = (m.ranges(Part::Removed), m.ranges(Part::Added));
         assert_eq!((removed.len(), added.len()), (1, 1));
         let first = u32::try_from(base.len() + 1 + "start ".len()).unwrap();
         assert_eq!(removed[0].0, first);

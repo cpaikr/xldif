@@ -66,8 +66,10 @@ const DIRECT_GAP_WORK: usize = 1_000_000;
 /// The most pairs of items the similarity pass compares in one gap: every
 /// pair when the gap has no more, else those near its diagonal.
 pub const MAX_GAP_WORK: usize = 4_000_000;
-/// The most token comparisons the similarity pass spends on one gap.
-pub const MAX_GAP_TOKEN_WORK: usize = 200_000_000;
+/// The most tokens and label characters the similarity pass compares in one
+/// gap: enough for a gap of [`DIRECT_GAP_WORK`] with labels of 400
+/// characters to be searched whole.
+pub const MAX_GAP_TOKEN_WORK: usize = 800_000_000;
 /// Lengths of the runs tried as anchors, shortest first: a short run that
 /// is unique leaves the least unanchored around an edit.
 const RUNS: [usize; 5] = [2, 4, 8, 16, 32];
@@ -366,11 +368,13 @@ fn equal_left(
 }
 
 /// How many pairs of items the similarity pass may compare in one gap.
-/// Each comparison merges two token lists, so a pair costs itself plus an
-/// average item's tokens on each side.
+/// Each comparison merges two token lists and, when both have labels,
+/// two label bigram lists, so a pair costs itself plus an average item's
+/// tokens and label length on each side.
 fn full_search(base: &[Item], other: &[Item]) -> usize {
-    let tokens = |items: &[Item]| items.iter().map(|it| it.tokens.len()).sum::<usize>();
-    let per_pair = 1 + tokens(base).div_ceil(base.len().max(1)) + tokens(other).div_ceil(other.len().max(1));
+    let label = |it: &Item| it.key.as_ref().map_or(0, |key| key.chars().count());
+    let size = |items: &[Item]| items.iter().map(|it| it.tokens.len() + label(it)).sum::<usize>();
+    let per_pair = 1 + size(base).div_ceil(base.len().max(1)) + size(other).div_ceil(other.len().max(1));
     MAX_GAP_WORK.min(MAX_GAP_TOKEN_WORK / per_pair)
 }
 
@@ -652,7 +656,7 @@ fn find_moves(base: &[Item], other: &[Item], pairs: &[(usize, usize)]) -> Vec<(u
 
 #[cfg(test)]
 mod tests {
-    use super::{Alignment, Item, Options, align, similarity};
+    use super::{Alignment, Item, MAX_GAP_TOKEN_WORK, Options, align, full_search, similarity};
 
     fn item(key: Option<&str>, tokens: &[u64]) -> Item {
         let mut tokens = tokens.to_vec();
@@ -665,6 +669,22 @@ mod tests {
     }
 
     const ROWS: Options = Options { positional_equal_gaps: false };
+
+    #[test]
+    fn full_search_charges_label_length() {
+        // Enough tokens per item that the token budget, not the item cap, binds.
+        let tokens: Vec<u64> = (0..100).collect();
+        let bare = vec![item(None, &tokens); 4];
+        let short = vec![item(Some("ab"), &tokens); 4];
+        let long = vec![item(Some(&"x".repeat(400)), &tokens); 4];
+        assert_eq!(full_search(&bare, &bare), MAX_GAP_TOKEN_WORK / 201);
+        assert_eq!(full_search(&short, &short), MAX_GAP_TOKEN_WORK / 205);
+        assert_eq!(full_search(&long, &long), MAX_GAP_TOKEN_WORK / 1001);
+        assert_eq!(full_search(&long, &bare), MAX_GAP_TOKEN_WORK / 601);
+        // Characters, not bytes: a Korean label costs what a Latin one does.
+        let korean = vec![item(Some(&"가".repeat(400)), &tokens); 4];
+        assert_eq!(full_search(&korean, &korean), full_search(&long, &long));
+    }
 
     #[test]
     fn an_inserted_row_is_one_unpaired_item() {
