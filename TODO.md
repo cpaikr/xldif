@@ -166,9 +166,6 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 - Clean-ups: `read_xf`'s `nested` is always true; a doc comment sits on the
   wrong item at the end of `cells.rs`; `toggles` in `html.rs` has two versions
   of its comment.
-- Stale: README's status line and "once one is published"; "M5 is done except
-  publishing" in PLAN.md; the skill's description excludes `.xls` and `.xlsb`,
-  which `references/comparing.md` says work where Excel is installed.
 
 ### Carry over from docdif: the shared CLI crate, `crates/dif-cli`
 

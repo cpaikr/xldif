@@ -5,8 +5,8 @@ Excel.
 
 ## From a release
 
-Releases carry one archive, for Windows x64. When the repository has
-published releases, download it from the Releases page, extract
+A release carries one archive, for Windows x64. Download it from the
+[latest release](https://github.com/cpaikr/xldif/releases/latest), extract
 `xldif.exe`, and put it on `PATH`. Check with `xldif --version`. On other
 platforms, build from source.
 

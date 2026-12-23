@@ -8,15 +8,14 @@ below it. Agents read its JSON; people read its side-by-side HTML report.
 `.xlsb`, and password-protected workbooks are read through a copy Excel
 saves, and `--unsaved` reads a workbook as Excel has it open.
 
-**Status:** milestones M1–M5 done; v0.1.0 is the first release (Windows x64). `compare`
-reports value, formula, and format changes; inserted, deleted, and moved
-rows, columns, and sheets; row and column layout; and merges, comments,
+`compare` reports value, formula, and format changes; inserted, deleted, and
+moved rows, columns, and sheets; row and column layout; and merges, comments,
 data validation, conditional formatting, hyperlinks, sheet visibility,
 defined names, the theme, and the files external links name.
-`--format html -o report.html` writes a
-self-contained side-by-side report for people, and the
-[`xldif` agent skill](skills/xldif/SKILL.md) teaches agents to drive the
-CLI. See [PLAN.md](PLAN.md).
+`--format html -o report.html` writes a self-contained side-by-side report
+for people, and the [`xldif` agent skill](skills/xldif/SKILL.md) teaches
+agents to drive the CLI. [PLAN.md](PLAN.md) says what is done and what is
+next.
 
 ## Commands
 
@@ -109,8 +108,9 @@ warning:
 
 ## Installing
 
-Download the Windows release archive (once one is published), or build from
-source on any platform; see
+Download the archive for Windows x64 from the
+[latest release](https://github.com/cpaikr/xldif/releases/latest), or build
+from source on any platform; see
 [installation](skills/xldif/references/installation.md).
 
 ## Building

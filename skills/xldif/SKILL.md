@@ -1,6 +1,6 @@
 ---
 name: xldif
-description: "Compare two Excel workbooks (.xlsx, .xlsm) and explain what changed — values, formulas, formatting, inserted/deleted/moved rows and columns, renamed sheets, comments, validation, conditional formatting, defined names — using the xldif CLI, and hand people a side-by-side HTML report. Use when a task asks what changed between two versions of a spreadsheet (a workpaper, a schedule, a model, a client export), to review a revised workbook, to check a formula or figure across versions, or to decide which of many timestamped saves in a folder are worth keeping. Not for editing workbooks, recalculating formulas, .xls/.xlsb files, CSV diffs, or Google Sheets."
+description: "Compare two Excel workbooks (.xlsx, .xlsm; .xls and .xlsb where Excel is installed) and explain what changed — values, formulas, formatting, inserted/deleted/moved rows and columns, renamed sheets, comments, validation, conditional formatting, defined names — using the xldif CLI, and hand people a side-by-side HTML report. Use when a task asks what changed between two versions of a spreadsheet (a workpaper, a schedule, a model, a client export), to review a revised workbook, to check a formula or figure across versions, or to decide which of many timestamped saves in a folder are worth keeping. Not for editing or converting workbooks, recalculating formulas, CSV diffs, or Google Sheets."
 ---
 
 # xldif
