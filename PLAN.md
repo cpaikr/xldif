@@ -64,6 +64,43 @@ Status:
   warnings, and switches greyed out where they would do nothing (see
   "HTML report").
 
+## Unattended run, 2026-12-24
+
+An audit of the whole project, due by 2026-12-25 14:30 KST. Findings and the
+files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
+
+**Landed:** the test for a path that is not Unicode runs on Linux only, since
+APFS refuses such a name. Every step of `scripts/check.py` that can run on
+this Mac then passes.
+
+**Next action**, by TODO.md's numbers:
+1. Rules and formulas that follow sheets: 1, 2, 4.
+2. Running totals over deleted rows: 14.
+3. Damaged and hostile files: 10 to 13, 15, 16, with docdif's fixes to the
+   shared modules.
+4. The other wrong or missing results: 3, 5 to 9.
+5. The files not read yet, and the findings not reproduced yet.
+6. The shared-crate decision, before porting the `release_check.rs` and
+   `upgrade.rs` fixes, the licence notices, and the report's content security
+   policy.
+7. The open features in TODO.md that need no new Office file.
+
+**Checking on this Mac:** `check.py` runs Python with `-I`, which hides
+packages in the user folder. Use a virtual environment, and make it again after
+`cargo clean`: `python3 -m venv target/check-venv`, then
+`target/check-venv/bin/python -m pip install openpyxl==3.1.5`, then
+`target/check-venv/bin/python scripts/check.py`.
+
+**Assumed for the owner:** nothing yet.
+
+**Waiting for Windows:**
+- display and format parity with Excel, and the tests that drive Excel;
+- parity and the compare smoke run over the private corpus, which is not on
+  this Mac;
+- the text Excel shows for the weekday codes `aaa` and `aaaa`.
+
+**For the owner to look at:** nothing yet.
+
 ## Decisions
 
 | Decision | Choice | Why |
