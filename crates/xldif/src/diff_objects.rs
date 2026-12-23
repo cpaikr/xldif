@@ -13,6 +13,7 @@ use crate::carry::{Carry, Ways};
 use crate::cellref::{Range, cell_name, col_name};
 use crate::diff::{Change, Kind, Location, Place, Property, Status};
 use crate::formula::{self, Token};
+use crate::limits::{MAX_SHOWN, apart, cut};
 use crate::model::{LineProps, RangeRule, Sheet, Text, line_at};
 use crate::styles::Styles;
 
@@ -470,9 +471,10 @@ fn with_formulas(rule: String, formulas: impl Iterator<Item = String>) -> String
     formulas.fold(rule, |text, f| text + "; formula=" + &f)
 }
 
-/// A rule as a change shows it: what it says, and then its formulas.
+/// A rule as a change shows it: what it says, cut where that is too long, and
+/// then its formulas, which are its own and stay whole.
 fn rule_text(rule: &Text, formulas: impl Iterator<Item = String>) -> String {
-    with_formulas(rule.to_string(), formulas)
+    with_formulas(rule.0.iter().map(|piece| cut(piece, MAX_SHOWN)).collect(), formulas)
 }
 
 /// Rules over ranges (validation, conditional formatting, hyperlinks),
@@ -530,7 +532,7 @@ fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], c
                 (true, true) => continue,
                 (true, false) => {
                     let should = rule_text(&l.rule.rule, l.formulas.iter().map(|f| formula::render(f)));
-                    let (text, now) = (as_written(l.rule), as_written(r.rule));
+                    let (text, now) = apart(as_written(l.rule), as_written(r.rule));
                     expected = (should != text).then_some(should);
                     prop("rule", text, now)
                 }

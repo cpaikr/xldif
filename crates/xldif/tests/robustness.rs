@@ -403,6 +403,35 @@ fn rules_on_one_list_of_ranges_place_it_once() {
     assert_eq!(changed.summary.objects, 1_000);
 }
 
+/// An address may be long in a file that is sound, so it is read, but a
+/// change that says it says only its start.
+#[test]
+fn a_change_shows_the_start_of_a_long_text_and_that_the_rest_differs() {
+    use xldif::diff::{CompareOptions, compare};
+    let start = "k".repeat(4_096);
+    let read = |end: &str| {
+        let address = format!("{start}{end}");
+        let linked = r#"<row r="1"><c r="A1"><f>[1]S!A1</f><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/></hyperlinks>"#;
+        let sheet = worksheet("").replace("<sheetData/>", &format!("<sheetData>{linked}"));
+        let book = RawBook::new().sheet_part("S", &sheet).sheet_rel("hyperlink", &address).external_link(&address);
+        read_bytes(book.build()).unwrap()
+    };
+    let (base, other) = (read("base"), read("else"));
+    let changed = compare("a", &base, "b", &other, CompareOptions::default());
+    let shown = format!("{start}… (cut here, 4100 bytes in all)");
+    let differs = format!("{shown} (the two differ further on)");
+    for (change, name) in [(&changed.sheets[0].changes[0], "rule"), (&changed.objects[0], "target")] {
+        let p = &change.properties[0];
+        assert_eq!((p.name.as_str(), &p.base, &p.other), (name, &shown, &differs));
+    }
+    assert_eq!(xldif::views::inspect("a", &base).0.external_links, [shown]);
+    // Each formula through a link the other workbook lacks says its file.
+    let unlinked = RawBook::new().sheet("S", r#"<row r="1"><c r="A1"><f>S!A1</f><v>1</v></c></row>"#);
+    let changed = compare("a", &base, "b", &read_bytes(unlinked.build()).unwrap(), CompareOptions::default());
+    let expected = changed.sheets[0].changes.iter().find_map(|c| c.expected.as_deref()).unwrap();
+    assert!(expected.contains(&format!("{}… (cut here", &start[..1_024])), "{expected}");
+}
+
 /// Each reads as absent, which a comparison would show as deleted.
 #[test]
 fn what_the_file_refers_to_but_lacks_is_counted() {

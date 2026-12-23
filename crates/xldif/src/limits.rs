@@ -1,6 +1,7 @@
 //! What one workbook may cost: how many things it may hold, how long its
 //! names may be, and how often it may use one long text again.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
@@ -56,15 +57,37 @@ impl Budget {
     }
 
     /// One more use of a text that is stored once. Each use after the first
-    /// is charged for what a change may write out again, a record
+    /// is charged for what a change may write out of it ([`cut`]), a record
     /// for eight bytes: all 65,530 links a sheet can have may go to one
     /// address as long as Excel takes.
     pub fn share(&mut self, text: &Arc<str>) -> Result<Arc<str>, Error> {
         if Arc::strong_count(text) > 1 {
-            self.take_n(text.len() / 8)?;
+            self.take_n(text.len().min(MAX_SHOWN) / 8)?;
         }
         Ok(Arc::clone(text))
     }
+}
+
+/// The most a change shows of a text that others may share, in characters.
+/// Excel takes an address of up to 2,083.
+pub const MAX_SHOWN: usize = 4_096;
+
+/// What stands where a text is cut.
+const CUT: &str = "… (cut here, ";
+
+/// A text as a change shows it: whole, or its start and how long it is.
+pub fn cut(text: &str, most: usize) -> Cow<'_, str> {
+    match text.char_indices().nth(most) {
+        None => Cow::Borrowed(text),
+        Some((end, _)) => Cow::Owned(format!("{}{CUT}{} bytes in all)", &text[..end], text.len())),
+    }
+}
+
+/// Two texts that differ, as a change shows them beside each other. Where
+/// both are cut before they part, the second says that they do.
+pub fn apart(base: String, other: String) -> (String, String) {
+    let unseen = base == other && base.contains(CUT);
+    (base, if unseen { other + " (the two differ further on)" } else { other })
 }
 
 /// The longest name read, in characters. Excel allows a sheet or a font 31,

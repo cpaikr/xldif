@@ -3,6 +3,7 @@
 use serde::Serialize;
 
 use crate::cellref::{Range, cell_name};
+use crate::limits::{MAX_SHOWN, cut};
 use crate::model::{
     BookFormat, Calculation, DefinedName, FormulaKind, Sheet, SheetKind, Value, Visibility, Warning, Workbook, line_at,
 };
@@ -81,7 +82,7 @@ pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
         calculation: book.calculation,
         sheets,
         defined_names: book.defined_names.clone(),
-        external_links: book.external_links.clone(),
+        external_links: book.external_links.iter().map(|target| cut(target, MAX_SHOWN).into_owned()).collect(),
     };
     (inspection, warnings)
 }

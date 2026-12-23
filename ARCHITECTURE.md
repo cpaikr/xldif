@@ -108,7 +108,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   address, a conditional format's style, a rule's ranges, an author. Each use
   after the first counts toward the records for what a change to it writes,
   and rules are matched by a number for each such text or list, not by what
-  it says. Alignment work is capped per gap; a gap beyond the cap, with
+  it says. A change shows at most 4,096 characters of an address or a style,
+  how long the whole is, and whether what is left out differs too. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
   diagonal, or paired by position, each with an `alignment_fallback`
   warning: the best alignment may have been missed. The same goes for sheets

@@ -21,6 +21,7 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::diff::{Change, Kind, Location, Property, Status};
 use crate::formula::{Reference, Token};
+use crate::limits::{MAX_NAME, MAX_SHOWN, apart, cut};
 
 /// For each base link, the other workbook's link that names the same file
 /// (0-based indexes). Names compare without case, as Windows paths do. A
@@ -68,7 +69,10 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
     for &j in paired.iter().chain(&repointed).flatten() {
         other_done[j] = true;
     }
-    let shown = |target: &str| if target.is_empty() { "(no workbook file)".to_owned() } else { target.to_owned() };
+    let shown = |target: &str| match target {
+        "" => "(no workbook file)".to_owned(),
+        _ => cut(target, MAX_SHOWN).into_owned(),
+    };
     let loc = |target: &str| Some(Location { text: Some(shown(target)), ..Location::default() });
     let position = |i: Option<usize>| i.map_or_else(|| "-".to_owned(), |i| (i + 1).to_string());
     let change = |b: Option<usize>, o: Option<usize>| Change {
@@ -86,7 +90,8 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
         expected: None,
         properties: match (b, o) {
             (Some(i), Some(j)) => {
-                vec![Property { name: "target".to_owned(), base: shown(&base[i]), other: shown(&other[j]) }]
+                let (base, other) = apart(shown(&base[i]), shown(&other[j]));
+                vec![Property { name: "target".to_owned(), base, other }]
             }
             _ => Vec::new(),
         },
@@ -122,15 +127,17 @@ impl Naming {
             .enumerate()
             // A link pointed at another file keeps its number: the change
             // is the link's, reported once, not each formula's through it.
-            .map(|(i, ((paired, repointed), target))| match paired.or(*repointed) {
-                Some(j) => (j + 1).to_string(),
+            .map(|(i, ((paired, repointed), target))| match (paired.or(*repointed), cut(target, MAX_NAME)) {
+                (Some(j), _) => (j + 1).to_string(),
                 // The other workbook has no link to this file, so no index
                 // there can mean it: the file's name stands in, as Excel
                 // shows a link (`[Prices.xlsx]Sheet1!A1`). A name that reads
-                // as an index is marked so it cannot be taken for one.
-                None if target.is_empty() => format!("?{}", i + 1),
-                None if target.bytes().all(|b| b.is_ascii_digit()) => format!("./{target}"),
-                None => target.clone(),
+                // as an index is marked so it cannot be taken for one. Every
+                // formula through the link says it, so it is cut as short as
+                // a name may be.
+                (None, _) if target.is_empty() => format!("?{}", i + 1),
+                (None, name) if target.bytes().all(|b| b.is_ascii_digit()) => format!("./{name}"),
+                (None, name) => name.into_owned(),
             })
             .collect();
         Self { links, sheets: renamed.into_iter().map(|(old, new)| (old.to_lowercase(), new)).collect() }
