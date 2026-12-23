@@ -132,6 +132,8 @@ are not changes.
 - A sheet reported as removed and another added with similar content:
   sheets pair by name, then by content; if the content changed too much,
   they are reported separately. Compare the two sheets' cells directly.
+  An `alignment_fallback` warning about too many sheets means that sheets
+  both renamed and edited were not looked for at all.
 - Rows whose labels repeat (a currency or entity column) or tables without
   labels align by their values; heavily edited rows can then show as a
   deletion plus an insertion. Check with `cells` before concluding a row

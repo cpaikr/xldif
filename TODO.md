@@ -121,8 +121,7 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 - `Calc!B2` becoming `#REF!B2` because the sheet was deleted is listed as a
   formula change, and `SUM(B3:C3)` on a row moved to row 8 is expected to be
   `SUM(#REF!)` there.
-- Sheets whose names differ only in case pair only by content, and names
-  scoped to a removed sheet are listed one by one.
+- Names scoped to a removed sheet are listed one by one.
 - `not_compared` does not name data connections, query tables, Power Query,
   the data model, slicer and timeline caches, or scenarios. No document says
   that tab colours, frozen panes, and page setup are left out.

@@ -1,7 +1,7 @@
 //! Content-aligned comparison of two workbooks.
 //!
-//! Sheets pair by name, then unpaired sheets by content (a rename). Inside a
-//! sheet pair, columns align first (by header text and value overlap), then
+//! Sheets pair by name, whatever its case, then unpaired sheets by content (a
+//! rename). Inside a sheet pair, columns align first (by header text and value overlap), then
 //! rows align by their label and their values in the aligned columns, so an
 //! inserted column cannot break row matching and an inserted row is one
 //! change. Values are compared on paired rows × paired columns; cells in
@@ -34,7 +34,7 @@ pub use listing::{
     AlignmentBrief, Counts, Filter, Listing, MATERIALITY, Overview, SheetOverview, count_key, fair_shares,
 };
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use dif_core::align::{self, Item, fnv};
 use serde::Serialize;
@@ -430,7 +430,8 @@ pub struct SheetComparison {
     pub base: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub other: Option<String>,
-    /// Paired by content under a different name.
+    /// Paired under a different name: by content, or by a name that differs
+    /// only in case.
     pub renamed: bool,
     /// Its position among the paired sheets changed.
     pub moved: bool,
@@ -545,7 +546,16 @@ pub fn compare(
         });
     }
 
-    let pairs = pair_sheets(base, other);
+    let SheetPairs { pairs, fell_back } = pair_sheets(base, other);
+    if fell_back {
+        pair_warnings.push(Warning {
+            code: "alignment_fallback",
+            message:
+                "too many sheets have no counterpart of their name to compare each by content; one that was renamed \
+                      and edited is listed as removed and added"
+                    .to_owned(),
+        });
+    }
     let moved = moved_sheets(&pairs);
     let formats = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
     let date_offsets = (base.date1904 != other.date1904).then(|| (date_offset(base), date_offset(other)));
@@ -577,10 +587,11 @@ pub fn compare(
     let mut adjusted = 0;
     let mut computed = 0;
     let mut paired_other = vec![false; other.sheets.len()];
+    let mut in_order = aligned.iter().peekable();
     let shared = Shared { options, formats, date_offsets };
     for (bi, b) in base.sheets.iter().enumerate() {
         let id = format!("s{}", sheets.len());
-        let Some((_, oi, renamed, gb, go, al)) = aligned.iter().find(|a| a.0 == bi) else {
+        let Some((_, oi, renamed, gb, go, al)) = in_order.next_if(|a| a.0 == bi) else {
             sheets.push(lone_sheet(id, Status::OnlyBase, &b.name));
             continue;
         };
@@ -777,40 +788,90 @@ fn summarize(sheets: &[SheetComparison]) -> Summary {
 // ---------------------------------------------------------------------------
 // sheets
 
-/// `(base index, other index, renamed)` for each sheet pair.
-fn pair_sheets(base: &Workbook, other: &Workbook) -> Vec<(usize, usize, bool)> {
-    let mut pairs: Vec<(usize, usize, bool)> = Vec::new();
+/// How many sheets left over on each side are always compared by content,
+/// each with every other. Beyond that they are while the work stays within
+/// what alignment allows one gap ([`align::MAX_GAP_WORK`],
+/// [`align::MAX_GAP_TOKEN_WORK`]).
+const SHEETS_ALWAYS_COMPARED: usize = 200;
+
+/// The sheets paired, in the base's order, and whether there were too many
+/// others to look for renamed ones among them.
+struct SheetPairs {
+    /// `(base index, other index, renamed)`.
+    pairs: Vec<(usize, usize, bool)>,
+    fell_back: bool,
+}
+
+/// Sheets pair by name, which no two sheets of a workbook share even in
+/// another case, then by content: first those that hold the same values,
+/// then the most alike.
+fn pair_sheets(base: &Workbook, other: &Workbook) -> SheetPairs {
+    let mut pairs = Vec::new();
+    let mut lone = [vec![true; base.sheets.len()], vec![true; other.sheets.len()]];
+    let mut pair = |lone: &mut [Vec<bool>; 2], bi: usize, oi: usize| {
+        if lone[0][bi] && lone[1][oi] {
+            (lone[0][bi], lone[1][oi]) = (false, false);
+            pairs.push((bi, oi, base.sheets[bi].name != other.sheets[oi].name));
+        }
+    };
+    let by_name: HashMap<String, usize> =
+        other.sheets.iter().enumerate().map(|(i, s)| (s.name.to_lowercase(), i)).collect();
     for (bi, b) in base.sheets.iter().enumerate() {
-        if let Some(oi) = other.sheets.iter().position(|o| o.name == b.name) {
-            pairs.push((bi, oi, false));
+        if let Some(&oi) = by_name.get(&b.name.to_lowercase()) {
+            pair(&mut lone, bi, oi);
         }
     }
-    let tokens = |s: &Sheet| {
-        let mut t: Vec<u64> = s.cells().filter_map(|(_, c)| value_bytes(&c.value, 0.0)).map(|b| fnv(&[&b])).collect();
-        t.sort_unstable();
-        Item { key: None, tokens: t, shape: 0 }
+
+    // A sheet without values is like no other.
+    let items = |sheets: &[Sheet], lone: &[bool]| -> Vec<(usize, Item)> {
+        let values = |s: &Sheet| {
+            let bytes = s.cells().filter_map(|(_, c)| value_bytes(&c.value, 0.0));
+            let mut tokens: Vec<u64> = bytes.map(|b| fnv(&[&b])).collect();
+            tokens.sort_unstable();
+            Item { key: None, tokens, shape: 0 }
+        };
+        let left = sheets.iter().enumerate().filter(|(i, _)| lone[*i]);
+        left.map(|(i, s)| (i, values(s))).filter(|(_, item)| !item.tokens.is_empty()).collect()
     };
-    let lone_base: Vec<usize> = (0..base.sheets.len()).filter(|i| !pairs.iter().any(|p| p.0 == *i)).collect();
-    let lone_other: Vec<usize> = (0..other.sheets.len()).filter(|i| !pairs.iter().any(|p| p.1 == *i)).collect();
-    let base_items: Vec<Item> = lone_base.iter().map(|&i| tokens(&base.sheets[i])).collect();
-    let other_items: Vec<Item> = lone_other.iter().map(|&i| tokens(&other.sheets[i])).collect();
+    let mut base_items = items(&base.sheets, &lone[0]);
+    let mut other_items = items(&other.sheets, &lone[1]);
+    let mut by_content: HashMap<&[u64], VecDeque<usize>> = HashMap::new();
+    for (oi, item) in &other_items {
+        by_content.entry(&item.tokens).or_default().push_back(*oi);
+    }
+    for (bi, item) in &base_items {
+        if let Some(oi) = by_content.get_mut(item.tokens.as_slice()).and_then(VecDeque::pop_front) {
+            pair(&mut lone, *bi, oi);
+        }
+    }
+    base_items.retain(|(i, _)| lone[0][*i]);
+    other_items.retain(|(i, _)| lone[1][*i]);
+
+    let few = base_items.len().max(other_items.len()) <= SHEETS_ALWAYS_COMPARED;
+    let mut within = few || base_items.len().saturating_mul(other_items.len()) <= align::MAX_GAP_WORK;
     let mut candidates: Vec<(f64, usize, usize)> = Vec::new();
-    for (a, bi) in base_items.iter().zip(&lone_base) {
-        for (b, oi) in other_items.iter().zip(&lone_other) {
-            let s = align::similarity(a, b);
-            if s >= align::MIN_SIMILARITY {
-                candidates.push((s, *bi, *oi));
-            }
+    if within {
+        // Two sheets of which one holds more than twice the values of the
+        // other are not alike enough whatever they share.
+        let near = || {
+            base_items.iter().flat_map(|b| other_items.iter().map(move |o| (b, o))).filter(|(b, o)| {
+                let (b, o) = (b.1.tokens.len(), o.1.tokens.len());
+                b.min(o) * 2 >= b.max(o)
+            })
+        };
+        within =
+            few || near().map(|(b, o)| b.1.tokens.len() + o.1.tokens.len()).sum::<usize>() <= align::MAX_GAP_TOKEN_WORK;
+        if within {
+            let alike = near().map(|((bi, b), (oi, o))| (align::similarity(b, o), *bi, *oi));
+            candidates.extend(alike.filter(|c| c.0 >= align::MIN_SIMILARITY));
         }
     }
     candidates.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
     for (_, bi, oi) in candidates {
-        if !pairs.iter().any(|p| p.0 == bi || p.1 == oi) {
-            pairs.push((bi, oi, true));
-        }
+        pair(&mut lone, bi, oi);
     }
     pairs.sort_unstable();
-    pairs
+    SheetPairs { pairs, fell_back: !within }
 }
 
 /// Base indexes of paired sheets outside the longest run kept in order.

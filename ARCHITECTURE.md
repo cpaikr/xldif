@@ -58,7 +58,7 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   - [html.rs](crates/xldif/src/html.rs): the self-contained side-by-side
     report, built from a comparison listing and the two workbooks;
   - [diff.rs](crates/xldif/src/diff.rs): the comparison's result types and
-    sheet pairing, over
+    sheet pairing (by name without regard to case, then by content), over
     [diff/grid.rs](crates/xldif/src/diff/grid.rs) (a sheet's content rows
     and columns, their labels and tokens),
     [diff/axis.rs](crates/xldif/src/diff/axis.rs) (column-then-row alignment
@@ -102,7 +102,10 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   the stack. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
   diagonal, or paired by position, each with an `alignment_fallback`
-  warning: the best alignment may have been missed.
+  warning: the best alignment may have been missed. The same goes for sheets
+  whose names have no counterpart: up to 200 on each side are always compared
+  by content, each with every other, and more while the work stays within
+  what one gap is allowed.
 - **Damage is an error, not less content.** A part must hold the root
   element its reader asks for, and only that one (`Parser::root`). An empty
   part, or one of another kind, would otherwise read as a sheet or a style

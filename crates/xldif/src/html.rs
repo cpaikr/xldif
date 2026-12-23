@@ -789,14 +789,26 @@ type Place = (Option<usize>, Option<usize>);
 /// them by the earlier workbook, sheets only in the later one last. pptdif's
 /// report reads its slides the same way.
 fn reading_order(places: &[Place]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..places.len()).filter(|&i| places[i].1.is_some()).collect();
-    order.sort_by_key(|&i| places[i].1);
-    let mut removed: Vec<usize> = (0..places.len()).filter(|&i| places[i].1.is_none()).collect();
-    removed.sort_by_key(|&i| places[i].0);
-    for r in removed {
-        let before = |j: &usize| places[*j].0.zip(places[r].0).is_some_and(|(p, q)| p < q);
-        let followed = order.iter().enumerate().filter(|(_, j)| before(j)).max_by_key(|(_, j)| places[**j].0);
-        order.insert(followed.map_or(0, |(k, _)| k + 1), r);
+    let in_order = |of: fn(&Place) -> Option<usize>| -> Vec<usize> {
+        let mut present: Vec<usize> = (0..places.len()).filter(|&i| of(&places[i]).is_some()).collect();
+        present.sort_by_key(|&i| of(&places[i]));
+        present
+    };
+    // The removed sheets after each one that is still there, and those
+    // before any.
+    let mut removed: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+    let mut followed = None;
+    for i in in_order(|p| p.0) {
+        if places[i].1.is_some() {
+            followed = Some(i);
+        } else {
+            removed.entry(followed).or_default().push(i);
+        }
+    }
+    let mut order = removed.remove(&None).unwrap_or_default();
+    for i in in_order(|p| p.1) {
+        order.push(i);
+        order.extend(removed.remove(&Some(i)).unwrap_or_default());
     }
     order
 }
@@ -882,10 +894,11 @@ pub fn render_html(
         esc(files[0]),
         esc(files[1]),
     );
-    let find = |book: &Workbook, name: &Option<String>| -> Option<usize> {
-        name.as_ref().and_then(|n| book.sheets.iter().position(|s| &s.name == n))
-    };
-    let places: Vec<Place> = cmp.sheets.iter().map(|x| (find(base, &x.base), find(other, &x.other))).collect();
+    let [in_base, in_other] = [base, other].map(|book| -> HashMap<&str, usize> {
+        book.sheets.iter().enumerate().map(|(i, s)| (s.name.as_str(), i)).collect()
+    });
+    let find = |places: &HashMap<&str, usize>, name: &Option<String>| places.get(name.as_deref()?).copied();
+    let places: Vec<Place> = cmp.sheets.iter().map(|x| (find(&in_base, &x.base), find(&in_other, &x.other))).collect();
     let order = reading_order(&places);
 
     header(&mut out, cmp, files, initial);
@@ -1186,9 +1199,15 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
             "두 통합 문서의 날짜 체계(1900, 1904)가 달라 같은 날짜도 일련번호가 다릅니다. 양쪽 모두 날짜 서식인 셀은 보이는 날짜로 비교했습니다."
                 .to_owned(),
         ),
-        "alignment_fallback" => quoted("sheet ", ": part of").map(|q| {
-            format!("{q} 시트: 너무 커서 내용으로 다 맞추지 못한 부분이 있어, 그곳의 행이나 열은 잘못 짝지어졌을 수 있습니다.")
-        }),
+        "alignment_fallback" => Some(quoted("sheet ", ": part of").map_or_else(
+            || {
+                "이름이 같은 상대가 없는 시트가 너무 많아 내용으로 짝짓지 못했습니다. 이름과 내용이 함께 바뀐 시트는 삭제와 추가로 나올 수 있습니다."
+                    .to_owned()
+            },
+            |q| {
+                format!("{q} 시트: 너무 커서 내용으로 다 맞추지 못한 부분이 있어, 그곳의 행이나 열은 잘못 짝지어졌을 수 있습니다.")
+            },
+        )),
         "unreadable_value" => quoted("sheet ", ": ").and_then(|q| {
             let n = rest.rsplit_once(": ")?.1.split_once(' ')?.0.parse::<usize>().ok()?;
             Some(format!("{q} 시트: 형식대로 읽지 못한 셀 값이 {n}개 있습니다."))
@@ -1346,6 +1365,13 @@ mod tests {
             ),
             (Some(1), "읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 시트 보호 (1), 표 (2).".to_owned())
         );
+        for (message, text) in [
+            (r#"sheet "Data": part of the sheet was too large"#, r#""Data" 시트: 너무 커서"#),
+            ("too many sheets have no counterpart", "이름이 같은 상대가 없는 시트가 너무 많아"),
+        ] {
+            let (side, said) = notice("alignment_fallback", message);
+            assert!(side.is_none() && said.starts_with(text), "{said}");
+        }
         // One it does not know is shown as it came, for the pair.
         assert_eq!(notice("something_new", "base: odd"), (None, "base: odd".to_owned()));
 

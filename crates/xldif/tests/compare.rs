@@ -159,6 +159,73 @@ fn sheets_pair_by_name_then_by_content() {
 }
 
 #[test]
+fn a_sheet_renamed_only_in_case_pairs_by_name() {
+    // Nothing in it is as it was, so its content would not pair it.
+    let book = |rates: &str, value: u32| {
+        let cell = format!(r#"<row r="1"><c r="A1"><v>{value}</v></c></row>"#);
+        let reads = format!(r#"<row r="1"><c r="A1"><f>{rates}!A1*0</f><v>0</v></c></row>"#);
+        let book = xldif_fixtures::raw::RawBook::new().sheet(rates, &cell).sheet("Calc", &reads);
+        read_bytes(book.build()).unwrap()
+    };
+    let c = compare("a", &book("Rates", 1), "b", &book("RATES", 2), CompareOptions::default());
+    let rates = sheet(&c, "Rates");
+    assert_eq!((rates.other.as_deref(), rates.renamed, rates.status), (Some("RATES"), true, Status::Changed));
+    assert_eq!((c.summary.sheets_renamed, c.summary.sheets_only_base, c.summary.sheets_only_other), (1, 0, 0));
+    // A formula follows it, as Excel's does.
+    assert_eq!(sheet(&c, "Calc").status, Status::Same);
+}
+
+/// A `<sheet>` entry needs no part, so a small file can list any number.
+#[test]
+fn many_sheets_pair_without_a_look_at_each_pair() {
+    let book = |name: &str| {
+        let entries: String = (0..60_000).map(|i| format!(r#"<sheet name="{name}{i}" r:id="none"/>"#)).collect();
+        let entries = format!("<sheets>{entries}</sheets>");
+        read_bytes(xldif_fixtures::raw::RawBook::new().sheet("First", "").workbook_after(&entries).build()).unwrap()
+    };
+    let (base, other) = (book("a"), book("b"));
+    let c = compare("a", &base, "a", &base, CompareOptions::default());
+    assert_eq!((c.sheets.len(), c.summary), (60_001, xldif::diff::Summary::default()));
+    let c = compare("a", &base, "b", &other, CompareOptions::default());
+    assert_eq!((c.summary.sheets_only_base, c.summary.sheets_only_other), (60_000, 60_000));
+}
+
+#[test]
+fn renamed_sheets_are_looked_for_within_a_bound() {
+    // `n` sheets of three values under other names. They are the same on
+    // both sides, but for `edited`: then one value in three is another.
+    let book = |n: usize, side: usize, edited: bool| {
+        let rows = |i: usize| {
+            let last = if edited { side } else { 0 };
+            format!(
+                r#"<row r="1"><c r="A1"><v>{i}</v></c><c r="B1"><v>-1</v></c><c r="C1"><v>-{}</v></c></row>"#,
+                last + 2
+            )
+        };
+        let mut book = read_bytes(xldif_fixtures::raw::RawBook::new().sheet("S", &rows(0)).build()).unwrap();
+        let sheet = book.sheets.remove(0);
+        book.sheets = (0..n)
+            .map(|i| {
+                let mut sheet = sheet.clone();
+                sheet.name = format!("{side} {i}");
+                sheet.rows[0].cells[0].value = xldif::model::Value::Number(i as f64);
+                sheet
+            })
+            .collect();
+        book
+    };
+    let run = |n: usize, edited: bool| {
+        let c = compare("a", &book(n, 0, edited), "b", &book(n, 1, edited), CompareOptions::default());
+        let too_many = c.pair_warnings.iter().filter(|w| w.code == "alignment_fallback").count();
+        (c.summary.sheets_renamed, c.summary.sheets_only_base, c.summary.sheets_only_other, too_many)
+    };
+    // Sheets with the same values pair however many there are.
+    assert_eq!(run(2_500, false), (2_500, 0, 0, 0));
+    assert_eq!(run(200, true), (200, 0, 0, 0));
+    assert_eq!(run(2_500, true), (0, 2_500, 2_500, 1));
+}
+
+#[test]
 fn numbers_written_as_text_get_a_delta() {
     let base: Grid = &[&["Account", "Amount"], &["Cash", "1,000"]];
     let other: Grid = &[&["Account", "Amount"], &["Cash", "(1,500)"]];
