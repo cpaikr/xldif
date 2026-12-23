@@ -14,6 +14,7 @@
 //! `applyX` flags are not consulted (unverified against files that rely on
 //! inheriting from the named style).
 
+use std::collections::HashMap;
 use std::fmt;
 
 use dif_core::xml::{Element, Event, Parser};
@@ -195,12 +196,14 @@ impl CellFormat {
 /// tables, so a long font name shared by many formats is stored once.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Styles {
-    num_fmts: Vec<(u32, String)>,
+    /// Number format codes by id. Of two with one id, the first is kept.
+    num_fmts: HashMap<u32, String>,
     fonts: Vec<Font>,
     fills: Vec<Fill>,
     borders: Vec<Border>,
     xfs: Vec<Xf>,
-    style_names: Vec<(usize, String)>,
+    /// Names of cell styles by the format they stand for, the first of two.
+    style_names: HashMap<usize, String>,
     /// Differential formats (the styles conditional formatting applies),
     /// each described canonically so they compare by content, not index.
     pub dxfs: Vec<String>,
@@ -221,22 +224,14 @@ impl Styles {
     pub fn format(&self, s: u32) -> CellFormat {
         let Some(xf) = self.xfs.get(s as usize).or_else(|| self.xfs.first()) else { return CellFormat::default() };
         CellFormat {
-            number_format: self
-                .num_fmts
-                .iter()
-                .find(|(n, _)| *n == xf.num_fmt)
-                .map_or_else(|| builtin_number_format(xf.num_fmt), |(_, code)| code.clone()),
+            number_format: self.num_fmts.get(&xf.num_fmt).cloned().unwrap_or_else(|| builtin_number_format(xf.num_fmt)),
             font: self.fonts.get(xf.font).cloned().unwrap_or_default(),
             fill: self.fills.get(xf.fill).cloned().unwrap_or_default(),
             border: self.borders.get(xf.border).cloned().unwrap_or_default(),
             alignment: xf.alignment.clone(),
             locked: xf.locked,
             hidden: xf.hidden,
-            style: xf
-                .parent
-                .and_then(|parent| self.style_names.iter().find(|(x, _)| *x == parent))
-                .map(|(_, n)| n.clone())
-                .unwrap_or_default(),
+            style: xf.parent.and_then(|parent| self.style_names.get(&parent)).cloned().unwrap_or_default(),
         }
     }
 
@@ -244,10 +239,7 @@ impl Styles {
     /// [`Styles::format`] without building the whole format.
     pub fn number_format(&self, s: u32) -> String {
         let Some(xf) = self.xfs.get(s as usize).or_else(|| self.xfs.first()) else { return "General".to_owned() };
-        self.num_fmts
-            .iter()
-            .find(|(n, _)| *n == xf.num_fmt)
-            .map_or_else(|| builtin_number_format(xf.num_fmt), |(_, code)| code.clone())
+        self.num_fmts.get(&xf.num_fmt).cloned().unwrap_or_else(|| builtin_number_format(xf.num_fmt))
     }
 
     /// The number format code to render style `s` with: as
@@ -257,8 +249,7 @@ impl Styles {
     /// codes (`mm-dd-yy`) as if Excel did.
     pub fn display_number_format(&self, s: u32) -> String {
         let Some(xf) = self.xfs.get(s as usize).or_else(|| self.xfs.first()) else { return "General".to_owned() };
-        let custom = self.num_fmts.iter().any(|(n, _)| *n == xf.num_fmt);
-        if !custom && matches!(xf.num_fmt, 14 | 22) {
+        if !self.num_fmts.contains_key(&xf.num_fmt) && matches!(xf.num_fmt, 14 | 22) {
             return format!("builtin:{}", xf.num_fmt);
         }
         self.number_format(s)
@@ -558,7 +549,7 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                     budget.take()?;
                     if let Some(id) = e.attr("numFmtId").and_then(|v| v.parse().ok()) {
                         let code = text(&e, "formatCode")?;
-                        styles.num_fmts.push((id, code));
+                        styles.num_fmts.entry(id).or_insert(code);
                     }
                 }
                 "font" if section == "fonts" => {
@@ -596,7 +587,7 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                             .and_then(|id| id.parse().ok())
                             .and_then(|id| builtin_style_name(id, e.attr("iLevel")));
                         let name = known.map_or_else(|| text(&e, "name"), Ok)?;
-                        styles.style_names.push((xf, name));
+                        styles.style_names.entry(xf).or_insert(name);
                     }
                 }
                 "fonts" | "fills" | "borders" | "cellStyleXfs" | "cellXfs" | "dxfs" => {
@@ -699,6 +690,26 @@ mod tests {
         // A custom style keeps the name it was given.
         let custom = STYLES.replace(r#"name="Comma [0]" xfId="1" builtinId="6""#, r#"name="합계" xfId="1""#);
         assert_eq!(parse(&custom, 1000).unwrap().format(1).style, "합계");
+    }
+
+    /// Going through a table for each format that names an entry of it takes
+    /// minutes here.
+    #[test]
+    fn many_formats_each_find_their_number_format_and_style() {
+        let each = |f: fn(u32) -> String| -> String { (0..100_000).map(f).collect() };
+        let codes = each(|i| format!(r#"<numFmt numFmtId="{}" formatCode="0.0&quot;{i}&quot;"/>"#, 200 + i));
+        let xfs = each(|i| format!(r#"<xf numFmtId="{}" xfId="{i}"/>"#, 200 + i));
+        let names = each(|i| format!(r#"<cellStyle name="s{i}" xfId="{i}"/>"#));
+        // Of two with one id, the first is the one.
+        let xml = format!(
+            r#"<styleSheet><numFmts>{codes}<numFmt numFmtId="200" formatCode="@"/></numFmts><cellXfs>{xfs}</cellXfs><cellStyles>{names}<cellStyle name="late" xfId="0"/></cellStyles></styleSheet>"#
+        );
+        let styles = parse(&xml, 1_000_000).unwrap();
+        for i in 0..100_000 {
+            let (format, code) = (styles.format(i), format!("0.0\"{i}\""));
+            assert_eq!((format.number_format.as_str(), format.style), (code.as_str(), format!("s{i}")));
+            assert_eq!((styles.number_format(i), styles.display_number_format(i)), (code.clone(), code));
+        }
     }
 
     #[test]
