@@ -259,10 +259,8 @@ fn external_links_are_read_in_the_order_formulas_number_them() {
     // Escapes are decoded; the absolute alternative Excel also writes is
     // not the link's target; a reference to no part names no file.
     assert_eq!(book.external_links, ["rates/Rates.xlsx", "Price list 가.xlsx", ""]);
-    let unread: Vec<&str> =
-        book.warnings.iter().filter(|w| w.code == "not_compared").map(|w| w.message.as_str()).collect();
-    assert_eq!(unread.len(), 1, "{:?}", book.warnings);
-    assert!(unread[0].ends_with("external links that name no workbook file (1)"), "{}", unread[0]);
+    let codes: Vec<&str> = book.warnings.iter().map(|w| w.code).collect();
+    assert_eq!(codes, ["part_missing"], "{:?}", book.warnings);
 
     // Links that all name a workbook leave nothing unread.
     let linked = RawBook::new().sheet("S", "").external_link("Prices.xlsx").external_link("Rates.xlsx").build();

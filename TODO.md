@@ -74,16 +74,6 @@ Numbers are never reused; a missing one has landed.
     and when any row is, for a whole column (`B1<>B1048576`: Excel wraps
     round). Reading the rule at another of its cells would settle both.
 
-### Reproduced: damaged or hostile files
-
-13. A shared-formula cell whose first cell is missing loses its formula
-    without a warning. Decided: one warning with a count.
-23. A part that a relationship names but the archive lacks reads as absent
-    without a warning, unless it is a sheet: with `comments1.xml` missing a
-    comment is "deleted", with `styles.xml` missing formats change, and the
-    same goes for a sheet's own relationships. Decided: warn, as
-    `sheet_part_missing` does; good files may have dangling relationships.
-
 ### Reproduced: quadratic time or memory
 
 15. One `<conditionalFormatting>` with n rules on n ranges: 2,000 of each take

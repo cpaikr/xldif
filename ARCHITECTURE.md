@@ -116,7 +116,10 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   equal without regard to case: a formula would not say which one it reads.
   Of two defined names of one scope, or two notes on one cell, the first is
   read and a `duplicate_entry` warning counts the others, so a workbook never
-  differs from itself.
+  differs from itself. A part or address that the file refers to but does not
+  hold reads as absent, and so does the formula of a cell that shares it with
+  a cell that is not there; `part_missing` and `formula_missing` count them.
+  Those are warnings because a sound file may refer to a part it lacks.
 - **Excel converts; it never reads.** Where a workbook reaches the reader
   only through Excel, Excel saves a copy and that copy goes through the same
   reader as any other file, in a scratch directory removed before the

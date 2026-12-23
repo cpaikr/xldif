@@ -233,6 +233,51 @@ fn the_first_of_two_names_or_notes_is_read() {
     assert_eq!(against_itself(&book), xldif::diff::Summary::default());
 }
 
+/// Each reads as absent, which a comparison would show as deleted.
+#[test]
+fn what_the_file_refers_to_but_lacks_is_counted() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let sheet = format!(
+        r#"<worksheet xmlns="{main}" xmlns:r="{rel}"><sheetData/><hyperlinks><hyperlink ref="A1" r:id="rId8"/><hyperlink ref="A2" r:id="rId9"/><hyperlink ref="A3" location="S!B1"/></hyperlinks><drawing r:id="rId8"/><legacyDrawing r:id="rId8"/><tableParts count="2"><tablePart r:id="rId8"/><tablePart r:id="rId9"/></tableParts></worksheet>"#
+    );
+    let mut book = RawBook::new()
+        .sheet_part("S", &sheet)
+        .sheet_rel("comments", "gone1.xml")
+        .sheet_rel("comments", "gone2.xml")
+        .sheet_rel("threadedComment", "gone.xml")
+        .workbook_after(r#"<externalReferences><externalReference r:id="rIdX5"/><externalReference r:id="gone"/><externalReference r:id="rIdX6"/></externalReferences>"#);
+    // The last link's own part is there, without the address it refers to.
+    for (kind, target) in [
+        ("sharedStrings", "gone1.xml"),
+        ("styles", "gone2.xml"),
+        ("theme", "gone3.xml"),
+        ("person", "gone4.xml"),
+        ("externalLink", "gone5.xml"),
+        ("externalLink", "link.xml"),
+    ] {
+        book = book.workbook_rel(kind, target);
+    }
+    let link = format!(r#"<externalLink xmlns="{main}"><externalBook xmlns:r="{rel}" r:id="rId1"/></externalLink>"#);
+    let book = read_bytes(book.part("xl/link.xml", link.as_bytes()).build()).unwrap();
+    let says = "the workbook refers to parts that its file does not hold, so what they held reads as absent: \
+        cell styles (1), comment authors (1), comment boxes and form controls (1), comments (2), \
+        drawings (charts, pictures, shapes) (1), external links (3), hyperlink addresses (2), shared strings (1), \
+        tables (2), theme (1), threaded comments (1)";
+    assert_eq!(warnings(&book), [("part_missing", says)]);
+    assert_eq!(against_itself(&book), xldif::diff::Summary::default());
+}
+
+#[test]
+fn a_formula_shared_with_a_missing_cell_is_counted() {
+    let rows = r#"<row r="1"><c r="A1"><f t="shared" si="0" ref="A1:B1">C1*2</f><v>2</v></c><c r="B1"><f t="shared" si="0"/><v>2</v></c></row><row r="2"><c r="B2"><f t="shared" si="7"/><v>3</v></c><c r="C2"><f t="shared"/><v>3</v></c></row>"#;
+    // The second sheet has no shared formula that can be read at all.
+    let alone = r#"<row r="1"><c r="A1"><f t="shared" si="0"/><v>1</v></c></row>"#;
+    let book = read_bytes(RawBook::new().sheet("S", rows).sheet("T", alone).build()).unwrap();
+    let says = r#"cells share a formula with a cell that is not there, so their formula is unknown: B2 on sheet "S" and 2 more"#;
+    assert_eq!(warnings(&book), [("formula_missing", says)]);
+}
+
 #[test]
 fn a_cell_has_one_thread_and_no_note_beside_it() {
     let thread = |cells: &[(&str, &str)]| {

@@ -1223,6 +1223,9 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
         "duplicate_entry" => {
             which.map(|list| format!("하나만 있어야 할 항목이 겹쳐 있어, 첫 번째만 읽었습니다: {}.", kinds_named(list)))
         }
+        "part_missing" => which
+            .map(|list| format!("파일에 빠진 부분이 있어, 그 내용이 없는 것으로 보았습니다: {}.", kinds_named(list))),
+        "formula_missing" => counted("공유 수식의 첫 셀이 없어 수식을 읽지 못한 셀이"),
         "unreadable_value" => counted("형식대로 읽지 못한 셀 값이"),
         "sheet_part_missing" => counted("내용을 읽을 수 없어 빈 시트로 본 시트가"),
         "defined_name_scope_invalid" => counted("없는 시트에 속해 비교에서 뺀 이름 정의가"),
@@ -1242,7 +1245,9 @@ fn kinds_named(list: &str) -> String {
             "확장 목록(새 형식의 조건부 서식과 데이터 유효성, 스파크라인, 슬라이서)",
         ),
         ("external links that name no workbook file", "파일 이름이 없는 외부 연결"),
+        ("external links", "외부 연결"),
         ("embedded objects and form controls", "포함된 개체와 양식 컨트롤"),
+        ("comment boxes and form controls", "메모 상자와 양식 컨트롤"),
         ("drawings (charts, pictures, shapes)", "그리기 개체(차트, 그림, 도형)"),
         ("workbook protection", "통합 문서 보호"),
         ("sheet protection", "시트 보호"),
@@ -1250,6 +1255,13 @@ fn kinds_named(list: &str) -> String {
         ("chart sheets", "차트 시트"),
         ("VBA macros", "VBA 매크로"),
         ("defined names", "이름 정의"),
+        ("shared strings", "공유 문자열"),
+        ("cell styles", "셀 서식"),
+        ("theme", "테마"),
+        ("comment authors", "댓글 작성자"),
+        ("threaded comments", "댓글"),
+        ("comments", "메모"),
+        ("hyperlink addresses", "하이퍼링크 주소"),
         ("tables", "표"),
         ("notes", "메모"),
     ]
@@ -1389,6 +1401,16 @@ mod tests {
                 "duplicate_entry",
                 "base: of entries that repeat where there can be one, only the first is read: defined names (2), notes (1)",
                 "하나만 있어야 할 항목이 겹쳐 있어, 첫 번째만 읽었습니다: 이름 정의 (2), 메모 (1).",
+            ),
+            (
+                "part_missing",
+                "base: the workbook refers to parts that its file does not hold, so what they held reads as absent: cell styles (1), comment authors (1), comments (3), external links (1), hyperlink addresses (4), shared strings (1), theme (1), threaded comments (2)",
+                "파일에 빠진 부분이 있어, 그 내용이 없는 것으로 보았습니다: 셀 서식 (1), 댓글 작성자 (1), 메모 (3), 외부 연결 (1), 하이퍼링크 주소 (4), 공유 문자열 (1), 테마 (1), 댓글 (2).",
+            ),
+            (
+                "formula_missing",
+                r#"base: cells share a formula with a cell that is not there, so their formula is unknown: B2 on sheet "S" and 2 more"#,
+                r#"공유 수식의 첫 셀이 없어 수식을 읽지 못한 셀이 3개 있습니다(첫 번째: "S" 시트의 B2)."#,
             ),
             (
                 "unreadable_value",

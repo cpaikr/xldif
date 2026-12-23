@@ -110,6 +110,10 @@ const NAME_SCOPE_INVALID: Note =
     ("defined_name_scope_invalid", "defined names of a sheet that does not exist are left out");
 const DUPLICATE_ENTRY: Note =
     ("duplicate_entry", "of entries that repeat where there can be one, only the first is read");
+const FORMULA_MISSING: Note =
+    ("formula_missing", "cells share a formula with a cell that is not there, so their formula is unknown");
+const PART_MISSING: Note =
+    ("part_missing", "the workbook refers to parts that its file does not hold, so what they held reads as absent");
 const NOT_COMPARED: Note =
     ("not_compared", "the workbook has content xldif does not read, so changes to it are never reported");
 
@@ -167,6 +171,17 @@ fn unread_element(name: &str) -> Option<&'static str> {
         // Newer Excel keeps some conditional formats and validations here,
         // with sparklines and slicers.
         "extLst" => Some("extension lists (newer conditional formats and validations, sparklines, slicers)"),
+        _ => None,
+    }
+}
+
+/// What a worksheet element names by relationship id that is not read, but
+/// is missed when the id leads nowhere.
+fn related_element(name: &str) -> Option<&'static str> {
+    match name {
+        "drawing" => Some("drawings (charts, pictures, shapes)"),
+        "legacyDrawing" => Some("comment boxes and form controls"),
+        "tablePart" => Some("tables"),
         _ => None,
     }
 }
@@ -229,38 +244,17 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     let wb = parse_workbook(&text, &workbook_part, &mut budget)?;
     let rels = pkg.relationships(&workbook_part)?;
 
-    let shared = match rels.part("sharedStrings") {
-        Some(rel) => match pkg.read_text(&rel.target)? {
-            Some(text) => parse_shared_strings(&text, &rel.target, &mut budget)?,
-            None => Vec::new(),
-        },
-        None => Vec::new(),
-    };
-
-    let styles = match rels.part("styles") {
-        Some(rel) => match pkg.read_text(&rel.target)? {
-            Some(text) => crate::styles::parse_styles(&text, &rel.target, &mut budget.left)?,
-            None => crate::styles::Styles::default(),
-        },
-        None => crate::styles::Styles::default(),
-    };
-
-    let theme = match rels.part("theme") {
-        Some(rel) => match pkg.read_text(&rel.target)? {
-            Some(text) => Some(theme_colors(&text, &rel.target)?),
-            None => None,
-        },
-        None => None,
-    };
-    let people = match rels.part("person") {
-        Some(rel) => match pkg.read_text(&rel.target)? {
-            Some(text) => crate::sheet_objects::persons(&text, &rel.target)?,
-            None => HashMap::new(),
-        },
-        None => HashMap::new(),
-    };
-
     let mut notes = Notes::default();
+    let shared = related_part(pkg, &rels, "sharedStrings", "shared strings", &mut notes, |text, part| {
+        parse_shared_strings(text, part, &mut budget)
+    })?;
+    let styles = related_part(pkg, &rels, "styles", "cell styles", &mut notes, |text, part| {
+        crate::styles::parse_styles(text, part, &mut budget.left)
+    })?;
+    let theme =
+        related_part(pkg, &rels, "theme", "theme", &mut notes, |text, part| theme_colors(text, part).map(Some))?;
+    let people = related_part(pkg, &rels, "person", "comment authors", &mut notes, crate::sheet_objects::persons)?;
+
     if wb.protected {
         notes.kind(NOT_COMPARED, "workbook protection");
     }
@@ -270,14 +264,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     // Formulas keep `[1]Sheet!A1`; which file `[1]` names is here.
     let mut external_links = Vec::with_capacity(wb.external.len());
     for rel_id in &wb.external {
-        let target = match rels.get(rel_id).filter(|r| !r.external) {
-            Some(rel) => external_target(pkg, &rel.target)?,
-            None => None,
-        };
-        if target.is_none() {
-            notes.kind(NOT_COMPARED, "external links that name no workbook file");
-        }
-        external_links.push(target.unwrap_or_default());
+        external_links.push(external_target(pkg, &rels, rel_id, &mut notes)?.unwrap_or_default());
     }
     let mut sheets = Vec::with_capacity(wb.sheets.len());
     for entry in &wb.sheets {
@@ -356,9 +343,40 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     })
 }
 
-/// The file an external link part names: the target of the relationship its
-/// `<externalBook r:id>` points at, as written but with percent-escapes
-/// decoded. `None` for a missing part and for a link that is not a workbook.
+/// Reads a part something refers to, and notes `what` when the file does not
+/// hold it. That is no error: a sound file may refer to a part that is not
+/// there.
+fn part_text<R: Read + Seek>(
+    pkg: &mut Package<R>,
+    part: &str,
+    what: &'static str,
+    notes: &mut Notes,
+) -> Result<Option<String>, Error> {
+    let text = pkg.read_text(part)?;
+    if text.is_none() {
+        notes.kind(PART_MISSING, what);
+    }
+    Ok(text)
+}
+
+/// The part of `kind` among `rels`, read by `parse`, or what a workbook
+/// without one has.
+fn related_part<R: Read + Seek, T: Default>(
+    pkg: &mut Package<R>,
+    rels: &Relationships,
+    kind: &str,
+    what: &'static str,
+    notes: &mut Notes,
+    parse: impl FnOnce(&str, &str) -> Result<T, Error>,
+) -> Result<T, Error> {
+    let Some(rel) = rels.part(kind) else { return Ok(T::default()) };
+    part_text(pkg, &rel.target, what, notes)?.map_or_else(|| Ok(T::default()), |text| parse(&text, &rel.target))
+}
+
+/// The file an external link names, by the id `workbook.xml` lists it under:
+/// the target of the relationship that the link part's `<externalBook r:id>`
+/// points at, as written but with percent-escapes decoded. `None`, with a
+/// note, for a link that is not a workbook or lacks one of its parts.
 ///
 /// Observed in workbooks Excel saved (2026-11-11): `workbook.xml` lists the
 /// links as `<externalReferences><externalReference r:id>`, and `[1]` in a
@@ -370,8 +388,18 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
 /// address (`xxl21:absoluteUrl`), which is not read. DDE and OLE links
 /// (`<ddeLink>`, `<oleLink>`, without `externalBook`) are from ECMA-376,
 /// unverified.
-fn external_target<R: Read + Seek>(pkg: &mut Package<R>, part: &str) -> Result<Option<String>, Error> {
-    let Some(text) = pkg.read_text(part)? else { return Ok(None) };
+fn external_target<R: Read + Seek>(
+    pkg: &mut Package<R>,
+    rels: &Relationships,
+    id: &str,
+    notes: &mut Notes,
+) -> Result<Option<String>, Error> {
+    const LINKS: &str = "external links";
+    let Some(part) = rels.get(id).filter(|r| !r.external).map(|r| r.target.as_str()) else {
+        notes.kind(PART_MISSING, LINKS);
+        return Ok(None);
+    };
+    let Some(text) = part_text(pkg, part, LINKS, notes)? else { return Ok(None) };
     let mut p = Parser::new(&text, part);
     p.root(&["externalLink"])?;
     let rel_id = loop {
@@ -382,8 +410,15 @@ fn external_target<R: Read + Seek>(pkg: &mut Package<R>, part: &str) -> Result<O
             _ => {}
         }
     };
-    let Some(rel_id) = rel_id else { return Ok(None) };
-    Ok(pkg.relationships(part)?.get(&rel_id).map(|r| percent_decode(&r.target)))
+    let Some(rel_id) = rel_id else {
+        notes.kind(NOT_COMPARED, "external links that name no workbook file");
+        return Ok(None);
+    };
+    let target = pkg.relationships(part)?.get(&rel_id).map(|r| percent_decode(&r.target));
+    if target.is_none() {
+        notes.kind(PART_MISSING, LINKS);
+    }
+    Ok(target)
 }
 
 /// A relationship target with its `%XX` escapes decoded, so a file name
@@ -531,13 +566,13 @@ fn read_comments<R: Read + Seek>(
     };
     let mut threads = BTreeMap::new();
     for part in parts("threadedComment") {
-        if let Some(text) = pkg.read_text(part)? {
+        if let Some(text) = part_text(pkg, part, "threaded comments", notes)? {
             crate::sheet_objects::threaded_comments(&text, part, people, &mut threads)?;
         }
     }
     let mut comments = BTreeMap::new();
     for part in parts("comments") {
-        let Some(text) = pkg.read_text(part)? else { continue };
+        let Some(text) = part_text(pkg, part, "comments", notes)? else { continue };
         for note in crate::sheet_objects::legacy_comments(&text, part)? {
             let cell = (note.row, note.col);
             if threads.contains_key(&cell) {
@@ -654,7 +689,7 @@ fn parse_sheet(
                     };
                     current.cells.push(Cell { col, value, formula: raw.formula, style });
                 }
-                "sheetData" | "cols" | "mergeCells" | "hyperlinks" | "dataValidations" => {}
+                "sheetData" | "cols" | "mergeCells" | "hyperlinks" | "dataValidations" | "tableParts" => {}
                 "col" => {
                     budget.take()?;
                     if let Some(props) = crate::sheet_objects::col_props(&e) {
@@ -669,6 +704,9 @@ fn parse_sheet(
                 }
                 "hyperlink" => {
                     budget.take()?;
+                    if e.attr("id").is_some_and(|id| context.rels.get(id).is_none()) {
+                        notes.kind(PART_MISSING, "hyperlink addresses");
+                    }
                     if let Some(range) = e.attr("ref").and_then(crate::cellref::Range::parse) {
                         let target = crate::sheet_objects::hyperlink_target(&e, context.rels);
                         sheet.hyperlinks.push(crate::model::Hyperlink { range, target });
@@ -688,6 +726,11 @@ fn parse_sheet(
                     if let Some(what) = unread_element(other) {
                         notes.kind(NOT_COMPARED, what);
                     }
+                    if let Some(what) = related_element(other)
+                        && e.attr("id").is_some_and(|id| context.rels.get(id).is_none())
+                    {
+                        notes.kind(PART_MISSING, what);
+                    }
                     p.skip_element()?;
                 }
             },
@@ -700,7 +743,7 @@ fn parse_sheet(
     normalize(&mut sheet.rows);
     sheet.layout.rows = disjoint_lines(std::mem::take(&mut sheet.layout.rows));
     sheet.layout.cols = disjoint_lines(std::mem::take(&mut sheet.layout.cols));
-    expand_shared_formulas(&mut sheet.rows, budget)?;
+    expand_shared_formulas(sheet, budget, notes)?;
     Ok(())
 }
 
@@ -842,10 +885,10 @@ fn disjoint_lines(records: Vec<LineProps>) -> Vec<LineProps> {
 /// Gives every cell of a shared formula its own text. Excel stores the text
 /// once, on the anchor cell (the one with `ref`), and the other cells name
 /// it by `si`; each reads as the anchor's formula shifted by its offset.
-/// A follower whose anchor is missing keeps its empty text.
-fn expand_shared_formulas(rows: &mut [Row], budget: &mut Budget) -> Result<(), Error> {
+/// A follower whose anchor is missing keeps its empty text, and is noted.
+fn expand_shared_formulas(sheet: &mut Sheet, budget: &mut Budget, notes: &mut Notes) -> Result<(), Error> {
     let mut anchors: HashMap<u32, Anchor> = HashMap::new();
-    for row in rows.iter() {
+    for row in &sheet.rows {
         for cell in &row.cells {
             if let Some(f) = &cell.formula
                 && f.kind == FormulaKind::Shared
@@ -856,34 +899,33 @@ fn expand_shared_formulas(rows: &mut [Row], budget: &mut Budget) -> Result<(), E
             }
         }
     }
-    if anchors.is_empty() {
-        return Ok(());
-    }
-    for row in rows.iter_mut() {
+    for row in &mut sheet.rows {
         for cell in &mut row.cells {
             let Some(f) = &mut cell.formula else { continue };
             if f.kind != FormulaKind::Shared || !f.text.is_empty() {
                 continue;
             }
-            if let Some(a) = f.shared_index.and_then(|si| anchors.get(&si)) {
-                // Charge the most this follower can take before allocating
-                // its tokens and text, then give back what it did not use.
-                let bound = a.max_len();
-                budget.formula_bytes_left = budget.formula_bytes_left.checked_sub(bound).ok_or_else(|| {
-                    Error::new(
-                        ErrorCode::InvalidArchive,
-                        "the workbook's shared formulas expand to more formula text than xldif reads",
-                    )
-                })?;
-                let shifted = crate::formula::shift(
-                    &a.tokens,
-                    i64::from(row.index) - i64::from(a.row),
-                    i64::from(cell.col) - i64::from(a.col),
-                );
-                f.text = crate::formula::render(&shifted);
-                debug_assert!(f.text.len() as u64 <= bound, "a shifted formula outgrew its bound");
-                budget.formula_bytes_left += bound.saturating_sub(f.text.len() as u64);
-            }
+            let Some(a) = f.shared_index.and_then(|si| anchors.get(&si)) else {
+                notes.place(FORMULA_MISSING, || cell_of(&sheet.name, row.index, cell.col));
+                continue;
+            };
+            // Charge the most this follower can take before allocating its
+            // tokens and text, then give back what it did not use.
+            let bound = a.max_len();
+            budget.formula_bytes_left = budget.formula_bytes_left.checked_sub(bound).ok_or_else(|| {
+                Error::new(
+                    ErrorCode::InvalidArchive,
+                    "the workbook's shared formulas expand to more formula text than xldif reads",
+                )
+            })?;
+            let shifted = crate::formula::shift(
+                &a.tokens,
+                i64::from(row.index) - i64::from(a.row),
+                i64::from(cell.col) - i64::from(a.col),
+            );
+            f.text = crate::formula::render(&shifted);
+            debug_assert!(f.text.len() as u64 <= bound, "a shifted formula outgrew its bound");
+            budget.formula_bytes_left += bound.saturating_sub(f.text.len() as u64);
         }
     }
     Ok(())

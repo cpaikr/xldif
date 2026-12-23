@@ -151,3 +151,8 @@ are not changes.
 - A `duplicate_entry` warning means the file holds two defined names or two
   notes where Excel allows one, and only the first was compared. A program
   other than Excel wrote or damaged it.
+- A `part_missing`, `formula_missing`, or `sheet_part_missing` warning means
+  the file lacks something it refers to: comments, styles, link addresses, a
+  shared formula's first cell, or a sheet. What is missing reads as absent, so
+  the comparison can show it as deleted. Do not report it as an edit; say the
+  file is damaged and ask for another copy.
