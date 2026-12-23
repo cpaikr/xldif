@@ -147,21 +147,20 @@ fn parse_sheet(s: &str) -> Option<(String, usize)> {
     if starts_with_ref_error(s) {
         return Some((DELETED_SHEET.to_owned(), 5));
     }
-    let (sheet, len) = if s.starts_with('\'') {
-        quoted(s, '\'')
-    } else {
-        let book = if s.starts_with('[') { bracketed_len(s) } else { 0 };
-        let first = word_len(&s[book..]);
-        let mut len = book + first;
-        if first > 0
-            && let Some(last) = s[len..].strip_prefix(':').map(word_len).filter(|n| *n > 0)
-            && s[len + 1 + last..].starts_with('!')
-        {
-            len += 1 + last;
-        }
-        (s[..len].to_owned(), len)
-    };
-    (len > 0 && s[len..].starts_with('!')).then_some((sheet, len + 1))
+    if s.starts_with('\'') {
+        let (sheet, len) = quoted(s, '\'');
+        return s[len..].starts_with('!').then_some((sheet, len + 1));
+    }
+    let book = if s.starts_with('[') { bracketed_len(s) } else { 0 };
+    let first = word_len(&s[book..]);
+    let mut len = book + first;
+    if first > 0
+        && let Some(last) = s[len..].strip_prefix(':').map(word_len).filter(|n| *n > 0)
+        && s[len + 1 + last..].starts_with('!')
+    {
+        len += 1 + last;
+    }
+    (len > 0 && s[len..].starts_with('!')).then(|| (s[..len].to_owned(), len + 1))
 }
 
 /// Parses a reference from the start of `s`, returning the bytes used.
@@ -647,15 +646,20 @@ impl AxisMap {
 
     /// The `index`-th number (0-based) after `after` that is not in `taken`.
     fn nth_free(taken: &[u32], after: u32, index: u32) -> Option<u32> {
-        let first = after.checked_add(1)?.checked_add(index)?;
-        let mut x = first;
-        loop {
-            let next = first.checked_add(Self::between(taken, after, x.saturating_add(1)))?;
-            if next == x {
-                return Some(x);
+        let taken = &taken[taken.partition_point(|&x| x <= after)..];
+        // The free numbers before each taken one never get fewer down the
+        // list, so a binary search finds how many taken ones the answer is
+        // past: those with at most `index` free numbers before them.
+        let (mut past, mut end) = (0, taken.len());
+        while past < end {
+            let mid = past + (end - past) / 2;
+            if taken[mid] - after - 1 - mid as u32 <= index {
+                past = mid + 1;
+            } else {
+                end = mid;
             }
-            x = next;
         }
+        after.checked_add(1)?.checked_add(index)?.checked_add(past as u32)
     }
 
     /// A range corner: like [`map`](Self::map), but a row that moved
@@ -673,7 +677,8 @@ impl AxisMap {
                 return Some(k);
             }
             k = if self.base_taken.binary_search(&k).is_ok() {
-                k.checked_add(1)?
+                // Past the whole run of deleted and moved rows at once.
+                Self::nth_free(&self.base_taken, k - 1, 0)?
             } else {
                 // A blank number past the end of the other side's gap, like
                 // every blank after it: the next pair is the next survivor.
@@ -691,7 +696,12 @@ impl AxisMap {
                 return Some(k);
             }
             k = if self.base_taken.binary_search(&k).is_ok() {
-                k - 1
+                // Back over the whole run, to the last of the free numbers
+                // before `k`.
+                match (k - Self::between(&self.base_taken, 0, k + 1)).checked_sub(1) {
+                    Some(index) => Self::nth_free(&self.base_taken, 0, index)?,
+                    None => 0,
+                }
             } else {
                 // A blank number past the end of the other side's gap: the
                 // last blank that still falls inside it, or the pair before.
@@ -1088,6 +1098,94 @@ mod tests {
             ("SUM(Notes:End!B2)+[1]Notes!B2", "SUM(Notes:End!B2)+[1]Notes!B2"),
         ] {
             assert_eq!(render(&remap(&tokenize(base), &here, lookup)), moved);
+        }
+    }
+
+    /// Rows deleted and inserted in blocks of a million: looked up one row at
+    /// a time, either half of this takes minutes.
+    #[test]
+    fn a_large_block_is_passed_over_at_once() {
+        const BLOCK: u32 = 1_000_000;
+        let start = std::time::Instant::now();
+        let in_time = || assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
+        // The top of a ledger deleted, under totals that start in row 2.
+        let kept = (1..=40_000).map(|n| (BLOCK + 1 + n, 1 + n));
+        let deleted =
+            AxisMap::new(kept.chain([(1, 1)]).collect(), vec![], (2..=BLOCK + 1).collect(), vec![], 1_048_576);
+        for n in BLOCK + 2..=BLOCK + 40_001 {
+            assert_eq!(deleted.first_kept(2, n), Some(BLOCK + 2));
+            assert_eq!(deleted.last_kept(BLOCK + 1, 1), Some(1));
+            in_time();
+        }
+        // The block inserted above the blank row that totals start on.
+        let inserted = AxisMap::new(vec![(1, 1), (3, BLOCK + 3)], vec![], vec![], (2..=BLOCK + 1).collect(), 1_048_576);
+        for _ in 0..40_000 {
+            assert_eq!(inserted.map(2), Some(BLOCK + 2));
+            in_time();
+        }
+    }
+
+    mod properties {
+        use proptest::prelude::*;
+        use proptest::test_runner::RngSeed;
+
+        use super::AxisMap;
+
+        /// A map built down both sides at once, each step one row of a kind:
+        /// a pair, a blank row, a deleted or inserted one, or one that moved.
+        fn axis() -> impl Strategy<Value = AxisMap> {
+            (prop::collection::vec(0..7u8, 0..20), 1..4u32).prop_map(|(steps, spare)| {
+                let (mut b, mut o) = (0, 0);
+                let (mut pairs, mut deleted, mut inserted) = (Vec::new(), Vec::new(), Vec::new());
+                let (mut from, mut to) = (Vec::new(), Vec::new());
+                for step in steps {
+                    b += u32::from(matches!(step, 0 | 1 | 3 | 5));
+                    o += u32::from(matches!(step, 0 | 2 | 4 | 6));
+                    match step {
+                        0 => pairs.push((b, o)),
+                        3 => deleted.push(b),
+                        4 => inserted.push(o),
+                        5 => from.push(b),
+                        6 => to.push(o),
+                        _ => {}
+                    }
+                }
+                // A row that moved needs both ends.
+                let moved = from.len().min(to.len());
+                deleted.extend(from.drain(moved..));
+                inserted.extend(to.drain(moved..));
+                to.reverse();
+                AxisMap::new(pairs, from.into_iter().zip(to).collect(), deleted, inserted, b.max(o) + spare)
+            })
+        }
+
+        proptest! {
+            // The same maps on every run; a failing one is printed, not saved.
+            #![proptest_config(ProptestConfig {
+                cases: 400,
+                failure_persistence: None,
+                rng_seed: RngSeed::Fixed(14),
+                ..ProptestConfig::default()
+            })]
+
+            #[test]
+            fn runs_are_passed_over_as_if_one_row_at_a_time(map in axis()) {
+                for a in 1..=map.max {
+                    for b in 1..=map.max {
+                        let kept = |k: &u32| map.corner(*k).is_some();
+                        prop_assert_eq!(map.first_kept(a, b), (a..=b).find(kept), "from {} to {}", a, b);
+                        prop_assert_eq!(map.last_kept(a, b), (b..=a).rev().find(kept), "from {} back to {}", a, b);
+                    }
+                }
+                for taken in [&map.base_taken, &map.other_taken] {
+                    for after in 0..=map.max {
+                        let mut free = (after + 1..).filter(|x| !taken.contains(x));
+                        for index in 0..=map.max {
+                            prop_assert_eq!(AxisMap::nth_free(taken, after, index), free.next(), "{} after {}", index, after);
+                        }
+                    }
+                }
+            }
         }
     }
 }
