@@ -116,8 +116,10 @@ are not changes.
   `xldif inspect BOOK` lists each workbook's links in order. A file name
   in a formula's `expected` (`[FY2024.xlsx]Sheet1!A1`) means the other
   workbook no longer links to that file at all.
-- Moved rows are not changes in content; mention them only when order
-  matters.
+- A `moved` row or column is the same line in another place. What changed in
+  it is listed as its own `value` and `formula` changes, whose base and other
+  cells then lie on different rows. The move itself changes no content;
+  mention it only when order matters.
 - Format-only changes are rarely material; when `--formats` was asked for,
   summarize them unless the user wants detail. Column widths that differ by
   a fraction of a character usually come from saving on another PC.

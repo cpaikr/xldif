@@ -73,16 +73,6 @@ Numbers are never reused; a missing one has landed.
     sides when the first row they cover is deleted (`B3<>B2` on `B3:B10`),
     and when any row is, for a whole column (`B1<>B1048576`: Excel wraps
     round). Reading the rule at another of its cells would settle both.
-28. **A moved row or column that is not the same in every cell** reads as one
-    deleted and one inserted, so its changed figure is never named. An
-    inserted row makes every moved column such a one, and a formula that
-    reads a line that stayed makes a row one. `align.rs::find_moves` wants an
-    equal label and equal content. Decided: an unpaired item whose label
-    occurs once in each whole input has moved, as such labels already anchor
-    in order. One without such a label needs equal content, as now, or to be
-    a clear mutual best of at least half its content; a neighbour of a moved
-    pair that is alike enough moved with it. dif-core is shared: its
-    documentation says what changes for pptdif and docdif.
 29. **A range or an object wholly on rows that moved together** does not
     follow them: `SUM(B3:C3)` on a row moved to row 8 is expected to be
     `SUM(#REF!)`, and the row's merge, rules, link, and note are listed as

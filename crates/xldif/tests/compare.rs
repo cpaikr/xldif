@@ -99,6 +99,46 @@ fn a_moved_row_is_one_move() {
 }
 
 #[test]
+fn a_row_that_moved_says_which_of_its_figures_changed() {
+    let other: Grid = &[BS[0], BS[1], BS[3], BS[4], &["Cash", "110", "90"], BS[5]];
+    let c = content(&[("BS", BS)], &[("BS", other)]);
+    assert_eq!(brief(sheet(&c, "BS")), ["row Moved 3→5", "value Changed B3→B5"]);
+    let back = content(&[("BS", other)], &[("BS", BS)]);
+    assert_eq!(brief(sheet(&back, "BS")), ["row Moved 5→3", "value Changed B5→B3"]);
+    // A formula of the row that reads one that stayed changes its form.
+    let share = |r: u32| format!("=B{r}/B$6|0.4");
+    let (was, is) = (share(3), share(5));
+    let (was, is): (&[&str], &[&str]) = (&["Cash", "100", &was], &["Cash", "100", &is]);
+    let base: Grid = &[BS[0], BS[1], was, BS[3], BS[4], BS[5]];
+    let other: Grid = &[BS[0], BS[1], BS[3], BS[4], is, BS[5]];
+    let c = content(&[("BS", base)], &[("BS", other)]);
+    assert_eq!(brief(sheet(&c, "BS")), ["row Moved 3→5"]);
+}
+
+#[test]
+fn a_column_that_moved_with_a_figure_changed_keeps_the_rows_paired() {
+    // 2023 went to the front, a line was added, and one figure of 2023 was
+    // corrected. The rows have no labels: only their figures pair them.
+    let base: Grid = &[
+        &["2025", "2024", "2023"],
+        &["100", "90", "80"],
+        &["200", "180", "160"],
+        &["300", "310", "320"],
+        &["600", "580", "560"],
+    ];
+    let other: Grid = &[
+        &["2023", "2025", "2024"],
+        &["80", "100", "90"],
+        &["165", "200", "180"],
+        &["7", "8", "9"],
+        &["320", "300", "310"],
+        &["560", "600", "580"],
+    ];
+    let c = content(&[("S", base)], &[("S", other)]);
+    assert_eq!(brief(sheet(&c, "S")), ["column Moved C→A", "value Changed C3→A3", "row OnlyOther -→4"]);
+}
+
+#[test]
 fn blank_spacer_rows_are_not_changes() {
     let other: Grid = &[BS[0], &[], BS[1], &[], BS[2], BS[3], BS[4], &[], &[], BS[5]];
     let c = content(&[("BS", BS)], &[("BS", other)]);

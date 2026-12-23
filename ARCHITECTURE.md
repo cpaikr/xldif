@@ -25,7 +25,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     resolved references, and a depth cap, for parts with the one root
     element the reader asks for;
   - [align.rs](crates/dif-core/src/align.rs): sequence alignment of rows or
-    columns (anchors on unique content, similarity in the gaps, moves);
+    columns (anchors on unique content, similarity in the gaps, and items that
+    moved, whether or not their content changed);
   - [textdiff.rs](crates/dif-core/src/textdiff.rs): which words of two texts
     differ, for the report's marks;
   - [error.rs](crates/dif-core/src/error.rs): stable error categories.

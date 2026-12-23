@@ -19,8 +19,24 @@
 //! 2. **Gaps.** Between anchors a weighted longest-common-subsequence picks
 //!    the pairs.
 //!
-//! Unpaired items on both sides with the same label and tokens, unique among
-//! the unpaired, are then reported as moved.
+//! What is still unpaired may have **moved** ([`Alignment::moves`]): it is the
+//! same item on both sides, out of order, whether or not its content changed.
+//! In turn:
+//!
+//! - items whose label, or whole content, occurs once in each whole input,
+//!   whatever else they hold, as such items anchor where they are in order.
+//!   Neither step pairs one of them with another item, which may have taken
+//!   its place;
+//! - items of equal content (label and tokens), found once on each side among
+//!   what is unpaired;
+//! - items that are each other's first choice by the tokens found once on each
+//!   side among what is unpaired, similar enough to pair, and alike in at
+//!   least half their tokens, so that an equal label alone does not do;
+//! - an item at the same distance from a moved one on both sides, with only
+//!   unpaired items between them, and similar enough to pair: it moved along.
+//!
+//! An item with neither label nor tokens says nothing about where it went and
+//! never moves.
 //!
 //! A label shared by several items never pairs two of them ahead of their
 //! content: rows under one label (a currency or entity column) are told
@@ -55,7 +71,9 @@
 // Index names (i, j for base and other positions) read best in this algorithm.
 #![allow(clippy::many_single_char_names)]
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::ops::Range;
 
 /// Pairs below this similarity are not made by similarity; only pairing by
 /// position (see the module documentation) can make one.
@@ -104,7 +122,8 @@ pub struct Options {
 pub struct Alignment {
     /// Ordered, non-crossing `(base, other)` index pairs.
     pub pairs: Vec<(usize, usize)>,
-    /// Items that moved: `(base, other)`, outside the ordered pairs.
+    /// Items that moved: `(base, other)`, outside the ordered pairs. Their
+    /// content may differ too (see the module documentation).
     pub moves: Vec<(usize, usize)>,
     /// A gap exceeded the work bounds: it was searched only near its
     /// diagonal, or paired by position, and the best alignment may have
@@ -121,25 +140,27 @@ impl Alignment {
 
 pub fn align(base: &[Item], other: &[Item], options: Options) -> Alignment {
     let mut out = Alignment::default();
-    let mut pairs = anchors(base, other, &mut out.fell_back);
+    let keys = Keys::new(base, other);
+    let mut pairs = anchors(base, other, &keys, &mut out.fell_back);
     let mut filled = Vec::new();
     for (a, b) in gaps(&pairs, base.len(), other.len()) {
-        fill_gap(base, other, a, b, options, &mut filled, &mut out.fell_back);
+        let gap = Gap { left: keys.within(0, a.clone(), &b), right: keys.within(1, b, &a), base, other, keys: &keys };
+        gap.fill(options, &mut filled, &mut out.fell_back);
     }
     pairs.extend(filled);
     pairs.sort_unstable();
-    out.moves = find_moves(base, other, &pairs);
+    out.moves = find_moves(base, other, &keys, &pairs);
     out.pairs = pairs;
     out
 }
 
-/// The unpaired regions between ordered pairs: `((alo, ahi), (blo, bhi))`.
-fn gaps(pairs: &[(usize, usize)], n: usize, m: usize) -> Vec<((usize, usize), (usize, usize))> {
+/// The unpaired regions between ordered pairs, as the items of each side.
+fn gaps(pairs: &[(usize, usize)], n: usize, m: usize) -> Vec<(Range<usize>, Range<usize>)> {
     let mut out = Vec::new();
     let (mut a, mut b) = (0, 0);
     for &(i, j) in pairs.iter().chain(std::iter::once(&(n, m))) {
         if i > a || j > b {
-            out.push(((a, i), (b, j)));
+            out.push((a..i, b..j));
         }
         (a, b) = (i + 1, j + 1);
     }
@@ -160,29 +181,67 @@ pub fn fnv(parts: &[&[u8]]) -> u64 {
     h
 }
 
-/// Each item's label and tokens together; `None` for an item with neither.
-fn content_keys(items: &[Item]) -> Vec<Option<u64>> {
-    items
-        .iter()
-        .map(|it| {
+/// Hashes of what the items of each side say.
+struct Keys {
+    /// Each item's label and tokens together; `None` for an item with neither.
+    content: [Vec<Option<u64>>; 2],
+    /// Each item's label, when it has one.
+    label: [Vec<Option<u64>>; 2],
+    /// Each item's counterpart, when its content or its label occurs once in
+    /// each whole input.
+    known: [Vec<Option<usize>>; 2],
+}
+
+impl Keys {
+    fn new(base: &[Item], other: &[Item]) -> Self {
+        let content = |it: &Item| {
             (it.key.is_some() || !it.tokens.is_empty()).then(|| {
                 let tokens: Vec<u8> = it.tokens.iter().flat_map(|t| t.to_le_bytes()).collect();
                 fnv(&[it.key.as_deref().unwrap_or("").as_bytes(), &[u8::from(it.key.is_some())], &tokens])
             })
-        })
-        .collect()
+        };
+        let label = |it: &Item| it.key.as_deref().map(|k| fnv(&[k.as_bytes()]));
+        let content = [base, other].map(|items| items.iter().map(content).collect::<Vec<_>>());
+        let label = [base, other].map(|items| items.iter().map(label).collect::<Vec<_>>());
+        let mut known = [vec![None; base.len()], vec![None; other.len()]];
+        for keys in [&content, &label] {
+            let [a, b] = [0, 1].map(|side| keyed(&keys[side], |_| true));
+            for (i, j) in once_on_each_side(a, b) {
+                (known[0][i], known[1][j]) = (Some(j), Some(i));
+            }
+        }
+        Self { content, label, known }
+    }
+
+    /// An item with a known counterpart pairs with that one or with none: in
+    /// its own place there may be another item by now, which only looks like
+    /// it.
+    fn may_pair(&self, i: usize, j: usize) -> bool {
+        self.known[0][i].is_none_or(|known| known == j) && self.known[1][j].is_none_or(|known| known == i)
+    }
+
+    /// Those of `items` on one side whose counterpart is not known.
+    fn unknown(&self, side: usize, items: Range<usize>) -> impl Iterator<Item = usize> {
+        items.filter(move |&i| self.known[side][i].is_none())
+    }
+
+    /// Those of `items` on one side whose counterpart, when it is known, is
+    /// among `there` on the other: the ones a gap can still pair.
+    fn within(&self, side: usize, items: Range<usize>, there: &Range<usize>) -> Vec<usize> {
+        items.filter(|&i| self.known[side][i].is_none_or(|j| there.contains(&j))).collect()
+    }
 }
 
-fn label_keys(items: &[Item]) -> Vec<Option<u64>> {
-    items.iter().map(|it| it.key.as_deref().map(|k| fnv(&[k.as_bytes()]))).collect()
+/// The items at which `keep` holds that have a key, by key.
+fn keyed(keys: &[Option<u64>], keep: impl Fn(usize) -> bool) -> impl Iterator<Item = (u64, usize)> {
+    keys.iter().enumerate().filter_map(move |(i, k)| k.filter(|_| keep(i)).map(|k| (k, i)))
 }
 
 /// Step 1: the pairs certain enough to split the input before any
 /// similarity is computed, in order. `fell_back` is set when a region too
 /// large for step 2, with nothing else to go on, was paired from its ends.
-fn anchors(base: &[Item], other: &[Item], fell_back: &mut bool) -> Vec<(usize, usize)> {
-    let (a, b) = (content_keys(base), content_keys(other));
-    let (la, lb) = (label_keys(base), label_keys(other));
+fn anchors(base: &[Item], other: &[Item], keys: &Keys, fell_back: &mut bool) -> Vec<(usize, usize)> {
+    let ([a, b], [la, lb]) = (&keys.content, &keys.label);
     let same = |i: usize, j: usize| a[i].is_some() && a[i] == b[j];
     let unique = |keys: (&[Option<u64>], &[Option<u64>]), (alo, ahi, blo, bhi): (usize, usize, usize, usize)| {
         once_on_each_side(
@@ -221,9 +280,9 @@ fn anchors(base: &[Item], other: &[Item], fell_back: &mut bool) -> Vec<(usize, u
         // not of the content pairs first, keeps one unchanged line that
         // moved from anchoring across every line it passed.
         let region = (alo, ahi, blo, bhi);
-        let by_content = unique((&a, &b), region);
+        let by_content = unique((a, b), region);
         let mut candidates = by_content.clone();
-        candidates.extend(unique((&la, &lb), region));
+        candidates.extend(unique((la, lb), region));
         candidates.sort_unstable();
         candidates.dedup();
         let mut found = in_order(&candidates);
@@ -233,7 +292,7 @@ fn anchors(base: &[Item], other: &[Item], fell_back: &mut bool) -> Vec<(usize, u
             // edited line that moved across rows that repeat unchanged
             // would otherwise keep every one of them from pairing.
             let by_content = in_order(&by_content);
-            let worth = |anchors: &[(usize, usize)]| anchors.len() + equal_left((&a, &b), region, anchors);
+            let worth = |anchors: &[(usize, usize)]| anchors.len() + equal_left((a, b), region, anchors);
             if worth(&by_content) > worth(&found) {
                 found = by_content;
             }
@@ -248,19 +307,20 @@ fn anchors(base: &[Item], other: &[Item], fell_back: &mut bool) -> Vec<(usize, u
                     .find(|found| !found.is_empty())
                     .unwrap_or_default()
             };
-            found = runs((&a, &b), &mut spend);
+            found = runs((a, b), &mut spend);
             if found.is_empty() && spend(size(&base[alo..ahi]) + size(&other[blo..bhi])) {
-                found = evidence_anchors(base, other, (alo, ahi), (blo, bhi));
+                found = in_order(&first_choices(base, other, keys.unknown(0, alo..ahi), keys.unknown(1, blo..bhi)));
             }
             if found.is_empty() {
-                found = runs((&la, &lb), &mut spend);
+                found = runs((la, lb), &mut spend);
             }
             if found.is_empty() && spend(n + m) {
                 // Nothing places any item. Rows in a large table mostly keep
                 // their order, so the two ends are paired in file order for
                 // as long as the items there could be the same item, and
                 // what is left between them is searched again.
-                let similar = |i: usize, j: usize| similarity(&base[i], &other[j]) >= MIN_SIMILARITY;
+                let similar =
+                    |i: usize, j: usize| keys.may_pair(i, j) && similarity(&base[i], &other[j]) >= MIN_SIMILARITY;
                 let before = (alo, ahi);
                 while alo < ahi && blo < bhi && similar(alo, blo) {
                     pairs.push((alo, blo));
@@ -371,9 +431,9 @@ fn equal_left(
 /// Each comparison merges two token lists and, when both have labels,
 /// two label bigram lists, so a pair costs itself plus an average item's
 /// tokens and label length on each side.
-fn full_search(base: &[Item], other: &[Item]) -> usize {
+fn full_search<T: Borrow<Item>>(base: &[T], other: &[T]) -> usize {
     let label = |it: &Item| it.key.as_ref().map_or(0, |key| key.chars().count());
-    let size = |items: &[Item]| items.iter().map(|it| it.tokens.len() + label(it)).sum::<usize>();
+    let size = |items: &[T]| items.iter().map(T::borrow).map(|it| it.tokens.len() + label(it)).sum::<usize>();
     let per_pair = 1 + size(base).div_ceil(base.len().max(1)) + size(other).div_ceil(other.len().max(1));
     MAX_GAP_WORK.min(MAX_GAP_TOKEN_WORK / per_pair)
 }
@@ -385,20 +445,21 @@ fn in_order(pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
     longest_increasing(&order).into_iter().map(|k| pairs[k]).collect()
 }
 
-/// Anchors for a region with no item whose whole content or label is
-/// unique on both sides: every row was edited and none is named apart from
-/// the rest. A token that occurs once on each side is one vote for the two
-/// items holding it. Two items anchor when each has more votes for the
-/// other than for any third item and they are similar enough to pair at all.
-fn evidence_anchors(
+/// Items that are each other's first choice, among the items of each side at
+/// `left` and `right`, both in order: a token that occurs once on each side is
+/// one vote for the two items holding it, and two items are chosen when each
+/// has more votes for the other than for any third item and they are similar
+/// enough to pair at all. This finds the counterparts of edited items without
+/// comparing every item with every other.
+fn first_choices(
     base: &[Item],
     other: &[Item],
-    (alo, ahi): (usize, usize),
-    (blo, bhi): (usize, usize),
+    left: impl Iterator<Item = usize>,
+    right: impl Iterator<Item = usize>,
 ) -> Vec<(usize, usize)> {
     let votes = once_on_each_side(
-        (alo..ahi).flat_map(|i| base[i].tokens.iter().map(move |&k| (k, i))),
-        (blo..bhi).flat_map(|j| other[j].tokens.iter().map(move |&k| (k, j))),
+        left.flat_map(|i| base[i].tokens.iter().map(move |&k| (k, i))),
+        right.flat_map(|j| other[j].tokens.iter().map(move |&k| (k, j))),
     );
     // (base index, other index, votes), sorted.
     let mut tally: Vec<(usize, usize, usize)> = Vec::new();
@@ -414,19 +475,18 @@ fn evidence_anchors(
         std::cmp::Ordering::Equal => lead.1 += 1,
         std::cmp::Ordering::Less => {}
     };
-    let mut lead_base = vec![(0, 0); ahi - alo];
-    let mut lead_other = vec![(0, 0); bhi - blo];
+    let mut lead_base: HashMap<usize, (usize, usize)> = HashMap::new();
+    let mut lead_other: HashMap<usize, (usize, usize)> = HashMap::new();
     for &(i, j, votes) in &tally {
-        lead(&mut lead_base[i - alo], votes);
-        lead(&mut lead_other[j - blo], votes);
+        lead(lead_base.entry(i).or_default(), votes);
+        lead(lead_other.entry(j).or_default(), votes);
     }
-    let chosen: Vec<(usize, usize)> = tally
+    tally
         .iter()
-        .filter(|&&(i, j, votes)| lead_base[i - alo] == (votes, 1) && lead_other[j - blo] == (votes, 1))
+        .filter(|&&(i, j, votes)| lead_base[&i] == (votes, 1) && lead_other[&j] == (votes, 1))
         .filter(|&&(i, j, _)| similarity(&base[i], &other[j]) >= MIN_SIMILARITY)
         .map(|&(i, j, _)| (i, j))
-        .collect();
-    in_order(&chosen)
+        .collect()
 }
 
 /// Positions of one longest strictly increasing subsequence of `seq`.
@@ -487,22 +547,26 @@ fn common<T: Ord>(a: &[T], b: &[T]) -> usize {
     n
 }
 
+/// The share of two items' tokens that both have, 0..=1.
+fn jaccard(a: &Item, b: &Item) -> f64 {
+    let all = a.tokens.len() + b.tokens.len();
+    if all == 0 {
+        return 0.0;
+    }
+    let shared = common(&a.tokens, &b.tokens);
+    shared as f64 / (all - shared) as f64
+}
+
 /// Token Jaccard averaged with label likeness when both have labels;
 /// `grams` are the labels' bigrams (empty without a label).
 fn similarity_with(a: &Item, ga: &[(char, char)], b: &Item, gb: &[(char, char)]) -> f64 {
-    let union = a.tokens.len() + b.tokens.len();
-    let jaccard = if union == 0 {
-        0.0
-    } else {
-        let shared = common(&a.tokens, &b.tokens);
-        shared as f64 / (union - shared) as f64
-    };
+    let tokens = jaccard(a, b);
     match (&a.key, &b.key) {
         (Some(ka), Some(kb)) => {
             let label = if ka == kb { 1.0 } else { dice(ga, gb) };
-            0.5 * label + 0.5 * jaccard
+            0.5 * label + 0.5 * tokens
         }
-        _ => jaccard,
+        _ => tokens,
     }
 }
 
@@ -517,141 +581,173 @@ pub fn similarity(a: &Item, b: &Item) -> f64 {
 /// row edited, not a row replaced by an unrelated one.
 const MIN_LABEL_EVIDENCE: f64 = 0.25;
 
-/// Pairs the items of one gap by similarity, without crossing, maximizing
-/// total similarity (weighted LCS). Ties prefer the earlier base item.
-///
-/// A gap too large to compare every item with every other is searched only
-/// near its diagonal. An alignment that inserts or deletes more than the
-/// band allows in one place is out of reach, and nothing found inside the
-/// band can show that a better one lies outside it, so `fell_back` is set
-/// whenever the band is used.
-fn fill_gap(
-    base: &[Item],
-    other: &[Item],
-    (alo, ahi): (usize, usize),
-    (blo, bhi): (usize, usize),
-    options: Options,
-    out: &mut Vec<(usize, usize)>,
-    fell_back: &mut bool,
-) {
-    let (n, m) = (ahi - alo, bhi - blo);
-    if n == 0 || m == 0 {
-        return;
-    }
-    let cells = full_search(&base[alo..ahi], &other[blo..bhi]);
-    // Diagonals are `other index - base index`. The two corners sit on 0
-    // and `m - n`; a band keeps `spare` more on each side of those.
-    let (n_, m_) = (n.cast_signed(), m.cast_signed());
-    let band = if n.saturating_mul(m) <= cells {
-        None
-    } else {
-        match (cells / n).checked_sub(n.abs_diff(m) + 1).map(|free| free / 2) {
-            Some(spare) if spare >= MIN_BAND => Some(spare.cast_signed()),
-            _ => {
-                *fell_back = true;
-                out.extend((0..n.min(m)).map(|k| (alo + k, blo + k)));
-                return;
-            }
-        }
-    };
-    let (dmin, dmax) = match band {
-        None => (-n_, m_),
-        Some(spare) => (0.min(m_ - n_) - spare, 0.max(m_ - n_) + spare),
-    };
-    // Row `i` of the score table holds columns `first(i)..=last(i)`.
-    let first = |i: usize| (i.cast_signed() + dmin).max(0).cast_unsigned();
-    let last = |i: usize| (i.cast_signed() + dmax).min(m_).cast_unsigned();
-    let mut start = Vec::with_capacity(n + 2);
-    start.push(0);
-    for i in 0..=n {
-        start.push(start[i] + last(i) + 1 - first(i));
-    }
-    let mut score = vec![0.0f64; start[n + 1]];
-    let at = |score: &[f64], i: usize, j: usize| {
-        if j < first(i) || j > last(i) { f64::NEG_INFINITY } else { score[start[i] + j - first(i)] }
-    };
-    let grams = |items: &[Item]| -> Vec<Vec<(char, char)>> {
-        items.iter().map(|it| it.key.as_deref().map(bigrams).unwrap_or_default()).collect()
-    };
-    let (gb, go) = (grams(&base[alo..ahi]), grams(&other[blo..bhi]));
-    let sim = |i: usize, j: usize| similarity_with(&base[alo + i], &gb[i], &other[blo + j], &go[j]);
-    for i in 1..=n {
-        for j in first(i).max(1)..=last(i) {
-            let s = sim(i - 1, j - 1);
-            let diag = if s >= MIN_SIMILARITY { at(&score, i - 1, j - 1) + s } else { f64::NEG_INFINITY };
-            score[start[i] + j - first(i)] = at(&score, i - 1, j).max(at(&score, i, j - 1)).max(diag);
-        }
-    }
-    *fell_back |= band.is_some();
-    let mut found = Vec::new();
-    let (mut i, mut j) = (n, m);
-    while i > 0 && j > 0 {
-        let here = at(&score, i, j);
-        let s = sim(i - 1, j - 1);
-        if s >= MIN_SIMILARITY && (here - (at(&score, i - 1, j - 1) + s)).abs() < 1e-12 {
-            found.push((alo + i - 1, blo + j - 1));
-            i -= 1;
-            j -= 1;
-        } else if (here - at(&score, i - 1, j)).abs() < 1e-12 {
-            i -= 1;
-        } else {
-            j -= 1;
-        }
-    }
-    // Between the pairs found, an equal-sized run left over on both sides
-    // pairs by position when the options allow (columns), or when every row
-    // keeps its layout and shows some sign of being the same row (a shared
-    // value or a similar label): a row whose label alone was edited.
-    found.reverse();
-    let mut positional = Vec::new();
-    let (mut a, mut b) = (alo, blo);
-    for &(i, j) in found.iter().chain(std::iter::once(&(ahi, bhi))) {
-        let len = i - a;
-        let edited_in_place = || {
-            (0..len).all(|k| {
-                let (x, y) = (&base[a + k], &other[b + k]);
-                let evidence =
-                    common(&x.tokens, &y.tokens) > 0 || dice(&gb[a + k - alo], &go[b + k - blo]) >= MIN_LABEL_EVIDENCE;
-                x.shape != 0 && x.shape == y.shape && evidence
-            })
-        };
-        if len > 0 && len == j - b && (options.positional_equal_gaps || edited_in_place()) {
-            positional.extend((0..len).map(|k| (a + k, b + k)));
-        }
-        (a, b) = (i + 1, j + 1);
-    }
-    out.extend(found);
-    out.extend(positional);
+/// What one gap may pair: the items of each side in order, without those
+/// whose counterpart is known to be elsewhere.
+struct Gap<'a> {
+    base: &'a [Item],
+    other: &'a [Item],
+    keys: &'a Keys,
+    left: Vec<usize>,
+    right: Vec<usize>,
 }
 
-/// What makes two unpaired items the same item moved: label and content.
-type Signature = (Option<String>, Vec<u64>);
+impl Gap<'_> {
+    /// Pairs the gap's items by similarity, without crossing, maximizing
+    /// total similarity (weighted LCS). Ties prefer the earlier base item.
+    ///
+    /// A gap too large to compare every item with every other is searched
+    /// only near its diagonal. An alignment that inserts or deletes more than
+    /// the band allows in one place is out of reach, and nothing found inside
+    /// the band can show that a better one lies outside it, so `fell_back` is
+    /// set whenever the band is used.
+    fn fill(&self, options: Options, out: &mut Vec<(usize, usize)>, fell_back: &mut bool) {
+        let Self { base, other, keys, left, right } = self;
+        let (n, m) = (left.len(), right.len());
+        if n == 0 || m == 0 {
+            return;
+        }
+        let a: Vec<&Item> = left.iter().map(|&i| &base[i]).collect();
+        let b: Vec<&Item> = right.iter().map(|&j| &other[j]).collect();
+        let may_pair = |i: usize, j: usize| keys.may_pair(left[i], right[j]);
+        let cells = full_search(&a, &b);
+        // Diagonals are `other index - base index`. The two corners sit on 0
+        // and `m - n`; a band keeps `spare` more on each side of those.
+        let (n_, m_) = (n.cast_signed(), m.cast_signed());
+        let band = if n.saturating_mul(m) <= cells {
+            None
+        } else {
+            match (cells / n).checked_sub(n.abs_diff(m) + 1).map(|free| free / 2) {
+                Some(spare) if spare >= MIN_BAND => Some(spare.cast_signed()),
+                _ => {
+                    *fell_back = true;
+                    out.extend((0..n.min(m)).filter(|&k| may_pair(k, k)).map(|k| (left[k], right[k])));
+                    return;
+                }
+            }
+        };
+        let (dmin, dmax) = match band {
+            None => (-n_, m_),
+            Some(spare) => (0.min(m_ - n_) - spare, 0.max(m_ - n_) + spare),
+        };
+        // Row `i` of the score table holds columns `first(i)..=last(i)`.
+        let first = |i: usize| (i.cast_signed() + dmin).max(0).cast_unsigned();
+        let last = |i: usize| (i.cast_signed() + dmax).min(m_).cast_unsigned();
+        let mut start = Vec::with_capacity(n + 2);
+        start.push(0);
+        for i in 0..=n {
+            start.push(start[i] + last(i) + 1 - first(i));
+        }
+        let mut score = vec![0.0f64; start[n + 1]];
+        let at = |score: &[f64], i: usize, j: usize| {
+            if j < first(i) || j > last(i) { f64::NEG_INFINITY } else { score[start[i] + j - first(i)] }
+        };
+        let grams = |items: &[&Item]| -> Vec<Vec<(char, char)>> {
+            items.iter().map(|it| it.key.as_deref().map(bigrams).unwrap_or_default()).collect()
+        };
+        let (ga, gb) = (grams(&a), grams(&b));
+        let sim = |i: usize, j: usize| if may_pair(i, j) { similarity_with(a[i], &ga[i], b[j], &gb[j]) } else { 0.0 };
+        for i in 1..=n {
+            for j in first(i).max(1)..=last(i) {
+                let s = sim(i - 1, j - 1);
+                let diag = if s >= MIN_SIMILARITY { at(&score, i - 1, j - 1) + s } else { f64::NEG_INFINITY };
+                score[start[i] + j - first(i)] = at(&score, i - 1, j).max(at(&score, i, j - 1)).max(diag);
+            }
+        }
+        *fell_back |= band.is_some();
+        let mut found = Vec::new();
+        let (mut i, mut j) = (n, m);
+        while i > 0 && j > 0 {
+            let here = at(&score, i, j);
+            let s = sim(i - 1, j - 1);
+            if s >= MIN_SIMILARITY && (here - (at(&score, i - 1, j - 1) + s)).abs() < 1e-12 {
+                found.push((i - 1, j - 1));
+                i -= 1;
+                j -= 1;
+            } else if (here - at(&score, i - 1, j)).abs() < 1e-12 {
+                i -= 1;
+            } else {
+                j -= 1;
+            }
+        }
+        // Between the pairs found, an equal-sized run left over on both sides
+        // pairs by position when the options allow (columns), or when every
+        // row keeps its layout and shows some sign of being the same row (a
+        // shared value or a similar label): a row whose label alone was
+        // edited.
+        found.reverse();
+        let mut positional = Vec::new();
+        let (mut x, mut y) = (0, 0);
+        for &(i, j) in found.iter().chain(std::iter::once(&(n, m))) {
+            let over: Vec<usize> = (x..i).filter(|&i| keys.known[0][left[i]].is_none()).collect();
+            let under: Vec<usize> = (y..j).filter(|&j| keys.known[1][right[j]].is_none()).collect();
+            let edited_in_place = || {
+                over.iter().zip(&under).all(|(&i, &j)| {
+                    let evidence = common(&a[i].tokens, &b[j].tokens) > 0 || dice(&ga[i], &gb[j]) >= MIN_LABEL_EVIDENCE;
+                    a[i].shape != 0 && a[i].shape == b[j].shape && evidence
+                })
+            };
+            if over.len() == under.len() && (options.positional_equal_gaps || edited_in_place()) {
+                positional.extend(over.into_iter().zip(under));
+            }
+            (x, y) = (i + 1, j + 1);
+        }
+        out.extend(found.into_iter().chain(positional).map(|(i, j)| (left[i], right[j])));
+    }
+}
 
-/// Unpaired items with the same key and tokens, unique on each side.
-fn find_moves(base: &[Item], other: &[Item], pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
-    let mut paired_base = vec![false; base.len()];
-    let mut paired_other = vec![false; other.len()];
-    for &(i, j) in pairs {
-        paired_base[i] = true;
-        paired_other[j] = true;
+/// The unpaired items that moved, as the module documentation defines it.
+fn find_moves(base: &[Item], other: &[Item], keys: &Keys, pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    /// What is unpaired on each side, and the moves found.
+    struct Left {
+        base: Vec<bool>,
+        other: Vec<bool>,
+        moves: Vec<(usize, usize)>,
     }
-    let signature = |item: &Item| -> Signature { (item.key.clone(), item.tokens.clone()) };
-    let mut groups: HashMap<Signature, (Vec<usize>, Vec<usize>)> = HashMap::new();
-    // An item with neither label nor tokens says nothing about where it
-    // went; one with a label alone (a heading row) still does.
-    let telling = |it: &Item| it.key.is_some() || !it.tokens.is_empty();
-    for (i, item) in base.iter().enumerate().filter(|(i, it)| !paired_base[*i] && telling(it)) {
-        groups.entry(signature(item)).or_default().0.push(i);
-    }
-    for (j, item) in other.iter().enumerate().filter(|(j, it)| !paired_other[*j] && telling(it)) {
-        if let Some(group) = groups.get_mut(&signature(item)) {
-            group.1.push(j);
+    impl Left {
+        fn both(&self, i: usize, j: usize) -> bool {
+            self.base.get(i) == Some(&true) && self.other.get(j) == Some(&true)
+        }
+
+        fn take(&mut self, found: Vec<(usize, usize)>) {
+            for (i, j) in found {
+                if self.both(i, j) {
+                    (self.base[i], self.other[j]) = (false, false);
+                    self.moves.push((i, j));
+                }
+            }
         }
     }
-    let mut moves: Vec<(usize, usize)> =
-        groups.into_values().filter(|(a, b)| a.len() == 1 && b.len() == 1).map(|(a, b)| (a[0], b[0])).collect();
-    moves.sort_unstable();
-    moves
+    let mut left = Left { base: vec![true; base.len()], other: vec![true; other.len()], moves: Vec::new() };
+    for &(i, j) in pairs {
+        (left.base[i], left.other[j]) = (false, false);
+    }
+    if !left.base.contains(&true) || !left.other.contains(&true) {
+        return Vec::new();
+    }
+    left.take(keys.known[0].iter().enumerate().filter_map(|(i, j)| Some((i, (*j)?))).collect());
+    let [a, b] = &keys.content;
+    left.take(once_on_each_side(keyed(a, |i| left.base[i]), keyed(b, |j| left.other[j])));
+    let still = |side: &[bool]| -> Vec<usize> { (0..side.len()).filter(|&i| side[i]).collect() };
+    let mut chosen = first_choices(base, other, still(&left.base).into_iter(), still(&left.other).into_iter());
+    chosen.retain(|&(i, j)| jaccard(&base[i], &other[j]) >= MIN_SIMILARITY);
+    left.take(chosen);
+    // Each way from a moved item, as far as nothing is paired: each unpaired
+    // item is passed once from above and once from below at most.
+    left.moves.sort_unstable();
+    for (i, j) in left.moves.clone() {
+        for step in [1, -1] {
+            let next = |(i, j): (usize, usize)| i.checked_add_signed(step).zip(j.checked_add_signed(step));
+            let mut at = next((i, j));
+            while let Some((i, j)) = at.filter(|&(i, j)| left.both(i, j)) {
+                if similarity(&base[i], &other[j]) >= MIN_SIMILARITY {
+                    left.take(vec![(i, j)]);
+                }
+                at = next((i, j));
+            }
+        }
+    }
+    left.moves.sort_unstable();
+    left.moves
 }
 
 #[cfg(test)]
@@ -917,6 +1013,92 @@ mod tests {
     }
 
     #[test]
+    fn an_item_named_once_on_each_side_moves_whatever_it_holds() {
+        let a = rows(&["cash", "receivables", "inventory", "land", "total"]);
+        let mut b = a.clone();
+        let mut moved = b.remove(1);
+        moved.tokens = vec![7, 8, 9];
+        b.insert(3, moved);
+        assert_eq!(align(&a, &b, ROWS).moves, [(1, 3)]);
+        // Named twice on one side, the label no longer says which one it is.
+        b.push(item(Some("receivables"), &[10]));
+        assert!(align(&a, &b, ROWS).moves.is_empty());
+    }
+
+    #[test]
+    fn an_item_without_a_name_of_its_own_moves_on_half_its_content() {
+        // Every row says "krw", as a token too, and one moved from the top to
+        // the bottom with `kept` of its other three tokens.
+        let krw = |tokens: &[u64]| item(Some("krw"), &[&[1], tokens].concat());
+        let rest: Vec<Item> = (0..6).map(|i| krw(&[100 + i, 200 + i, 300 + i])).collect();
+        let moves = |now: &[u64]| {
+            let (mut a, mut b) = (rest.clone(), rest.clone());
+            a.insert(0, krw(&[11, 12, 13]));
+            b.push(krw(now));
+            let al = align(&a, &b, ROWS);
+            assert_eq!(al.pairs, (0..6).map(|i| (i + 1, i)).collect::<Vec<_>>());
+            al.moves
+        };
+        assert_eq!(moves(&[11, 12, 13]), [(0, 6)]);
+        assert_eq!(moves(&[11, 12, 99]), [(0, 6)]);
+        // An equal label and one figure of three may be anything.
+        assert!(moves(&[11, 98, 99]).is_empty());
+        assert!(moves(&[97, 98, 99]).is_empty());
+        // Two rows that could each be the one: neither is.
+        let (mut a, mut b) = (rest.clone(), rest);
+        a.insert(0, krw(&[11, 12, 13]));
+        b.extend([krw(&[11, 12, 98]), krw(&[11, 12, 99])]);
+        assert!(align(&a, &b, ROWS).moves.is_empty());
+    }
+
+    #[test]
+    fn items_that_repeat_move_along_with_the_one_beside_them() {
+        // A section whose lines repeat, moved below the total: only its
+        // heading is named once.
+        let line = |v: u64| item(Some("line"), &[50, v]);
+        let section =
+            |v: u64| vec![item(Some("section b"), &[60]), line(1), line(1), line(v), item(None, &[2]), line(1)];
+        let rest = rows(&["cash", "receivables", "inventory", "land", "loans", "capital", "total"]);
+        let (mut a, mut b) = (rest.clone(), rest);
+        a.splice(1..1, section(5));
+        let mut now = section(6);
+        // A line of it was replaced by one unlike it.
+        now[4] = item(None, &[3]);
+        b.extend(now);
+        let al = align(&a, &b, ROWS);
+        assert_eq!(al.moves, [(1, 7), (2, 8), (3, 9), (4, 10), (6, 12)]);
+    }
+
+    #[test]
+    fn an_item_that_moved_is_not_paired_with_the_one_in_its_place() {
+        // "Loans" went to the bottom, and a line laid out alike and with a
+        // name a little like it took its place.
+        let line = |key: &str, tokens: &[u64]| Item { shape: 7, ..item(Some(key), tokens) };
+        let a = vec![line("cash", &[1]), line("loans", &[2, 3]), line("capital", &[4]), line("total", &[5])];
+        let new = line("loan fees", &[2, 9]);
+        let b = vec![a[0].clone(), new, a[2].clone(), a[3].clone(), line("loans", &[2, 8])];
+        let al = align(&a, &b, ROWS);
+        assert_eq!((al.pairs, al.moves), (vec![(0, 0), (2, 2), (3, 3)], vec![(1, 4)]));
+        // Nor is a column, where a gap of one on each side pairs by position.
+        let al = align(&a, &b, Options { positional_equal_gaps: true });
+        assert_eq!((al.pairs, al.moves), (vec![(0, 0), (2, 2), (3, 3)], vec![(1, 4)]));
+    }
+
+    #[test]
+    fn items_known_to_be_elsewhere_do_not_crowd_a_gap() {
+        // A long ledger whose first and last thirds changed places, with a
+        // figure changed in every row: before the middle third, 6,000 rows on
+        // each side, more than a gap can compare, are all known to be
+        // elsewhere.
+        let row = |i: u64, v: u64| item(Some(&format!("line {i}")), &[10 * i + 1, 10 * i + 2, 1_000_000 + v]);
+        let a: Vec<Item> = (0..18_100).map(|i| row(i, i)).collect();
+        let b: Vec<Item> = (12_100..18_100).chain(6_000..12_100).chain(0..6_000).map(|i| row(i, 50_000 + i)).collect();
+        let al = align(&a, &b, ROWS);
+        assert_eq!((al.pairs.len(), al.moves.len(), al.fell_back), (6_100, 12_000, false));
+        assert!(al.pairs.iter().chain(&al.moves).all(|&(i, j)| a[i].key == b[j].key));
+    }
+
+    #[test]
     fn a_label_alone_still_moves() {
         let mut a = rows(&["cash", "receivables", "inventory", "total"]);
         a[1].tokens.clear();
@@ -987,8 +1169,16 @@ mod tests {
                 for &(i, j) in &al.pairs {
                     prop_assert!(a[i] == b[j] || similarity(&a[i], &b[j]) >= MIN_SIMILARITY, "{:?} with {:?}", a[i], b[j]);
                 }
+                // What moved is as similar, or has a label of its own.
+                let once = |items: &[Item], key: &Option<String>| {
+                    key.is_some() && items.iter().filter(|it| it.key == *key).count() == 1
+                };
                 for &(i, j) in &al.moves {
-                    prop_assert_eq!(&a[i], &b[j]);
+                    let named = a[i].key == b[j].key && once(&a, &a[i].key) && once(&b, &b[j].key);
+                    prop_assert!(
+                        a[i] == b[j] || named || similarity(&a[i], &b[j]) >= MIN_SIMILARITY,
+                        "{:?} to {:?}", a[i], b[j]
+                    );
                 }
             }
 
