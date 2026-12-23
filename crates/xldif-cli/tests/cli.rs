@@ -669,16 +669,16 @@ fn formatted_book(amount: f64, date: f64) -> Vec<u8> {
 #[test]
 fn formatting_is_compared_only_when_asked() {
     use xldif_fixtures::rust_xlsxwriter::{Format, Workbook};
-    let book = |bold: bool| {
+    let book = |amount: f64, bold: bool| {
         let mut book = Workbook::new();
         let sheet = book.add_worksheet().set_name("S").unwrap();
         sheet.write_string(0, 0, "Total").unwrap();
         let format = if bold { Format::new().set_bold() } else { Format::new() };
-        sheet.write_number_with_format(0, 1, 600.0, &format).unwrap();
+        sheet.write_number_with_format(0, 1, amount, &format).unwrap();
         book.save_to_buffer().unwrap()
     };
     let work = Work::new();
-    let (base, other) = (work.file("plain.xlsx", &book(false)), work.file("bold.xlsx", &book(true)));
+    let (base, other) = (work.file("plain.xlsx", &book(600.0, false)), work.file("bold.xlsx", &book(600.0, true)));
     let skipped = ok(&xldif(["compare", s(&base), s(&other)]), "compare");
     assert_eq!(skipped["result"]["formatsCompared"], false);
     assert_eq!(skipped["result"]["summary"]["format"], 0);
@@ -708,11 +708,17 @@ fn formatting_is_compared_only_when_asked() {
         "{html}"
     );
     assert!(html.contains("\"fmt\":[0]") && html.contains("font.bold"), "formatting is in the report");
-    ok(
-        &xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--force", "--formats"]),
-        "compare",
-    );
-    let html = std::fs::read_to_string(&report).unwrap();
+    // Beside an edit the switch starts off, and --formats turns it on.
+    let edited = work.file("edited.xlsx", &book(700.0, true));
+    let open = |extra: &[&str]| {
+        let mut args = vec!["compare", s(&base), s(&edited), "--format", "html", "-o", s(&report), "--force"];
+        args.extend_from_slice(extra);
+        assert!(Command::new(env!("CARGO_BIN_EXE_xldif")).args(&args).output().unwrap().status.success());
+        std::fs::read_to_string(&report).unwrap()
+    };
+    let html = open(&[]);
+    assert!(html.contains("<body class=\"only inp frm\">") && html.contains("id=\"fmtck\" aria-keyshortcuts=\"F\">"));
+    let html = open(&["--formats"]);
     assert!(
         html.contains("<body class=\"only inp frm fmt\">")
             && html.contains("id=\"fmtck\" checked aria-keyshortcuts=\"F\">")
