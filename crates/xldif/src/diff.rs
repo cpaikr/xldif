@@ -1,10 +1,10 @@
 //! Content-aligned comparison of two workbooks.
 //!
 //! Sheets pair by name, whatever its case, then unpaired sheets by content (a
-//! rename). Inside a sheet pair, columns align first (by header text and value overlap), then
-//! rows align by their label and their values in the aligned columns, so an
-//! inserted column cannot break row matching and an inserted row is one
-//! change. Values are compared on paired rows × paired columns; cells in
+//! rename). Inside a sheet pair, columns align first (by header text and
+//! value overlap), then rows align by their label and their values in the
+//! aligned columns, so an inserted column cannot break row matching and an
+//! inserted row is one change. Values are compared on paired rows × paired columns; cells in
 //! inserted or deleted rows and columns are covered by that row or column
 //! change, not listed one by one.
 //!
