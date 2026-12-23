@@ -5,6 +5,8 @@
 - This repository owns the `xldif` CLI, which compares two Excel workbooks
   (values, formulas, formatting, workbook objects) with content-aligned rows
   and columns, and the `xldif` agent skill that drives it.
+- `crates/dif-core` is shared with `../pptdif` and `../docdif`, which pin it
+  to a commit of this repository. It knows nothing about workbooks.
 - `crates/xldif` owns every workbook rule and has no process I/O.
   `crates/xldif-cli` adapts it to the process contract.
   `crates/xldif-fixtures` writes synthetic test workbooks and is used only by

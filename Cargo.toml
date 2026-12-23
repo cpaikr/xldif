@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/xldif", "crates/xldif-cli", "crates/xldif-fixtures"]
-default-members = ["crates/xldif", "crates/xldif-cli", "crates/xldif-fixtures"]
+members = ["crates/dif-core", "crates/xldif", "crates/xldif-cli", "crates/xldif-fixtures"]
+default-members = ["crates/dif-core", "crates/xldif", "crates/xldif-cli", "crates/xldif-fixtures"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,8 @@ license = "Elastic-2.0"
 
 [workspace.dependencies]
 clap = { version = "4.5", features = ["derive"] }
+dif-core = { path = "crates/dif-core" }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 quick-xml = "0.42"
 same-file = "1.0"
 sha2 = "0.11"

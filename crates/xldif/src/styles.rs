@@ -16,8 +16,9 @@
 
 use std::fmt;
 
+use dif_core::xml::{Element, Event, Parser};
+
 use crate::Error;
-use crate::xml::{Element, Event, Parser};
 
 /// A color as the file names it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]

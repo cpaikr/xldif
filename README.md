@@ -97,7 +97,8 @@ warning:
 
 | Path | Purpose |
 |---|---|
-| [crates/xldif](crates/xldif/) | The library: reader, alignment, diff, and reports |
+| [crates/xldif](crates/xldif/) | The library: workbook reader, diff, and reports |
+| [crates/dif-core](crates/dif-core/) | What xldif shares with pptdif and docdif: Office packages, XML, alignment, and text differences |
 | [crates/xldif-cli](crates/xldif-cli/) | The `xldif` executable |
 | [crates/xldif-fixtures](crates/xldif-fixtures/) | Synthetic test workbooks |
 | [skills/xldif](skills/xldif/SKILL.md) | The agent skill: routing, [comparing](skills/xldif/references/comparing.md), [installation](skills/xldif/references/installation.md) |

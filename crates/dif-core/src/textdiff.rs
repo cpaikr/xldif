@@ -1,5 +1,5 @@
-//! Which parts of two texts differ, so that the report can mark the changed
-//! words of a long cell instead of colouring all of it.
+//! Which parts of two texts differ, so that a report can mark the changed
+//! words of a long cell or paragraph instead of colouring all of it.
 //!
 //! Texts are compared token by token: a run of letters and digits, a run of
 //! whitespace, or one other character. That keeps a word of prose and a
@@ -15,9 +15,9 @@ use serde::Serialize;
 /// and everything between is marked.
 const MAX_TABLE: usize = 4_000_000;
 /// The table cells all of one report's comparisons may fill: about a
-/// hundred of the largest. A workbook with thousands of long changed
-/// texts would otherwise take minutes to report. Once it is spent, the
-/// remaining texts keep only their shared start and end.
+/// hundred of the largest. A file with thousands of long changed texts
+/// would otherwise take minutes to report. Once it is spent, the remaining
+/// texts keep only their shared start and end.
 const REPORT_TABLE: usize = 400_000_000;
 
 /// Texts that share fewer tokens than this, whitespace aside, are not
@@ -325,9 +325,16 @@ pub struct Marker {
     left: usize,
 }
 
+impl Default for Marker {
+    fn default() -> Self {
+        Self::with_budget(REPORT_TABLE)
+    }
+}
+
 impl Marker {
-    pub const fn new() -> Self {
-        Self { left: REPORT_TABLE }
+    /// A marker with `left` table cells to spend.
+    pub const fn with_budget(left: usize) -> Self {
+        Self { left }
     }
 
     /// See [`marks_within`].
@@ -341,7 +348,7 @@ mod tests {
     use super::{Marker, Marks, Part};
 
     fn marks(base: &str, other: &str) -> Option<Marks> {
-        Marker::new().marks(base, other)
+        Marker::default().marks(base, other)
     }
 
     /// The ranges of one kind of part.

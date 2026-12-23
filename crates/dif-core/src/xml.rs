@@ -1,4 +1,4 @@
-//! A small pull parser over `quick-xml` for SpreadsheetML parts.
+//! A small pull parser over `quick-xml` for Office Open XML parts.
 //!
 //! It yields namespace-agnostic local names (generators differ in prefixes:
 //! `<c>` and `<x:c>` are the same element), resolves entity and character
@@ -13,7 +13,8 @@ use quick_xml::{Reader, XmlVersion};
 
 use crate::{Error, ErrorCode};
 
-/// Deeper nesting than any SpreadsheetML part needs.
+/// Deeper nesting than any part needs. Tables, text boxes, and groups of
+/// shapes nest, but not this far.
 pub const MAX_DEPTH: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +76,9 @@ impl<'a> Parser<'a> {
         Ok(Element { name: local(start.name().as_ref()), attrs })
     }
 
+    /// The next event, for ever [`Event::Eof`] after the last: there is
+    /// always one, so this is no iterator.
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Event, Error> {
         if let Some(name) = self.pending_end.take() {
             self.depth -= 1;
@@ -256,40 +260,9 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// Decodes the `_xHHHH_` escapes OOXML uses for characters XML cannot carry
-/// (ECMA-376 Part 1, `ST_Xstring`). `_x005F_` escapes a literal underscore, so
-/// `_x005F_x000D_` stays the text `_x000D_`.
-pub fn decode_xstring(text: &str) -> String {
-    if !text.contains("_x") {
-        return text.to_owned();
-    }
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < text.len() {
-        if bytes[i] == b'_'
-            && i + 7 <= text.len()
-            && bytes[i + 1] == b'x'
-            && bytes[i + 6] == b'_'
-            && bytes[i + 2..i + 6].iter().all(u8::is_ascii_hexdigit)
-        {
-            let code = u32::from_str_radix(&text[i + 2..i + 6], 16).expect("four hex digits");
-            if let Some(ch) = char::from_u32(code) {
-                out.push(ch);
-                i += 7;
-                continue;
-            }
-        }
-        let ch = text[i..].chars().next().expect("index on a char boundary");
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Event, Parser, decode_xstring};
+    use super::{Event, Parser};
 
     fn events(xml: &str) -> Vec<Event> {
         let mut p = Parser::new(xml, "test.xml");
@@ -360,13 +333,5 @@ mod tests {
             }
         };
         assert_eq!(err.code, crate::ErrorCode::InvalidArchive);
-    }
-
-    #[test]
-    fn xstring_escapes_decode() {
-        assert_eq!(decode_xstring("a_x000D_b"), "a\rb");
-        assert_eq!(decode_xstring("_x005F_x000D_"), "_x000D_");
-        assert_eq!(decode_xstring("plain_xyz_"), "plain_xyz_");
-        assert_eq!(decode_xstring("한글_x0041_"), "한글A");
     }
 }

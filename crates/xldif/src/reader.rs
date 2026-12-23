@@ -14,14 +14,40 @@ use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
+use dif_core::package::{self, Format, Package, Relationship};
+use dif_core::xml::{Event, Parser};
+
 use crate::cellref::{MAX_COL, MAX_ROW, parse_cell};
 use crate::model::{
     BookFormat, CalcMode, Calculation, Cell, DefinedName, Formula, FormulaKind, LineProps, Row, Sheet, SheetKind,
     Value, Visibility, Warning, Workbook,
 };
-use crate::package::{Limits, Package, Relationship};
-use crate::xml::{Event, Parser, decode_xstring};
+use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
+
+/// The files xldif reads, as its messages name them.
+const WORKBOOK: Format = Format { tool: "xldif", app: "Excel", noun: "workbook", legacy: ".xls", extension: ".xlsx" };
+
+/// Bounds on what one workbook may make the reader do. The defaults sit far
+/// above real workbooks; tests lower them to exercise each bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// What the container may hold.
+    pub package: package::Limits,
+    /// Cells, rows, shared strings, sheets, and defined names together
+    /// (about 100 bytes of memory each).
+    pub max_records: usize,
+    /// Formula text written out for the cells of shared formulas, which the
+    /// file stores once: a long anchor shared by many cells would otherwise
+    /// cost its length once per cell.
+    pub max_formula_bytes: u64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { package: package::Limits::default(), max_records: 20_000_000, max_formula_bytes: 1 << 29 }
+    }
+}
 
 /// Child elements of a string item that are not part of its text: phonetic
 /// readings shown above East Asian text.
@@ -32,7 +58,7 @@ pub fn read_path(path: &Path) -> Result<Workbook, Error> {
 }
 
 pub fn read_path_with(path: &Path, limits: &Limits) -> Result<Workbook, Error> {
-    read_package(&mut Package::open(path, limits)?, limits)
+    read_package(&mut Package::open(path, &WORKBOOK, &limits.package)?, limits)
 }
 
 pub fn read_bytes(bytes: Vec<u8>) -> Result<Workbook, Error> {
@@ -40,7 +66,7 @@ pub fn read_bytes(bytes: Vec<u8>) -> Result<Workbook, Error> {
 }
 
 pub fn read_bytes_with(bytes: Vec<u8>, limits: &Limits) -> Result<Workbook, Error> {
-    read_package(&mut Package::from_bytes(bytes, limits)?, limits)
+    read_package(&mut Package::from_bytes(bytes, &WORKBOOK, &limits.package)?, limits)
 }
 
 fn missing(part: &str) -> Error {
@@ -509,7 +535,7 @@ fn theme_colors(text: &str, part: &str) -> Result<u64, Error> {
         match p.next()? {
             Event::Start(e) if e.name == "clrScheme" => {
                 let described = p.describe_rest()?;
-                return Ok(crate::align::fnv(&[described.as_bytes()]));
+                return Ok(dif_core::align::fnv(&[described.as_bytes()]));
             }
             Event::Eof => return Ok(0),
             _ => {}

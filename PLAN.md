@@ -131,6 +131,7 @@ packages in the user folder. Use a virtual environment, and make it again after
 |---|---|---|
 | Build or reuse | Build. Borrow ideas, and permissively licensed code with attribution | The GitHub survey (2026-11-10) found no tool that combines formatting diffs, row and column alignment, and an HTML report. workbooklens (Apache-2.0) compares by position; xlsx-review (MIT) aligns but skips formatting |
 | Language and layout | Rust workspace: `crates/xldif` (library, no process I/O) and `crates/xldif-cli` (clap, process contract) | Same boundaries, lints, and release tooling as dsdai |
+| Shared crate | `crates/dif-core` holds what xldif, pptdif, and docdif had copied from one another: the package reader, the XML parser, sequence alignment, text differences, and the error codes. It lives here; the other two take it as a Git dependency pinned to a commit (`dif-core = { git = "https://github.com/cpaikr/xldif", rev = "…" }`). The parts the CLIs share (envelope, HTTP, release check, upgrade) are to follow as `crates/dif-cli` (2026-12-24) | pptdif's plan was to extract a crate once a fix had to land in both copies, and docdif's audit then fixed seven faults that the other two copies still had. A pinned commit keeps each tool's build and release its own, which a path to `../xldif` would not, and all three repositories are public, so CI needs no credentials. A repository of its own is the alternative if a fourth tool comes; until then it would only be one more to keep |
 | Workbook reader | Own read-only OOXML reader on `zip` + `quick-xml` | `calamine` cannot read styles, comments, or validation. `umya-spreadsheet` is a read/write object model that doesn't resolve effective formatting and isn't built around input bounds. A diff needs exact control over style inheritance, formulas, and hostile-input bounds |
 | File types | `.xlsx` and `.xlsm` (macros not diffed), read as saved. `.xls`, `.xlsb`, and password-protected workbooks are read through a copy Excel saves as `.xlsx`, where Excel is installed; elsewhere they fail with `unsupported_format` | A second reader for a binary format would double the format knowledge to keep right; Excel already has it, on every machine that runs xldif |
 | Values | Stored (cached) values; no recalculation, no Excel needed | Deterministic and portable. Warn on manual calculation, `fullCalcOnLoad`, formulas with no cached value, and date-system mismatches |
@@ -149,12 +150,12 @@ packages in the user folder. Use a virtual environment, and make it again after
 ## Architecture
 
 ```text
-skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──► crates/xldif
-  routing, judgment                           process contract     reader, model,
-                                                                   align, diff, render
+skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──► crates/xldif ──► crates/dif-core
+  routing, judgment                           process contract     reader, model,   package, xml,
+                                                                   diff, render     align, textdiff
 ```
 
-`crates/xldif` modules, as built. [ARCHITECTURE.md](ARCHITECTURE.md) lists
+The library's modules, as built. [ARCHITECTURE.md](ARCHITECTURE.md) lists
 every file and the invariants; this list keeps the choices made inside
 them, including what the first plan named and the code does not do.
 

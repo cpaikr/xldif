@@ -8,16 +8,14 @@ license.workspace = true
 publish = false
 
 [dependencies]
-quick-xml.workspace = true
+dif-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
-zip.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
-proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+proptest.workspace = true
 serde_json.workspace = true
 xldif-fixtures.workspace = true

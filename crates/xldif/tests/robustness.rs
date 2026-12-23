@@ -35,15 +35,14 @@ fn record_budget_counts_cells_rows_and_strings() {
 #[test]
 fn size_bounds_are_enforced() {
     let book = RawBook::new().sheet("S", &cells_xml(200)).build();
-    let len = book.len() as u64;
-    let file = Limits { max_file_bytes: len - 1, ..Limits::default() };
-    assert_eq!(code(read_bytes_with(book.clone(), &file)), ErrorCode::InvalidArchive);
-    let member = Limits { max_member_bytes: 2_000, ..Limits::default() };
-    assert_eq!(code(read_bytes_with(book.clone(), &member)), ErrorCode::InvalidArchive);
-    let total = Limits { max_total_bytes: 3_000, ..Limits::default() };
-    assert_eq!(code(read_bytes_with(book.clone(), &total)), ErrorCode::InvalidArchive);
-    let members = Limits { max_members: 3, ..Limits::default() };
-    assert_eq!(code(read_bytes_with(book, &members)), ErrorCode::InvalidArchive);
+    let (mut file, mut member, mut total, mut members) = <(Limits, Limits, Limits, Limits)>::default();
+    file.package.max_file_bytes = book.len() as u64 - 1;
+    member.package.max_member_bytes = 2_000;
+    total.package.max_total_bytes = 3_000;
+    members.package.max_members = 3;
+    for limits in [file, member, total, members] {
+        assert_eq!(code(read_bytes_with(book.clone(), &limits)), ErrorCode::InvalidArchive, "{limits:?}");
+    }
 }
 
 #[test]

@@ -2,9 +2,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use dif_core::align::{self, Alignment, Options};
+
 use super::grid::Grid;
 use super::{AlignMode, AlignmentView, CompareOptions, Run};
-use crate::align::{self, Alignment, Options};
 use crate::carry::Ways;
 use crate::cellref::{MAX_COL, MAX_ROW};
 use crate::formula::{AxisMap, SheetMap};

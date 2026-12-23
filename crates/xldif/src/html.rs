@@ -11,12 +11,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
+use dif_core::textdiff::{Marker, Marks};
+
 use crate::cellref::{cell_name, col_name};
 use crate::diff::{Axis, Change, Kind, Listing, Location, SheetComparison, Status};
 use crate::formula;
 use crate::model::{Cell, Sheet, Value, Workbook};
 use crate::numfmt::Formats;
-use crate::textdiff::{Marker, Marks};
 use crate::views::JsonValue;
 
 /// Rows with a change, plus this many neighbours, stay visible in
@@ -898,7 +899,7 @@ pub fn render_html(
     }
 
     let (fb, fo) = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
-    let mut marker = Marker::new();
+    let mut marker = Marker::default();
     let mut sheet_data = Vec::with_capacity(order.len());
     for (k, &i) in order.iter().enumerate() {
         let sheet = &cmp.sheets[i];
@@ -1236,10 +1237,11 @@ fn sheet_name(sheet: &SheetComparison) -> String {
 
 #[cfg(test)]
 mod tests {
+    use dif_core::textdiff::{Marker, Part};
+
     use super::{Slot, heading_number, notice, percent, reading_order, sheet_number, slots, text_marks, warning_list};
     use crate::diff::{Axis, Change, Kind, Property, Status};
     use crate::model::Warning;
-    use crate::textdiff::{Marker, Part};
 
     #[test]
     fn a_changed_property_is_marked_under_its_own_key() {
@@ -1266,7 +1268,7 @@ mod tests {
                 property("text", "Agreed to the ledger at year end", "Agreed to the ledger at period end"),
             ]),
         ];
-        let marks = text_marks(&changes, &mut Marker::new());
+        let marks = text_marks(&changes, &mut Marker::default());
         // The script looks a property's marks up as `change.property`.
         assert_eq!(marks.keys().collect::<Vec<_>>(), ["1.1"]);
         assert_eq!(

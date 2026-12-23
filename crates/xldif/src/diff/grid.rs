@@ -3,25 +3,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::align::Item;
+use dif_core::align::{Item, fnv};
+
 use crate::formula;
 use crate::links::Naming;
 use crate::model::{Cell, Row, Sheet, Value};
 use crate::numfmt::Formats;
-
-/// A deterministic 64-bit FNV-1a hash, so tokens never depend on a random seed.
-pub(super) fn fnv(parts: &[&[u8]]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in parts {
-        for &b in *part {
-            h ^= u64::from(b);
-            h = h.wrapping_mul(0x0100_0000_01b3);
-        }
-        h ^= 0xff;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
 
 /// How many tolerances wide a bucket of numbers is in alignment tokens.
 pub(super) const TOLERANCE_BUCKET: f64 = 8.0;

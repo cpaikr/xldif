@@ -1,0 +1,21 @@
+[package]
+name = "dif-core"
+description = "What xldif, pptdif, and docdif share: Office packages, XML, sequence alignment, and text differences"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+quick-xml.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true

@@ -3,7 +3,7 @@
 //! Every read is capped so a hostile or corrupt file fails with
 //! `invalid_archive` instead of exhausting memory: archive size, member
 //! count, each member's decompressed size (measured while reading, since
-//! declared sizes can lie), and the total decompressed across one workbook.
+//! declared sizes can lie), and the total decompressed across one file.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -15,40 +15,42 @@ use zip::ZipArchive;
 use crate::xml::{Event, Parser};
 use crate::{Error, ErrorCode};
 
-/// Bounds on what one workbook may make the reader do. The defaults sit far
-/// above real workbooks; tests lower them to exercise each bound.
+/// The kind of file a tool reads, as its messages name it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Format {
+    /// The tool: `xldif`.
+    pub tool: &'static str,
+    /// The program that writes the files: `Excel`.
+    pub app: &'static str,
+    /// One file: `workbook`.
+    pub noun: &'static str,
+    /// The program's older format, which the tool does not read: `.xls`.
+    pub legacy: &'static str,
+    /// What to save such a file as: `.xlsx`.
+    pub extension: &'static str,
+}
+
+/// Bounds on what one file may make the reader do. The defaults sit far
+/// above real files; tests lower them to exercise each bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub max_file_bytes: u64,
     pub max_members: usize,
     /// One member's decompressed size, measured while reading.
     pub max_member_bytes: u64,
-    /// All members read from one workbook, decompressed.
+    /// All members read from one file, decompressed.
     pub max_total_bytes: u64,
-    /// Cells, rows, shared strings, sheets, and defined names together
-    /// (about 100 bytes of memory each).
-    pub max_records: usize,
-    /// Formula text written out for the cells of shared formulas, which the
-    /// file stores once: a long anchor shared by many cells would otherwise
-    /// cost its length once per cell.
-    pub max_formula_bytes: u64,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self {
-            max_file_bytes: 1 << 30,
-            max_members: 20_000,
-            max_member_bytes: 1 << 30,
-            max_total_bytes: 4 << 30,
-            max_records: 20_000_000,
-            max_formula_bytes: 1 << 29,
-        }
+        Self { max_file_bytes: 1 << 30, max_members: 20_000, max_member_bytes: 1 << 30, max_total_bytes: 4 << 30 }
     }
 }
 
 const ZIP_MAGIC: &[u8] = b"PK\x03\x04";
-/// OLE compound files: legacy `.xls`, and password-protected OOXML workbooks.
+/// OLE compound files: the older binary formats, and password-protected
+/// files of the newer ones.
 const OLE_MAGIC: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -59,13 +61,13 @@ fn invalid(message: impl Into<String>) -> Error {
 #[derive(Debug, Clone)]
 pub struct Relationship {
     pub id: String,
-    /// The relationship type's last path segment, such as `worksheet`. The
+    /// The relationship type's last path segment, such as `slide`. The
     /// transitional and strict namespaces differ only before it.
     pub kind: String,
     /// A member name for an internal target; the address as written for an
     /// external one.
     pub target: String,
-    /// Points outside the package (a web address, another workbook).
+    /// Points outside the package (a web address, a linked file).
     pub external: bool,
 }
 
@@ -74,26 +76,28 @@ pub struct Package<R> {
     /// Lower-cased member name → actual name; some generators vary case.
     names: HashMap<String, String>,
     read_total: u64,
+    format: Format,
     limits: Limits,
 }
 
 /// Classifies the first bytes of a file before treating it as a ZIP.
-fn check_magic(head: &[u8]) -> Result<(), Error> {
+fn check_magic(head: &[u8], format: &Format) -> Result<(), Error> {
+    let Format { tool, app, noun, legacy, extension } = format;
     if head.starts_with(ZIP_MAGIC) {
         Ok(())
     } else if head.starts_with(OLE_MAGIC) {
         Err(Error::new(
             ErrorCode::UnsupportedFormat,
-            "this is a legacy .xls workbook or a password-protected workbook, which xldif cannot read",
+            format!("this is a legacy {legacy} {noun} or a password-protected {noun}, which {tool} cannot read"),
         )
-        .with_hint("save it from Excel as .xlsx without a password to open, then compare that copy"))
+        .with_hint(format!("save it from {app} as {extension} without a password to open, then compare that copy")))
     } else {
-        Err(invalid("the file is not a ZIP-based Excel workbook"))
+        Err(invalid(format!("the file is not a ZIP-based {app} {noun}")))
     }
 }
 
 impl Package<File> {
-    pub fn open(path: &Path, limits: &Limits) -> Result<Self, Error> {
+    pub fn open(path: &Path, format: &Format, limits: &Limits) -> Result<Self, Error> {
         let meta = std::fs::metadata(path).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
                 Error::new(ErrorCode::FileNotFound, format!("{} does not exist", path.display()))
@@ -110,25 +114,25 @@ impl Package<File> {
         let mut file = File::open(path).map_err(io)?;
         let mut head = [0u8; 8];
         let n = file.read(&mut head).map_err(io)?;
-        check_magic(&head[..n])?;
+        check_magic(&head[..n], format)?;
         file.rewind().map_err(io)?;
-        Self::new(file, limits)
+        Self::new(file, format, limits)
     }
 }
 
 impl Package<std::io::Cursor<Vec<u8>>> {
-    /// A workbook held in memory, checked to start like a ZIP.
-    pub fn from_bytes(bytes: Vec<u8>, limits: &Limits) -> Result<Self, Error> {
+    /// A file held in memory, checked to start like a ZIP.
+    pub fn from_bytes(bytes: Vec<u8>, format: &Format, limits: &Limits) -> Result<Self, Error> {
         if bytes.len() as u64 > limits.max_file_bytes {
             return Err(invalid(format!("the file is larger than {} bytes", limits.max_file_bytes)));
         }
-        check_magic(&bytes[..bytes.len().min(8)])?;
-        Self::new(std::io::Cursor::new(bytes), limits)
+        check_magic(&bytes[..bytes.len().min(8)], format)?;
+        Self::new(std::io::Cursor::new(bytes), format, limits)
     }
 }
 
 impl<R: Read + Seek> Package<R> {
-    pub fn new(reader: R, limits: &Limits) -> Result<Self, Error> {
+    pub fn new(reader: R, format: &Format, limits: &Limits) -> Result<Self, Error> {
         let archive = ZipArchive::new(reader).map_err(|e| invalid(format!("the ZIP container is unreadable: {e}")))?;
         if archive.len() > limits.max_members {
             return Err(invalid(format!("the archive has more than {} members", limits.max_members)));
@@ -138,7 +142,7 @@ impl<R: Read + Seek> Package<R> {
             let name = name.map_err(|e| invalid(format!("a member name is unreadable: {e}")))?;
             names.insert(name.to_ascii_lowercase(), name.into_owned());
         }
-        Ok(Self { archive, names, read_total: 0, limits: *limits })
+        Ok(Self { archive, names, read_total: 0, format: *format, limits: *limits })
     }
 
     /// The member as text (see [`decode`]), or `None` when absent.
@@ -169,7 +173,8 @@ impl<R: Read + Seek> Package<R> {
             return Err(invalid(format!("{actual} decompresses to more than {max_member_bytes} bytes")));
         }
         if len > room {
-            return Err(invalid(format!("the workbook decompresses to more than {max_total_bytes} bytes")));
+            let noun = self.format.noun;
+            return Err(invalid(format!("the {noun} decompresses to more than {max_total_bytes} bytes")));
         }
         self.read_total += len;
         Ok(Some((actual, bytes)))
@@ -177,7 +182,7 @@ impl<R: Read + Seek> Package<R> {
 
     /// The relationships of `part` (from `<dir>/_rels/<file>.rels`), with
     /// internal targets resolved against the part's directory and external
-    /// ones (hyperlinks, linked workbooks) kept as written.
+    /// ones (hyperlinks, linked files) kept as written.
     pub fn relationships(&mut self, part: &str) -> Result<Vec<Relationship>, Error> {
         let (dir, file) = part.rsplit_once('/').map_or(("", part), |(d, f)| (d, f));
         let rels_name = if dir.is_empty() { format!("_rels/{file}.rels") } else { format!("{dir}/_rels/{file}.rels") };
@@ -285,8 +290,21 @@ fn resolve(dir: &str, target: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Limits, Package, resolve};
-    use crate::ErrorCode;
+    use super::{Format, Limits, Package, resolve};
+    use crate::{Error, ErrorCode};
+
+    const WORKBOOK: Format =
+        Format { tool: "xldif", app: "Excel", noun: "workbook", legacy: ".xls", extension: ".xlsx" };
+
+    type InMemory = Package<std::io::Cursor<Vec<u8>>>;
+
+    fn open_with(bytes: Vec<u8>, limits: &Limits) -> Result<InMemory, Error> {
+        Package::from_bytes(bytes, &WORKBOOK, limits)
+    }
+
+    fn open(members: &[(&str, &str)]) -> InMemory {
+        open_with(zipped(members), &Limits::default()).unwrap()
+    }
 
     #[test]
     fn targets_resolve_relative_and_absolute() {
@@ -322,33 +340,42 @@ mod tests {
     #[test]
     fn a_truncated_content_types_part_fails_even_after_a_match() {
         let types = r#"<Types><Override PartName="/xl/workbook.xml" ContentType="x"/><Default"#;
-        let mut pkg = Package::from_bytes(zipped(&[("[Content_Types].xml", types)]), &Limits::default()).unwrap();
-        let err = pkg.content_type("xl/workbook.xml").unwrap_err();
+        let err = open(&[("[Content_Types].xml", types)]).content_type("xl/workbook.xml").unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidXml);
         let whole = r#"<Types><Override PartName="/xl/workbook.xml" ContentType="x"/></Types>"#;
-        let mut pkg = Package::from_bytes(zipped(&[("[Content_Types].xml", whole)]), &Limits::default()).unwrap();
+        let mut pkg = open(&[("[Content_Types].xml", whole)]);
         assert_eq!(pkg.content_type("xl/workbook.xml").unwrap().as_deref(), Some("x"));
     }
 
     #[test]
     fn the_largest_byte_limits_do_not_overflow() {
         let limits = Limits { max_member_bytes: u64::MAX, max_total_bytes: u64::MAX, ..Limits::default() };
-        let mut pkg = Package::from_bytes(zipped(&[("a.xml", "<a/>")]), &limits).unwrap();
+        let mut pkg = open_with(zipped(&[("a.xml", "<a/>")]), &limits).unwrap();
         assert_eq!(pkg.read_text("a.xml").unwrap().as_deref(), Some("<a/>"));
     }
 
     #[test]
     fn a_missing_file_is_not_found() {
-        let err = Package::open(std::path::Path::new("no/such/workbook.xlsx"), &Limits::default()).err().unwrap();
+        let path = std::path::Path::new("no/such/workbook.xlsx");
+        let err = Package::open(path, &WORKBOOK, &Limits::default()).err().unwrap();
         assert_eq!(err.code, ErrorCode::FileNotFound);
     }
 
     #[test]
-    fn non_zip_input_is_classified() {
+    fn non_zip_input_is_classified_in_the_tools_words() {
         let ole = [0xD0u8, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0, 0];
-        let err = Package::from_bytes(ole.to_vec(), &Limits::default()).err().unwrap();
+        let err = open_with(ole.to_vec(), &Limits::default()).err().unwrap();
         assert_eq!(err.code, ErrorCode::UnsupportedFormat);
-        let err = Package::from_bytes(b"hello".to_vec(), &Limits::default()).err().unwrap();
-        assert_eq!(err.code, ErrorCode::InvalidArchive);
+        assert_eq!(
+            err.message,
+            "this is a legacy .xls workbook or a password-protected workbook, which xldif cannot read"
+        );
+        let hint = "save it from Excel as .xlsx without a password to open, then compare that copy";
+        assert_eq!(err.hint.as_deref(), Some(hint));
+        let err = open_with(b"hello".to_vec(), &Limits::default()).err().unwrap();
+        assert_eq!(
+            (err.code, err.message.as_str()),
+            (ErrorCode::InvalidArchive, "the file is not a ZIP-based Excel workbook")
+        );
     }
 }

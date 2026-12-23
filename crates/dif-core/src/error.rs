@@ -1,19 +1,20 @@
 use serde::Serialize;
 
-/// Stable failure categories. The CLI exposes them as `error.code`; the
+/// Stable failure categories. The tools expose them as `error.code`; the
 /// message is for people and may change between versions. The names follow
-/// `dsd` so agents handle both tools alike; `UnsupportedFormat` is new here.
+/// `dsd`, so agents handle all of the tools alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     /// An input path does not exist or is not a regular file.
     FileNotFound,
-    /// The file is not a ZIP-based workbook, or its container is unsafe,
+    /// The file is not a ZIP-based Office file, or its container is unsafe,
     /// corrupt, or beyond the reader's bounds.
     InvalidArchive,
-    /// The file is a workbook format the reader does not handle (`.xlsb`, `.xls`).
+    /// The file is in a format the reader does not handle (`.xlsb`, `.doc`),
+    /// or is password-protected.
     UnsupportedFormat,
-    /// A required workbook part is not well-formed XML or lacks required content.
+    /// A required part is not well-formed XML or lacks required content.
     InvalidXml,
     /// An option value is out of range or malformed.
     InvalidArgument,
@@ -21,6 +22,8 @@ pub enum ErrorCode {
     OutputExists,
     /// Reading or writing the filesystem failed.
     IoError,
+    /// The two compared files hold different formats.
+    FormatMismatch,
 }
 
 impl ErrorCode {
@@ -33,6 +36,7 @@ impl ErrorCode {
             Self::InvalidArgument => "invalid_argument",
             Self::OutputExists => "output_exists",
             Self::IoError => "io_error",
+            Self::FormatMismatch => "format_mismatch",
         }
     }
 }
@@ -73,6 +77,7 @@ mod tests {
             ErrorCode::InvalidArgument,
             ErrorCode::OutputExists,
             ErrorCode::IoError,
+            ErrorCode::FormatMismatch,
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), code.as_str());
         }

@@ -8,23 +8,33 @@ file describes what exists now and the boundaries new code must respect.
 ## Boundaries
 
 ```text
-skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──► crates/xldif
-  routing, judgment                           process contract     workbook rules
+skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──► crates/xldif ──► crates/dif-core
+  routing, judgment                           process contract     workbook rules   shared with
+                                                                                    pptdif and docdif
 ```
 
+- [`crates/dif-core`](crates/dif-core/src/lib.rs) is what `xldif`, `pptdif`,
+  and `docdif` share. Nothing in it knows a workbook from a presentation:
+  a tool passes its own words for messages (`package::Format`). The other
+  two take it as a Git dependency pinned to a commit of this repository, so
+  a change here reaches them only when they move that pin
+  ([PLAN.md](PLAN.md#decisions), "Shared crate"):
+  - [package.rs](crates/dif-core/src/package.rs): the bounded ZIP archive,
+    member lookup, content types, and relationships;
+  - [xml.rs](crates/dif-core/src/xml.rs): a pull parser with local names,
+    resolved references, and a depth cap;
+  - [align.rs](crates/dif-core/src/align.rs): sequence alignment of rows or
+    columns (anchors on unique content, similarity in the gaps, moves);
+  - [textdiff.rs](crates/dif-core/src/textdiff.rs): which words of two texts
+    differ, for the report's marks;
+  - [error.rs](crates/dif-core/src/error.rs): stable error categories.
 - [`crates/xldif`](crates/xldif/src/lib.rs) owns every workbook rule and has
   no process I/O:
-  - [package.rs](crates/xldif/src/package.rs): the bounded ZIP archive,
-    member lookup, content types, and relationships;
-  - [xml.rs](crates/xldif/src/xml.rs): a pull parser with local names,
-    resolved references, and a depth cap;
   - [reader.rs](crates/xldif/src/reader.rs): workbook, shared strings,
     sheet parts, and the files external links name, into the model;
   - [model.rs](crates/xldif/src/model.rs): the immutable workbook model;
   - [cellref.rs](crates/xldif/src/cellref.rs): A1 references and ranges;
   - [views.rs](crates/xldif/src/views.rs): `inspect` and `cells` results;
-  - [align.rs](crates/xldif/src/align.rs): sequence alignment of rows or
-    columns (anchors on unique content, similarity in the gaps, moves);
   - [formula.rs](crates/xldif/src/formula.rs): formula tokens, shifting
     (shared formulas), remapping through an alignment, and position-free
     forms for folding;
@@ -59,8 +69,7 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   - [series.rs](crates/xldif/src/series.rs): file names grouped into
     version series by their `_YYMMDD_HHMM` stamp, what counts as an edit,
     and the walk that decides which versions to keep (reading through a
-    closure the CLI supplies);
-  - [error.rs](crates/xldif/src/error.rs): stable error categories.
+    closure the CLI supplies).
 
   The [`xldif` skill](skills/xldif/SKILL.md) never reads workbooks itself:
   it chooses commands, reads envelopes, and owns what to report.
@@ -85,8 +94,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   `-o` never replaces an input, even with `--force`.
 - **Bounds.** File size, member count, each member's decompressed size
   (measured while reading), total decompressed size, XML depth, and cell
-  count are capped ([package.rs](crates/xldif/src/package.rs),
-  [xml.rs](crates/xldif/src/xml.rs), [reader.rs](crates/xldif/src/reader.rs)).
+  count are capped ([package.rs](crates/dif-core/src/package.rs),
+  [xml.rs](crates/dif-core/src/xml.rs), [reader.rs](crates/xldif/src/reader.rs)).
   Hostile input fails with `invalid_archive` instead of exhausting memory or
   the stack. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
@@ -255,7 +264,7 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - [`crates/xldif/tests/properties.rs`](crates/xldif/tests/properties.rs)
   holds two properties over random small workbooks: a workbook against
   itself shows nothing in JSON or in the report, and swapping the files
-  mirrors the comparison. [align.rs](crates/xldif/src/align.rs) holds the
+  mirrors the comparison. [align.rs](crates/dif-core/src/align.rs) holds the
   alignment's own (pairs keep order, use each item once, and are similar).
 - [`scripts/display_parity.py`](scripts/display_parity.py) compares display
   text with Excel's own (`Range.Text`, through COM on Windows) on a

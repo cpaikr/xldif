@@ -6,10 +6,12 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use dif_core::package::Relationship;
+use dif_core::xml::{Element, Event, Parser};
+
 use crate::cellref::Range;
 use crate::model::{Comment, LineProps, RangeRule};
-use crate::package::Relationship;
-use crate::xml::{Element, Event, Parser, decode_xstring};
+use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
 const PHONETIC: &[&str] = &["rPh", "phoneticPr"];

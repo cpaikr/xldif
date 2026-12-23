@@ -28,7 +28,7 @@ mod listing;
 pub use axis::Axis;
 use axis::{Aligned, align_grids};
 use cells::{Shared, date_offset, order_key, sheet_changes};
-use grid::{Grid, Reading, fnv, value_bytes};
+use grid::{Grid, Reading, value_bytes};
 pub use grid::{label_key, numeric_text};
 pub use listing::{
     AlignmentBrief, Counts, Filter, Listing, MATERIALITY, Overview, SheetOverview, count_key, fair_shares,
@@ -36,9 +36,9 @@ pub use listing::{
 
 use std::collections::{HashMap, HashSet};
 
+use dif_core::align::{self, Item, fnv};
 use serde::Serialize;
 
-use crate::align::{self, Item};
 use crate::carry::{Carry, Ways};
 use crate::cellref::{MAX_COL, MAX_ROW, Range, cell_name, col_name};
 use crate::formula::{self, AxisMap, SheetMap};
