@@ -159,7 +159,9 @@ pub fn tokenize(formula: &str) -> Vec<Token> {
             // shifts with a shared formula but never follows this workbook's
             // alignment; anything else (error literals, unusual brackets)
             // stays opaque.
-            let book = bracketed_len(rest);
+            // Only a `[` opens brackets: looked for at every `#`, they would
+            // have a run of those read to the formula's end once for each.
+            let book = if c == '[' { bracketed_len(rest) } else { 0 };
             let name = word_len(&rest[book..]);
             // An unterminated `[` has no index to read.
             let index = rest[..book].strip_prefix('[').and_then(|r| r.strip_suffix(']'));
@@ -800,12 +802,13 @@ pub fn remap<'a>(tokens: &[Token], this: &SheetMap, sheet: impl Fn(&str) -> Opti
 mod tests {
     use super::{AxisMap, Point, Reference, SheetMap, Token, remap, render, same, shift, tokenize};
 
+    /// The characters the tokenizer branches on.
+    const ALPHABET: [char; 13] = ['[', ']', '\'', '"', '!', '#', ':', '$', 'A', '1', '(', ' ', 'é'];
+
     fn round_trip(f: &str) {
         assert_eq!(render(&tokenize(f)), f, "{f}");
     }
 
-    /// Every string of up to four of the characters the tokenizer branches
-    /// on: none may panic, in the tokenizer or in what reads its tokens.
     #[test]
     fn blank_rows_between_pairs_keep_their_place_or_are_deleted() {
         // Rows 1 and 5 pair with 1 and 4; base rows 2..=4 are blank, and so
@@ -841,13 +844,14 @@ mod tests {
         assert_eq!((none.map_backward(7, 1), none.map_backward(7, 2)), (Some(1), None));
     }
 
+    /// Every string of up to four of the characters the tokenizer branches
+    /// on: none may panic, in the tokenizer or in what reads its tokens.
     #[test]
     fn no_formula_text_panics() {
-        let alphabet = ['[', ']', '\'', '"', '!', '#', ':', '$', 'A', '1', '(', ' ', 'é'];
         let mut texts = vec![String::new()];
         for _ in 0..4 {
             let longer: Vec<String> =
-                texts.iter().flat_map(|t| alphabet.iter().map(move |c| format!("{t}{c}"))).collect();
+                texts.iter().flat_map(|t| ALPHABET.iter().map(move |c| format!("{t}{c}"))).collect();
             texts.extend(longer);
             texts.sort_unstable();
             texts.dedup();
@@ -863,6 +867,21 @@ mod tests {
             let _ = super::relative_form(&tokens, 1, 1);
             let _ = render(&shift(&tokens, -1, -1));
             let _ = render(&remap(&tokens, &map, |_| None));
+        }
+    }
+
+    /// Every pair of the characters the tokenizer branches on, repeated: one
+    /// that made it read the rest of the formula again each time would take
+    /// minutes.
+    #[test]
+    fn a_long_formula_is_read_once() {
+        let start = std::time::Instant::now();
+        for a in ALPHABET {
+            for b in ALPHABET {
+                let text: String = [a, b].iter().cycle().take(30_000).collect();
+                assert!(!tokenize(&text).is_empty());
+                assert!(start.elapsed().as_secs() < 10, "{a:?} and {b:?}: took {:?}", start.elapsed());
+            }
         }
     }
 
