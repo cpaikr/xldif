@@ -9,9 +9,14 @@ milestones; this file holds what is left. Remove an item when it lands.
   data validation and conditional formatting rules in the worksheet's
   extension list (`<extLst>`, `x14:` elements), which xldif does not read
   yet. A `not_compared` warning names the extension list when a workbook
-  has one.
+  has one. (Seen in Excel-saved files: `x14:dataValidation` in the extension
+  whose `uri` starts `{CCE6A557-`, `x14:cfRule` in the one that starts
+  `{78C0D931-`, and a `cfRule` pointing to its `x14` half by an `x14:id` in
+  its own extension, `{B025F937-`.)
 - **Tables.** Excel tables (`xl/tables/*.xml`) and their styles are not
-  compared; the `not_compared` warning names them.
+  compared; the `not_compared` warning names them. (Seen in 15 tables Excel
+  saved: `table`, `tableColumn`, and `tableStyleInfo` with the style's name
+  and whether it marks the first and last column, rows, and columns.)
 - **Row labels from date cells.** A row's label is its leftmost text. A row
   keyed by a date (a transaction list) has no label. Date-formatted column
   headers already read as ISO dates.
@@ -50,7 +55,8 @@ Numbers are never reused; a missing one has landed.
 8. **Weekday codes `aaa` and `aaaa`** are shown as those letters
    (`2025-12-19(aaa)`). They are common in Korean workbooks. Decided: `금`
    and `금요일`; the text Excel shows needs a check on Windows.
-9. **Resolving a comment thread** (`done="1"`) and **entering the same formula
+9. **Resolving a comment thread** (`done="1"`, from the format's
+   documentation; not seen in a saved file) and **entering the same formula
    as an array** report nothing, and no document says so. Decided: properties
    `resolved` and `arrayRange`, the range carried through the alignment.
 17. **With `--formats`**, a change to a gradient fill's colours, the reading
@@ -189,7 +195,10 @@ nothing is written yet:
 
 ### Not read yet
 
-All tests, for whether they would still pass with the feature broken.
+For whether they would still pass with the feature broken: `compare.rs` from
+line 331, `series.rs`, and `excel_saved.rs` in `crates/xldif/tests`, and all of
+`crates/xldif-cli/tests`. A sample of mutations finds such tests faster than
+reading.
 
 ## Verification
 
