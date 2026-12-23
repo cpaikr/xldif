@@ -1205,7 +1205,7 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
             .and_then(|(n, _)| n.parse::<usize>().ok())
             .map(|n| format!("저장된 값이 없는 수식 셀이 {n}개 있습니다.")),
         "not_compared" => {
-            which.map(|list| format!("읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: {}.", unread_names(list)))
+            which.map(|list| format!("읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: {}.", kinds_named(list)))
         }
         "date_system_mismatch" => Some(
             "두 통합 문서의 날짜 체계(1900, 1904)가 달라 같은 날짜도 일련번호가 다릅니다. 양쪽 모두 날짜 서식인 셀은 보이는 날짜로 비교했습니다."
@@ -1220,6 +1220,9 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
                 format!("{q} 시트: 너무 커서 내용으로 다 맞추지 못한 부분이 있어, 그곳의 행이나 열은 잘못 짝지어졌을 수 있습니다.")
             },
         )),
+        "duplicate_entry" => {
+            which.map(|list| format!("하나만 있어야 할 항목이 겹쳐 있어, 첫 번째만 읽었습니다: {}.", kinds_named(list)))
+        }
         "unreadable_value" => counted("형식대로 읽지 못한 셀 값이"),
         "sheet_part_missing" => counted("내용을 읽을 수 없어 빈 시트로 본 시트가"),
         "defined_name_scope_invalid" => counted("없는 시트에 속해 비교에서 뺀 이름 정의가"),
@@ -1228,11 +1231,11 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
     text.map_or_else(|| (None, message.to_owned()), |t| (side, t))
 }
 
-/// The reader's names for content it does not read (`reader.rs`), in
-/// Korean, each count kept as it came. A name this does not know stays as
-/// it is. Longer names go first, so `tables` cannot match inside `pivot
-/// tables`.
-fn unread_names(list: &str) -> String {
+/// The reader's names for the kinds of thing its warnings count
+/// (`reader.rs`), in Korean, each count kept as it came. A name this does not
+/// know stays as it is. Longer names go first, so `tables` cannot match
+/// inside `pivot tables`.
+fn kinds_named(list: &str) -> String {
     [
         (
             "extension lists (newer conditional formats and validations, sparklines, slicers)",
@@ -1246,7 +1249,9 @@ fn unread_names(list: &str) -> String {
         ("pivot tables", "피벗 테이블"),
         ("chart sheets", "차트 시트"),
         ("VBA macros", "VBA 매크로"),
+        ("defined names", "이름 정의"),
         ("tables", "표"),
+        ("notes", "메모"),
     ]
     .iter()
     .fold(list.to_owned(), |text, (en, ko)| text.replace(en, ko))
@@ -1380,6 +1385,11 @@ mod tests {
             assert!(side.is_none() && said.starts_with(text), "{said}");
         }
         for (code, message, text) in [
+            (
+                "duplicate_entry",
+                "base: of entries that repeat where there can be one, only the first is read: defined names (2), notes (1)",
+                "하나만 있어야 할 항목이 겹쳐 있어, 첫 번째만 읽었습니다: 이름 정의 (2), 메모 (1).",
+            ),
             (
                 "unreadable_value",
                 r#"base: cell values could not be read as their type: B2 on sheet "Q1: net" and 3 more"#,

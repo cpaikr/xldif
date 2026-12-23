@@ -9,6 +9,7 @@
 //! and reported as one `not_compared` warning, so "no changes" never
 //! silently covers it.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -19,8 +20,8 @@ use dif_core::xml::{Event, Parser};
 
 use crate::cellref::{MAX_COL, MAX_ROW, cell_name, parse_cell};
 use crate::model::{
-    BookFormat, CalcMode, Calculation, Cell, DefinedName, Formula, FormulaKind, LineProps, Row, Sheet, SheetKind,
-    Value, Visibility, Warning, Workbook,
+    BookFormat, CalcMode, Calculation, Cell, Comment, DefinedName, Formula, FormulaKind, LineProps, Row, Sheet,
+    SheetKind, Value, Visibility, Warning, Workbook,
 };
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
@@ -107,6 +108,8 @@ const UNREADABLE_VALUE: Note = ("unreadable_value", "cell values could not be re
 const SHEET_PART_MISSING: Note = ("sheet_part_missing", "sheets without a readable part are read as empty");
 const NAME_SCOPE_INVALID: Note =
     ("defined_name_scope_invalid", "defined names of a sheet that does not exist are left out");
+const DUPLICATE_ENTRY: Note =
+    ("duplicate_entry", "of entries that repeat where there can be one, only the first is read");
 const NOT_COMPARED: Note =
     ("not_compared", "the workbook has content xldif does not read, so changes to it are never reported");
 
@@ -308,7 +311,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                 let context =
                     SheetContext { shared: &shared, rels: &sheet_rels, styles: &styles, date1904: wb.date1904 };
                 parse_sheet(&text, &rel.target, &context, &mut sheet, &mut budget, &mut notes)?;
-                read_comments(pkg, &sheet_rels, &people, &mut sheet)?;
+                sheet.comments = read_comments(pkg, &sheet_rels, &people, &mut notes)?;
                 sheet_rels
                     .iter()
                     .filter_map(|r| unread_sheet_part(&r.kind))
@@ -322,18 +325,22 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     }
 
     let mut defined_names = Vec::with_capacity(wb.names.len());
+    let mut known = HashSet::new();
     for n in wb.names {
-        let scope = if let Some(id) = &n.local_sheet {
-            let Some(sheet) = id.parse::<usize>().ok().and_then(|i| sheets.get(i)) else {
-                // Promoting it to workbook scope could collide with a real
-                // workbook-level name of the same spelling.
+        let scope = match n.local_sheet.map(|id| id.parse().ok().filter(|&i: &usize| i < sheets.len())) {
+            // Promoting it to workbook scope could collide with a real
+            // workbook-level name of the same spelling.
+            Some(None) => {
                 notes.place(NAME_SCOPE_INVALID, || format!("{:?}", n.name));
                 continue;
-            };
-            Some(sheet.name.clone())
-        } else {
-            None
+            }
+            scope => scope.flatten(),
         };
+        if !known.insert((n.name.to_lowercase(), scope)) {
+            notes.kind(DUPLICATE_ENTRY, "defined names");
+            continue;
+        }
+        let scope = scope.map(|i| sheets[i].name.clone());
         defined_names.push(DefinedName { name: n.name, scope, refers_to: n.refers_to, hidden: n.hidden });
     }
     Ok(Workbook {
@@ -506,31 +513,44 @@ struct RawCell {
     formula: Option<Formula>,
 }
 
-/// A sheet's notes and threaded comments. Excel also saves a legacy note
-/// for each threaded comment (for older versions); a cell with a thread
-/// keeps only the thread, so one comment is not reported twice.
+/// A sheet's notes and threaded comments, one for a cell, in row order.
+/// Excel also saves a legacy note for each threaded comment (for older
+/// versions); a cell with a thread keeps only the thread, so one comment is
+/// not reported twice.
 fn read_comments<R: Read + Seek>(
     pkg: &mut Package<R>,
     rels: &Relationships,
     people: &HashMap<String, String>,
-    sheet: &mut Sheet,
-) -> Result<(), Error> {
-    let mut threads: Vec<crate::model::Comment> = Vec::new();
-    for rel in rels.iter().filter(|r| r.kind == "threadedComment" && !r.external) {
-        if let Some(text) = pkg.read_text(&rel.target)? {
-            threads.extend(crate::sheet_objects::threaded_comments(&text, &rel.target, people)?);
+    notes: &mut Notes,
+) -> Result<Vec<Comment>, Error> {
+    // A part is read once, however many relationships name it.
+    let parts = |kind: &str| -> Vec<&str> {
+        let mut seen = HashSet::new();
+        let targets = rels.iter().filter(|r| r.kind == kind && !r.external).map(|r| r.target.as_str());
+        targets.filter(|t| seen.insert(*t)).collect()
+    };
+    let mut threads = BTreeMap::new();
+    for part in parts("threadedComment") {
+        if let Some(text) = pkg.read_text(part)? {
+            crate::sheet_objects::threaded_comments(&text, part, people, &mut threads)?;
         }
     }
-    for rel in rels.iter().filter(|r| r.kind == "comments" && !r.external) {
-        if let Some(text) = pkg.read_text(&rel.target)? {
-            let notes = crate::sheet_objects::legacy_comments(&text, &rel.target)?;
-            let threaded: HashSet<(u32, u32)> = threads.iter().map(|t| (t.row, t.col)).collect();
-            sheet.comments.extend(notes.into_iter().filter(|n| !threaded.contains(&(n.row, n.col))));
+    let mut comments = BTreeMap::new();
+    for part in parts("comments") {
+        let Some(text) = pkg.read_text(part)? else { continue };
+        for note in crate::sheet_objects::legacy_comments(&text, part)? {
+            let cell = (note.row, note.col);
+            if threads.contains_key(&cell) {
+                continue;
+            }
+            match comments.entry(cell) {
+                Entry::Vacant(entry) => _ = entry.insert(note),
+                Entry::Occupied(_) => notes.kind(DUPLICATE_ENTRY, "notes"),
+            }
         }
     }
-    sheet.comments.extend(threads);
-    sheet.comments.sort_by_key(|c| (c.row, c.col));
-    Ok(())
+    comments.append(&mut threads);
+    Ok(comments.into_values().collect())
 }
 
 /// What a sheet part refers to outside itself.

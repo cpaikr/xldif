@@ -76,9 +76,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: damaged or hostile files
 
-12. Two names in one scope, and two notes on one cell, make a workbook differ
-    from itself: one of each is kept as the other's change. Decided: keep the
-    first and warn (`duplicate_entry`, with Korean text in `html.rs`).
 13. A shared-formula cell whose first cell is missing loses its formula
     without a warning. Decided: one warning with a count.
 23. A part that a relationship names but the archive lacks reads as absent
@@ -97,8 +94,6 @@ Numbers are never reused; a missing one has landed.
     comment: 400 links to one address of 1 MB, a 3 KB file, take 397 MB.
     Decided: share them (`Arc<str>`), and count comments, persons, and
     threads in the record budget (1,000,000 comments in 46 KB take 140 MB).
-26. Threads are put in a set again for each comments relationship: 20,000 of
-    each take 15 s. Build the set once.
 
 ### Reproduced: the report
 

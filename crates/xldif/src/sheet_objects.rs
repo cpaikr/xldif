@@ -3,7 +3,8 @@
 //! comments. The reader calls these while it walks a sheet part (and its
 //! related parts), so each takes a parser positioned on its element.
 
-use std::collections::HashMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use dif_core::package::Relationships;
@@ -166,13 +167,17 @@ pub fn persons(text: &str, part: &str) -> Result<HashMap<String, String>, Error>
     }
 }
 
-/// Threaded comments, one [`Comment`] per thread: the first author, and
-/// every entry as `author: text` on its own line, in file order.
-pub fn threaded_comments(text: &str, part: &str, people: &HashMap<String, String>) -> Result<Vec<Comment>, Error> {
+/// Reads threaded comments into `threads`, one [`Comment`] for each cell:
+/// the first author, and every entry as `author: text` on its own line, in
+/// file order.
+pub fn threaded_comments(
+    text: &str,
+    part: &str,
+    people: &HashMap<String, String>,
+    threads: &mut BTreeMap<(u32, u32), Comment>,
+) -> Result<(), Error> {
     let mut p = Parser::new(text, part);
     p.root(&["ThreadedComments"])?;
-    let mut threads: Vec<Comment> = Vec::new();
-    let mut at: HashMap<(u32, u32), usize> = HashMap::new();
     loop {
         match p.next()? {
             Event::Start(e) if e.name == "threadedComment" => {
@@ -181,17 +186,16 @@ pub fn threaded_comments(text: &str, part: &str, people: &HashMap<String, String
                     continue;
                 };
                 let author = e.attr("personId").and_then(|id| people.get(id)).cloned().unwrap_or_default();
-                let body = decode_xstring(&p.text_of("text", &[])?);
-                let line = format!("{author}: {body}");
-                if let Some(&k) = at.get(&(row, col)) {
-                    threads[k].text.push('\n');
-                    threads[k].text.push_str(&line);
-                } else {
-                    at.insert((row, col), threads.len());
-                    threads.push(Comment { row, col, author, text: line });
+                let line = format!("{author}: {}", decode_xstring(&p.text_of("text", &[])?));
+                match threads.entry((row, col)) {
+                    Entry::Vacant(entry) => _ = entry.insert(Comment { row, col, author, text: line }),
+                    Entry::Occupied(mut entry) => {
+                        entry.get_mut().text.push('\n');
+                        entry.get_mut().text.push_str(&line);
+                    }
                 }
             }
-            Event::Eof => return Ok(threads),
+            Event::Eof => return Ok(()),
             _ => {}
         }
     }

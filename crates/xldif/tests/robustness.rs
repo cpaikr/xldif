@@ -192,6 +192,84 @@ fn a_name_scoped_to_a_missing_sheet_is_dropped_with_a_warning() {
     assert!(book.warnings.iter().any(|w| w.code == "defined_name_scope_invalid"));
 }
 
+/// `(code, message)` of each warning about a workbook.
+fn warnings(book: &xldif::model::Workbook) -> Vec<(&str, &str)> {
+    book.warnings.iter().map(|w| (w.code, w.message.as_str())).collect()
+}
+
+/// The changes a workbook has against itself.
+fn against_itself(book: &xldif::model::Workbook) -> xldif::diff::Summary {
+    xldif::diff::compare("a", book, "b", book, xldif::diff::CompareOptions::default()).summary
+}
+
+fn notes_xml(notes: &[(&str, &str)]) -> String {
+    let notes: String = notes
+        .iter()
+        .map(|(cell, text)| format!(r#"<comment ref="{cell}" authorId="0"><text><t>{text}</t></text></comment>"#))
+        .collect();
+    format!("<comments><authors><author>Kim</author></authors><commentList>{notes}</commentList></comments>")
+}
+
+#[test]
+fn the_first_of_two_names_or_notes_is_read() {
+    let names = r#"<definedNames><definedName name="Rate">S!$A$1</definedName><definedName name="RATE">S!$B$1</definedName><definedName name="Rate" localSheetId="0">S!$C$1</definedName><definedName name="rate" localSheetId="0">S!$D$1</definedName></definedNames>"#;
+    let book = RawBook::new()
+        .sheet("S", &cells_xml(3))
+        .sheet_rel("comments", "one.xml")
+        .sheet_rel("comments", "two.xml")
+        // A part named twice repeats nothing.
+        .sheet_rel("comments", "two.xml")
+        .part("xl/worksheets/one.xml", notes_xml(&[("B2", "first"), ("A1", "other"), ("B2", "second")]).as_bytes())
+        .part("xl/worksheets/two.xml", notes_xml(&[("B2", "third"), ("C3", "last")]).as_bytes())
+        .workbook_after(names);
+    let book = read_bytes(book.build()).unwrap();
+    let names: Vec<(Option<&str>, &str)> =
+        book.defined_names.iter().map(|n| (n.scope.as_deref(), n.refers_to.as_str())).collect();
+    assert_eq!(names, [(None, "S!$A$1"), (Some("S"), "S!$C$1")]);
+    let notes: Vec<&str> = book.sheets[0].comments.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(notes, ["other", "first", "last"]);
+    let says = "of entries that repeat where there can be one, only the first is read: defined names (2), notes (2)";
+    assert_eq!(warnings(&book), [("duplicate_entry", says)]);
+    assert_eq!(against_itself(&book), xldif::diff::Summary::default());
+}
+
+#[test]
+fn a_cell_has_one_thread_and_no_note_beside_it() {
+    let thread = |cells: &[(&str, &str)]| {
+        let entries: String = cells
+            .iter()
+            .map(|(cell, text)| format!(r#"<threadedComment ref="{cell}"><text>{text}</text></threadedComment>"#))
+            .collect();
+        format!("<ThreadedComments>{entries}</ThreadedComments>")
+    };
+    let book = RawBook::new()
+        .sheet("S", &cells_xml(3))
+        .sheet_rel("threadedComment", "t1.xml")
+        .sheet_rel("threadedComment", "t2.xml")
+        .sheet_rel("comments", "notes.xml")
+        .part("xl/worksheets/t1.xml", thread(&[("B2", "asked"), ("B2", "answered")]).as_bytes())
+        .part("xl/worksheets/t2.xml", thread(&[("B2", "closed")]).as_bytes())
+        .part("xl/worksheets/notes.xml", notes_xml(&[("B2", "[Threaded comment]"), ("A1", "note")]).as_bytes());
+    let book = read_bytes(book.build()).unwrap();
+    let comments: Vec<&str> = book.sheets[0].comments.iter().map(|c| c.text.as_str()).collect();
+    assert_eq!(comments, ["note", ": asked\n: answered\n: closed"]);
+    assert!(book.warnings.is_empty(), "{:?}", book.warnings);
+}
+
+#[test]
+fn threads_are_not_gone_through_for_each_part_with_notes() {
+    let entries: String = (1..=50_000).map(|r| format!(r#"<threadedComment ref="A{r}"/>"#)).collect();
+    let threads = format!("<ThreadedComments>{entries}</ThreadedComments>");
+    let mut book = RawBook::new()
+        .sheet("S", "")
+        .sheet_rel("threadedComment", "threads.xml")
+        .part("xl/worksheets/threads.xml", threads.as_bytes());
+    for i in 0..3_000 {
+        book = book.sheet_rel("comments", &format!("{i}.xml")).part(&format!("xl/worksheets/{i}.xml"), b"<comments/>");
+    }
+    assert_eq!(read_bytes(book.build()).unwrap().sheets[0].comments.len(), 50_000);
+}
+
 #[test]
 fn rows_past_the_grid_are_rejected() {
     let rows = r#"<row r="1048576"><c><v>1</v></c></row><row><c><v>2</v></c></row>"#;

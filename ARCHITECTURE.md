@@ -114,6 +114,9 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   with different contents, because which of them is read depends on the
   program. So is a workbook that lists no sheets, or two whose names are
   equal without regard to case: a formula would not say which one it reads.
+  Of two defined names of one scope, or two notes on one cell, the first is
+  read and a `duplicate_entry` warning counts the others, so a workbook never
+  differs from itself.
 - **Excel converts; it never reads.** Where a workbook reaches the reader
   only through Excel, Excel saves a copy and that copy goes through the same
   reader as any other file, in a scratch directory removed before the

@@ -15,8 +15,9 @@ pub const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/
 
 /// A workbook built part by part. Sheets are numbered in order from 1.
 pub struct RawBook {
-    /// Name, `state`, part XML, and relationship kind.
-    sheets: Vec<(String, Option<&'static str>, String, &'static str)>,
+    /// Name, `state`, part XML, relationship kind, and the relationships of
+    /// the part.
+    sheets: Vec<(String, Option<&'static str>, String, &'static str, String)>,
     shared_strings: Option<String>,
     workbook_before: String,
     workbook_after: String,
@@ -56,7 +57,7 @@ impl RawBook {
     #[must_use]
     pub fn sheet_with_state(mut self, name: &str, state: Option<&'static str>, rows_xml: &str) -> Self {
         let xml = format!(r#"<worksheet xmlns="{MAIN_NS}"><sheetData>{rows_xml}</sheetData></worksheet>"#);
-        self.sheets.push((name.to_owned(), state, xml, "worksheet"));
+        self.sheets.push((name.to_owned(), state, xml, "worksheet", String::new()));
         self
     }
 
@@ -66,6 +67,18 @@ impl RawBook {
     pub fn workbook_rel(mut self, kind: &str, target: &str) -> Self {
         let n = self.workbook_rels.matches("<Relationship ").count() + 1;
         let _ = write!(self.workbook_rels, r#"<Relationship Id="rIdX{n}" Type="{REL}/{kind}" Target="{target}"/>"#);
+        self
+    }
+
+    /// Adds a relationship from the last sheet added: `rId1` is its first. A
+    /// `hyperlink` has an address outside the file, any other kind a part
+    /// that is added with [`Self::part`] when it matters.
+    #[must_use]
+    pub fn sheet_rel(mut self, kind: &str, target: &str) -> Self {
+        let rels = &mut self.sheets.last_mut().expect("a sheet to relate from").4;
+        let n = rels.matches("<Relationship ").count() + 1;
+        let mode = if kind == "hyperlink" { r#" TargetMode="External""# } else { "" };
+        let _ = write!(rels, r#"<Relationship Id="rId{n}" Type="{REL}/{kind}" Target="{target}"{mode}/>"#);
         self
     }
 
@@ -91,7 +104,7 @@ impl RawBook {
     /// Adds a sheet whose whole part is `xml`, as written.
     #[must_use]
     pub fn sheet_part(mut self, name: &str, xml: &str) -> Self {
-        self.sheets.push((name.to_owned(), None, xml.to_owned(), "worksheet"));
+        self.sheets.push((name.to_owned(), None, xml.to_owned(), "worksheet", String::new()));
         self
     }
 
@@ -101,7 +114,7 @@ impl RawBook {
         let xml = format!(
             r#"<chartsheet xmlns="{MAIN_NS}"><sheetViews><sheetView workbookViewId="0"/></sheetViews></chartsheet>"#
         );
-        self.sheets.push((name.to_owned(), None, xml, "chartsheet"));
+        self.sheets.push((name.to_owned(), None, xml, "chartsheet", String::new()));
         self
     }
 
@@ -148,13 +161,19 @@ impl RawBook {
             String::from(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#);
         let mut sheets = String::new();
         let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
-        for (i, (name, state, xml, kind)) in self.sheets.iter().enumerate() {
+        for (i, (name, state, xml, kind, own_rels)) in self.sheets.iter().enumerate() {
             let n = i + 1;
             let state = state.map(|s| format!(r#" state="{s}""#)).unwrap_or_default();
             let _ = write!(sheets, r#"<sheet name="{name}" sheetId="{n}"{state} r:id="rId{n}"/>"#);
             let _ = write!(rels, r#"<Relationship Id="rId{n}" Type="{REL}/{kind}" Target="worksheets/sheet{n}.xml"/>"#);
             let _ = write!(types, r#"<Override PartName="/xl/worksheets/sheet{n}.xml" ContentType="{SHEET_TYPE}"/>"#);
             parts.push((format!("xl/worksheets/sheet{n}.xml"), xml.as_bytes().to_vec()));
+            if !own_rels.is_empty() {
+                let own_rels = format!(
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{own_rels}</Relationships>"#
+                );
+                parts.push((format!("xl/worksheets/_rels/sheet{n}.xml.rels"), own_rels.into_bytes()));
+            }
         }
         if let Some(sst) = &self.shared_strings {
             let _ = write!(rels, r#"<Relationship Id="rIdS" Type="{REL}/sharedStrings" Target="sharedStrings.xml"/>"#);

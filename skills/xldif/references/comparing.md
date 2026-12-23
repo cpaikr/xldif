@@ -148,3 +148,6 @@ are not changes.
   formats and validations, links to something other than a workbook,
   macros).
   "No changes" does not cover it; say what was left out.
+- A `duplicate_entry` warning means the file holds two defined names or two
+  notes where Excel allows one, and only the first was compared. A program
+  other than Excel wrote or damaged it.
