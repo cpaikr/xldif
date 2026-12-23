@@ -18,125 +18,150 @@ milestones; this file holds what is left. Remove an item when it lands.
 
 ## Audit, 2026-12-24
 
-"Reproduced" means seen with the release build of `05c8691` on invented
-workbooks. Everything else was found by reading and needs reproducing before
-it is fixed. Each fix gets a regression test, or a note here on why it waits.
+"Reproduced" means seen with a release build on invented workbooks.
+Everything else was found by reading and needs reproducing before it is
+fixed. Each fix gets a regression test, or a note here on why it waits.
+Numbers are never reused; a missing one has landed.
 
 ### Reproduced: wrong or missing results
 
-1. **Rules lose their letter case.** `diff_objects.rs::rule_text` upper-cases
-   the whole formula of a validation or conditional format. The list
-   `"Yes,No"` is shown as `"YES,NO"`, and changing it to `"yes,no"` reports
-   nothing. Keep the case for display and inside string literals.
-2. **Rules do not follow other sheets.** `rule_text` maps other sheets with
-   `|_| None`. A validation list on `Lists!$A$2:$A$4` reports a change nobody
-   made when a row is inserted on `Lists` or the sheet is renamed. Pass the
-   sheet maps, as `diff_formulas` does. Tried with validation only;
-   conditional formats share the code.
 3. **Note numbers get a difference.** `grid.rs::numeric_text` drops every
    comma, so the text `"4,5"` changed to `"4,6"` has `delta: 1`. Accept
    commas only between groups of three digits.
-4. **A renamed sheet leaves false formula changes** where a formula names it
-   as `Sheet1!Rate` (a sheet-scoped name), `Sheet1!#REF!`, or an end of a 3-D
-   range (`Sheet1:Calc!B9`). `Sheet1!B2` is handled.
 5. **Data tables.** Changing the input cell (`r1`) reports nothing, and a
    formula replaced by a data table reads as a formula removed. `r1`, `r2`,
-   `dt2D`, `dtr`, `del1`, and `del2` are not read.
+   `dt2D`, `dtr`, `del1`, and `del2` are not read. Decided: read the text as
+   Excel shows it, `TABLE(row input, column input)`: `TABLE(r1,r2)` with
+   `dt2D`, `TABLE(r1,)` with `dtr`, `TABLE(,r1)` otherwise, and `#REF!` for a
+   deleted input. (Excel saves `<f t="dataTable" ref r1 [r2] dt2D dtr [ca]/>`;
+   which input is the row's is from ECMA-376, not seen.)
 6. **Written-out defaults differ from absent ones:** `horizontal="general"`,
-   `vertical="bottom"`, and a row height of `15` against `15.0`.
+   `vertical="bottom"`, and a row height of `15` against `15.0`. In rules:
+   `allowBlank`, `showInputMessage`, `showErrorMessage`, and `showDropDown`
+   of `"0"`, `errorStyle="stop"`, `operator="between"`,
+   `imeMode="noControl"`, `stopIfTrue`, `percent`, and `bottom` of `"0"`, and
+   `true` against `1`.
+   (Excel itself writes `horizontal="general"`, `vertical="bottom"`,
+   `justifyLastLine="0"`, and `readingOrder="0"`.)
 7. **Conditional formats that swap only their priority** report nothing,
-   though PLAN.md says priority is compared.
+   though PLAN.md says priority is compared. Decided: compare the order of
+   the matched rules (`align::longest_increasing`), not the numbers, which
+   any added rule renumbers; property `priority`.
 8. **Weekday codes `aaa` and `aaaa`** are shown as those letters
-   (`2025-12-19(aaa)`). They are common in Korean workbooks. The text Excel
-   shows for them needs a check on Windows.
+   (`2025-12-19(aaa)`). They are common in Korean workbooks. Decided: `금`
+   and `금요일`; the text Excel shows needs a check on Windows.
 9. **Resolving a comment thread** (`done="1"`) and **entering the same formula
-   as an array** report nothing, and no document says so.
+   as an array** report nothing, and no document says so. Decided: properties
+   `resolved` and `arrayRange`, the range carried through the alignment.
+17. **With `--formats`**, a change to a gradient fill's colours, the reading
+    order, or last-line justification (`justifyLastLine`) reports nothing,
+    and no document says so.
+18. **`-o DIR`** on a folder says it exists and to pass `--force`; with
+    `--force` it says it is a folder. Check for a folder first.
+21. **A total that ends on a row typed over, below an inserted row**, is
+    listed: `SUM(B6:B10)` became `SUM(B7:B11)` and `SUM(B7:B10)` was
+    expected. `carry.rs` accepts such a reference only as written. It could
+    also accept the place the replaced row had between its neighbours. Count
+    how often it happens on real workbooks first.
+22. **Rules that read the row above** are listed with the same text on both
+    sides when the first row they cover is deleted (`B3<>B2` on `B3:B10`),
+    and when any row is, for a whole column (`B1<>B1048576`: Excel wraps
+    round). Reading the rule at another of its cells would settle both.
 
 ### Reproduced: damaged or hostile files
 
 10. A worksheet part that is empty, blank, or has another root element reads
     as an empty sheet: every row is reported as deleted, with no warning. A
-    styles part with another root is accepted too; shared strings were not
-    tried.
+    styles part with another root is accepted too.
 11. A second root element is read as more of the sheet.
-12. Two sheets with one name are accepted and paired wrongly, and two global
-    names with one name give two changes the same id. (A renamed sheet beside
-    a new one with its old name keeps ids unique.)
+12. Two sheets with one name, or with names equal but for their case, are
+    accepted and paired wrongly. Two names in one scope, and two notes on one
+    cell, make a workbook differ from itself: one of each is kept as the
+    other's change. (A renamed sheet beside a new one with its old name keeps
+    ids unique.) Decided: refuse the sheets (`invalid_xml`); keep the first
+    name or note and warn (`duplicate_entry`, with Korean text in `html.rs`).
 13. A shared-formula cell whose first cell is missing loses its formula
-    without a warning.
+    without a warning. Decided: one warning with a count.
+23. A part that a relationship names but the archive lacks reads as absent
+    without a warning, unless it is a sheet: with `comments1.xml` missing a
+    comment is "deleted", with `styles.xml` missing formats change, and the
+    same goes for a sheet's own relationships. Decided: warn, as
+    `sheet_part_missing` does; good files may have dangling relationships.
+24. A workbook part that lists no sheets is accepted. Decided: refuse
+    (`invalid_xml`).
 
 ### Reproduced: quadratic time or memory
 
-14. Running totals (`SUM(B$2:Bn)`) after the top half of a ledger is deleted:
-    0.16, 0.61, and 2.6 s for 5,000, 10,000, and 20,000 rows, against 0.26 s
-    for the largest compared with itself. `AxisMap::map_forward` and
-    `map_backward` step over deleted rows one at a time. An ordinary
-    roll-forward does this, so it comes before the two below.
 15. One `<conditionalFormatting>` with n rules on n ranges: 2,000 of each take
     2.7 s and 395 MB, four times as much per doubling. The record budget
-    charges the sum, not the product.
-16. A formula of n `#` characters: 0.17 s for 8,000, four times as much per
-    doubling (`tokenize` calls `bracketed_len` for each).
+    charges the sum, not the product. Decided: place each shared list of
+    ranges once and match rules by its number.
+19. Hyperlinks: 10,000, 20,000, and 40,000 on one sheet take 0.31, 0.75, and
+    3.1 s, since each looks through the sheet's relationships.
+20. The archive's list of members is read whole before `max_members` is
+    checked: a 207 MB file that lists 4,000,000 members takes 5.8 s and
+    917 MB before it is refused.
+25. A link's address and a comment's author are copied into every link and
+    comment: 400 links to one address of 1 MB, a 3 KB file, take 397 MB.
+    Decided: share them (`Arc<str>`), and count comments, persons, and
+    threads in the record budget (1,000,000 comments in 46 KB take 140 MB).
+26. Threads are put in a set again for each comments relationship: 20,000 of
+    each take 15 s. Build the set once.
 
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.
+Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
+16,000 number formats.
 
 ### Found by reading only
 
-- Formulas: `'[1]Price list'!Rate` is not relinked when external links are
-  renumbered; escaped brackets in a structured reference
-  (`Table1[Weight'[kg']]`) miscount in `bracketed_len`.
 - The `x14:id` in a conditional format's description may differ between saves
-  of the same rule.
+  of the same rule. Decided: leave a `cfRule`'s `extLst` out of it.
+- A rule's description joins attributes as `k=v; `, so one with `; ` in a
+  message can read as another. Compare the parts, or quote where needed.
 - Comments, merges, and rules on inserted rows are reported and those on
-  deleted rows are not. Decide, then document it.
+  deleted rows are not; a moved row's merge or rule shows as added. Decide,
+  then document it.
+- `Calc!B2` becoming `#REF!B2` because the sheet was deleted is listed as a
+  formula change, and `SUM(B3:C3)` on a row moved to row 8 is expected to be
+  `SUM(#REF!)` there.
 - Sheets whose names differ only in case pair only by content, and names
   scoped to a removed sheet are listed one by one.
-- `not_compared` does not name data connections, Power Query, the data model,
-  slicers, or timelines. No document says that tab colours, frozen panes, and
-  page setup are left out.
-- Bounds: comments, persons, and relationships are outside the record budget;
-  the zip's whole directory is read before `max_members` is checked; sheets
-  have no cap while pairing is quadratic in them; `num_fmts` is scanned
-  linearly, and `is_computed` scans every array range for each changed cell;
-  very many attributes on one element may be quadratic in quick-xml.
+- `not_compared` does not name data connections, query tables, Power Query,
+  the data model, slicer and timeline caches, or scenarios. No document says
+  that tab colours, frozen panes, and page setup are left out.
+- Validations that refer to another sheet may be stored in
+  `x14:dataValidations` by newer Excel (from memory), which would put common
+  lists among the content that is not compared.
+- `is_computed` scans every array range for each changed cell.
+- A run of more than 20,000 inserted or deleted rows: `html.rs::lines` keeps
+  the first 20,000, so the last rows the report draws cannot be selected.
 - The report has no content security policy; docdif's has one.
-- Clean-ups: `read_xf`'s `nested` is always true; `grid::fnv` repeats
-  `align::fnv`; `usable` in `cells.rs` needs no `pub(super)`; doc comments sit
-  on the wrong item in the tests of `formula.rs`, above `rule_text` in
-  `diff_objects.rs`, and at the end of `cells.rs`; `toggles` in `html.rs` has
-  two versions of its comment.
+- Clean-ups: `read_xf`'s `nested` is always true; a doc comment sits on the
+  wrong item at the end of `cells.rs`; `toggles` in `html.rs` has two versions
+  of its comment.
 - Stale: README's status line and "once one is published"; "M5 is done except
-  publishing" in PLAN.md.
+  publishing" in PLAN.md; the skill's description excludes `.xls` and `.xlsb`,
+  which `references/comparing.md` says work where Excel is installed.
 
 ### Carry over from docdif
 
 Its `TODO.md`, "Shared modules", has the full list. xldif lacks these:
 
-- `xml.rs`: refuse a second root element; quote values in `describe_rest`.
-  `package.rs`: hold any reader to the file size, and charge a rejected read
-  to the budget. `align.rs`: count label length in a gap's work.
-  `textdiff.rs`: compare token ids, and compare the two texts in a fixed order
-  so that swapping them mirrors the marks. xldif's `Marks` is one merged
-  sequence, so fix the order for the kept flags and merge in the given order.
-  Port docdif's tests with them.
-- `release_check.rs`, `upgrade.rs`, `http.rs`, and the release workflow: check
-  each point in that list, then port what is missing.
+- `xml.rs`, `package.rs`, `align.rs`, `textdiff.rs`: seven fixes, which arrive
+  with the shared crate (PLAN.md, "Decisions").
+- `release_check.rs`: read at most 64 KB of the cache, save under a new
+  temporary name, and leave a cache that is not a regular file alone.
+  `upgrade.rs`, `http.rs`, and the release workflow: check each point in that
+  list, then port what is missing.
 - Licence notices in the archive (`scripts/notices.py`). **Released versions
   of `xldif upgrade` accept only an archive of exactly `xldif.exe`,
   `README.md`, and `LICENSE.md`**, so a fourth file would stop them from
   upgrading. Appending the notices to the packaged `LICENSE.md` avoids that.
-- One shared crate or three copies: undecided. `align`, `package`, `xml`, and
-  `error` are nearly identical in the three tools; `textdiff` differs. All
-  three repositories are public, so a git dependency pinned by revision would
-  need no credentials in CI. Record the decision in all three plans.
 
 ### Not read yet
 
-`numfmt.rs` from line 1284; `html/report.js`, `html/report.css`; every file of
-`xldif-cli` and `xldif-fixtures`; all tests, read for whether they would still
-pass with the feature broken; `scripts/` except `check.py`; `skills/xldif`;
-`DESIGN.md` and `PRODUCT.md`.
+All tests, for whether they would still pass with the feature broken.
 
 ## Verification
 

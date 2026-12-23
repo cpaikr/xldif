@@ -69,9 +69,33 @@ Status:
 An audit of the whole project, due by 2026-12-25 14:30 KST. Findings and the
 files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
 
-**Landed:** the test for a path that is not Unicode runs on Linux only, since
-APFS refuses such a name. Every step of `scripts/check.py` that can run on
-this Mac then passes.
+**Landed:**
+
+- The test for a path that is not Unicode runs on Linux only, since APFS
+  refuses such a name. Every step of `scripts/check.py` that can run on this
+  Mac then passes.
+- Formulas, validation and conditional-format rules, defined names, merges,
+  and notes are carried to the other workbook by one module
+  ([carry.rs](crates/xldif/src/carry.rs)): other sheets' rows, renamed
+  sheets, and rows typed over no longer list changes nobody made, and a
+  rule's text compares as written. Rows of formulas pair either way round.
+  Against an independent model of Excel's adjustment, 1,500 random pairs
+  gave a wrong change in 3 (in 1,149 before). A ledger whose top half was
+  deleted takes 0.23 s instead of 2.2 s, a formula of `#` characters is read
+  once.
+
+**Next action:** land the shared crate (`crates/dif-core`), then the items of
+[TODO.md](TODO.md#audit-2026-12-24) in this order: damaged and hostile files;
+wrong or missing results; the shared CLI crate with the release workflow and
+licence notices; the report and stale documents; weak tests.
+
+**Waiting for Windows** (a check in Excel):
+
+- The cell a rule's relative references are written for when it has several
+  ranges. xldif takes the top left of the box around them.
+- What becomes of a rule that reads the row above when the first row it
+  covers is deleted, and of `B1<>B1048576` on a whole column.
+- The text of the weekday codes `aaa` and `aaaa`.
 
 **Next action**, by TODO.md's numbers:
 1. Rules and formulas that follow sheets: 1, 2, 4.
