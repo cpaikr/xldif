@@ -57,6 +57,21 @@ impl Element {
     pub fn prefixed_attr(&self, name: &str) -> Option<&str> {
         self.find(|a| a.name == name && a.prefixed)
     }
+
+    /// Each attribute but those called one of `skip`, as `name=value`, in
+    /// alphabetical order. A value that could be read as anything but one
+    /// value is quoted, so two elements that differ never read alike.
+    pub fn describe_attrs(&self, skip: &[&str]) -> Vec<String> {
+        let plain = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '#' | '%');
+        let described = |Attribute { name, value, .. }: &Attribute| match value.as_str() {
+            v if !v.is_empty() && v.chars().all(plain) => format!("{name}={v}"),
+            v => format!("{name}={v:?}"),
+        };
+        let mut out: Vec<String> =
+            self.attrs.iter().filter(|a| !skip.contains(&a.name.as_str())).map(described).collect();
+        out.sort();
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,9 +276,10 @@ impl<'a> Parser<'a> {
     }
 
     /// A canonical description of the rest of the element just started:
-    /// each child as `name(attr=value,…){…}` with attributes sorted, and
-    /// text trimmed. Two elements written the same way, whatever their
-    /// attribute order or whitespace, describe the same.
+    /// each child as `name(attr=value,…){…}` (see
+    /// [`Element::describe_attrs`]), and text trimmed. Two elements written
+    /// the same way, whatever their attribute order or whitespace, describe
+    /// the same.
     pub fn describe_rest(&mut self) -> Result<String, Error> {
         let mut out = String::new();
         let mut depth = 1usize;
@@ -271,8 +287,7 @@ impl<'a> Parser<'a> {
             match self.next()? {
                 Event::Start(e) => {
                     depth += 1;
-                    let mut attrs: Vec<String> = e.attrs.iter().map(|a| format!("{}={}", a.name, a.value)).collect();
-                    attrs.sort();
+                    let attrs = e.describe_attrs(&[]);
                     out.push_str(&e.name);
                     if !attrs.is_empty() {
                         out.push('(');
@@ -378,6 +393,23 @@ mod tests {
             assert!(matches!(p.next(), Ok(Event::End(_))));
             assert_eq!(p.next().unwrap_err().code, ErrorCode::InvalidXml, "{xml}");
         }
+    }
+
+    #[test]
+    fn a_description_reads_as_only_one_element() {
+        let describe = |xml: &str| {
+            let mut p = Parser::new(xml, "t.xml");
+            p.next().unwrap();
+            p.describe_rest().unwrap()
+        };
+        let ordered = describe(r#"<r><x a="1" b="Pick one"> t </x></r>"#);
+        assert_eq!(ordered, r#"x(a=1,b="Pick one"){"t"}"#);
+        assert_eq!(describe(r#"<r> <x b="Pick one" a="1">t</x></r>"#), ordered);
+        // Each of these holds the text of the element with two attributes.
+        for one in [r#"<x a="1,b=2"/>"#, r#"<x a='1",b="2'/>"#, r#"<x a="1" b="2"/><x/>"#] {
+            assert_ne!(describe(&format!("<r>{one}</r>")), describe(r#"<r><x a="1" b="2"/></r>"#), "{one}");
+        }
+        assert_eq!(describe(r#"<r><x a=""/></r>"#), r#"x(a=""){}"#);
     }
 
     #[test]

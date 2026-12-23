@@ -448,6 +448,45 @@ fn a_rules_text_is_shown_as_written_and_its_literals_compare_exactly() {
 }
 
 #[test]
+fn a_rules_text_tells_its_properties_apart() {
+    let rules = |xml: &str| {
+        let sheet = format!(
+            r#"<worksheet xmlns="{}"><sheetData>{}</sheetData>{xml}</worksheet>"#,
+            xldif_fixtures::raw::MAIN_NS,
+            labelled(&LINES)
+        );
+        read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &sheet).build()).unwrap()
+    };
+    let changed = |kind: Kind, base: &str, other: &str| {
+        shown(&compare("a", &rules(base), "b", &rules(other), CompareOptions::default()), kind)
+    };
+    // A message that reads like a property is not one.
+    let validation = |attrs: &str| {
+        format!(r#"<dataValidations><dataValidation sqref="B2:B10" type="whole" {attrs}/></dataValidations>"#)
+    };
+    assert_eq!(
+        changed(
+            Kind::Validation,
+            &validation(r#"error="Above 0; operator=between""#),
+            &validation(r#"error="Above 0" operator="between""#)
+        ),
+        [r#"Changed rule error="Above 0; operator=between"; type=whole→error="Above 0"; operator=between; type=whole"#]
+    );
+    let bar = |lowest: &str| {
+        format!(
+            r#"<conditionalFormatting sqref="B2:B10"><cfRule type="dataBar" priority="1"><dataBar><cfvo {lowest}/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar></cfRule></conditionalFormatting>"#
+        )
+    };
+    assert_eq!(
+        changed(Kind::ConditionalFormat, &bar(r#"type="min""#), &bar(r#"val="Lists!$A$1" type="formula""#)),
+        [concat!(
+            "Changed rule type=dataBar; dataBar(){cfvo(type=min){}cfvo(type=max){}color(rgb=FF638EC6){}}",
+            r#"→type=dataBar; dataBar(){cfvo(type=formula,val="Lists!$A$1"){}cfvo(type=max){}color(rgb=FF638EC6){}}"#
+        )]
+    );
+}
+
+#[test]
 fn a_rule_follows_the_other_sheets_its_formula_reads() {
     let inserted = ("Lists", &["codes", "amber", "red", "green", "blue"][..]);
     let renamed = ("Colour codes", LISTS.1);
