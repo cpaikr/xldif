@@ -1181,8 +1181,20 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
         Some(("other", rest)) => (Some(1), rest),
         _ => (None, message),
     };
-    // The sheet or name a message quotes, as it quotes it.
-    let quoted = |prefix: &str, end: &str| rest.strip_prefix(prefix).and_then(|r| r.rsplit_once(end)).map(|(q, _)| q);
+    // The reader's own say after a colon which things they mean (`reader.rs`):
+    // kinds of thing with counts, or the first of them and how many more.
+    let which = rest.split_once(": ").map(|(_, which)| which);
+    let counted = |what: &str| {
+        let which = which?;
+        let more = which.strip_suffix(" more").and_then(|w| w.rsplit_once(" and "));
+        let (first, more) = more.and_then(|(w, n)| Some((w, n.parse::<usize>().ok()?))).unwrap_or((which, 0));
+        let first = match first.split_once(" on sheet ") {
+            Some((cell, sheet)) => format!("{sheet} 시트의 {cell}"),
+            None => first.to_owned(),
+        };
+        let label = if more > 0 { "첫 번째: " } else { "" };
+        Some(format!("{what} {}개 있습니다({label}{first}).", more + 1))
+    };
     let text = match code {
         "full_calc_on_load" => {
             Some("열 때 다시 계산하도록 설정되어 있어, 저장된 값이 실제 결과가 아닐 수 있습니다.".to_owned())
@@ -1192,30 +1204,25 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
             .split_once(' ')
             .and_then(|(n, _)| n.parse::<usize>().ok())
             .map(|n| format!("저장된 값이 없는 수식 셀이 {n}개 있습니다.")),
-        "not_compared" => rest
-            .split_once(": ")
-            .map(|(_, list)| format!("읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: {}.", unread_names(list))),
+        "not_compared" => {
+            which.map(|list| format!("읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: {}.", unread_names(list)))
+        }
         "date_system_mismatch" => Some(
             "두 통합 문서의 날짜 체계(1900, 1904)가 달라 같은 날짜도 일련번호가 다릅니다. 양쪽 모두 날짜 서식인 셀은 보이는 날짜로 비교했습니다."
                 .to_owned(),
         ),
-        "alignment_fallback" => Some(quoted("sheet ", ": part of").map_or_else(
+        "alignment_fallback" => Some(rest.strip_prefix("sheet ").and_then(|r| r.rsplit_once(": part of")).map_or_else(
             || {
                 "이름이 같은 상대가 없는 시트가 너무 많아 내용으로 짝짓지 못했습니다. 이름과 내용이 함께 바뀐 시트는 삭제와 추가로 나올 수 있습니다."
                     .to_owned()
             },
-            |q| {
+            |(q, _)| {
                 format!("{q} 시트: 너무 커서 내용으로 다 맞추지 못한 부분이 있어, 그곳의 행이나 열은 잘못 짝지어졌을 수 있습니다.")
             },
         )),
-        "unreadable_value" => quoted("sheet ", ": ").and_then(|q| {
-            let n = rest.rsplit_once(": ")?.1.split_once(' ')?.0.parse::<usize>().ok()?;
-            Some(format!("{q} 시트: 형식대로 읽지 못한 셀 값이 {n}개 있습니다."))
-        }),
-        "sheet_part_missing" => quoted("sheet ", " has no readable part")
-            .map(|q| format!("{q} 시트의 내용을 읽을 수 없어 빈 시트로 보았습니다.")),
-        "defined_name_scope_invalid" => quoted("defined name ", " names sheet index")
-            .map(|q| format!("이름 정의 {q}: 없는 시트를 가리켜 비교에서 뺐습니다.")),
+        "unreadable_value" => counted("형식대로 읽지 못한 셀 값이"),
+        "sheet_part_missing" => counted("내용을 읽을 수 없어 빈 시트로 본 시트가"),
+        "defined_name_scope_invalid" => counted("없는 시트에 속해 비교에서 뺀 이름 정의가"),
         _ => None,
     };
     text.map_or_else(|| (None, message.to_owned()), |t| (side, t))
@@ -1371,6 +1378,25 @@ mod tests {
         ] {
             let (side, said) = notice("alignment_fallback", message);
             assert!(side.is_none() && said.starts_with(text), "{said}");
+        }
+        for (code, message, text) in [
+            (
+                "unreadable_value",
+                r#"base: cell values could not be read as their type: B2 on sheet "Q1: net" and 3 more"#,
+                r#"형식대로 읽지 못한 셀 값이 4개 있습니다(첫 번째: "Q1: net" 시트의 B2)."#,
+            ),
+            (
+                "sheet_part_missing",
+                r#"base: sheets without a readable part are read as empty: "Data""#,
+                r#"내용을 읽을 수 없어 빈 시트로 본 시트가 1개 있습니다("Data")."#,
+            ),
+            (
+                "defined_name_scope_invalid",
+                r#"base: defined names of a sheet that does not exist are left out: "Rate" and 1 more"#,
+                r#"없는 시트에 속해 비교에서 뺀 이름 정의가 2개 있습니다(첫 번째: "Rate")."#,
+            ),
+        ] {
+            assert_eq!(notice(code, message), (Some(0), text.to_owned()));
         }
         // One it does not know is shown as it came, for the pair.
         assert_eq!(notice("something_new", "base: odd"), (None, "base: odd".to_owned()));

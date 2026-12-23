@@ -17,7 +17,7 @@ use std::sync::Arc;
 use dif_core::package::{self, Format, Package, Relationships};
 use dif_core::xml::{Event, Parser};
 
-use crate::cellref::{MAX_COL, MAX_ROW, parse_cell};
+use crate::cellref::{MAX_COL, MAX_ROW, cell_name, parse_cell};
 use crate::model::{
     BookFormat, CalcMode, Calculation, Cell, DefinedName, Formula, FormulaKind, LineProps, Row, Sheet, SheetKind,
     Value, Visibility, Warning, Workbook,
@@ -99,34 +99,55 @@ impl Budget {
     }
 }
 
-/// What reading leaves for the caller besides the model.
+/// A warning reading may leave: its code, and what it says of the things it
+/// lists.
+type Note = (&'static str, &'static str);
+
+const UNREADABLE_VALUE: Note = ("unreadable_value", "cell values could not be read as their type");
+const SHEET_PART_MISSING: Note = ("sheet_part_missing", "sheets without a readable part are read as empty");
+const NAME_SCOPE_INVALID: Note =
+    ("defined_name_scope_invalid", "defined names of a sheet that does not exist are left out");
+const NOT_COMPARED: Note =
+    ("not_compared", "the workbook has content xldif does not read, so changes to it are never reported");
+
+/// What reading leaves for the caller besides the model. A workbook gets one
+/// warning of each code, however often its cause is met: a small file could
+/// ask for any number otherwise.
 #[derive(Default)]
 struct Notes {
-    warnings: Vec<Warning>,
-    /// Kinds of content present in the package that the model does not
-    /// hold, with how many times each was met.
-    unread: BTreeMap<&'static str, usize>,
+    /// Things a warning points at: the first, and how many there were.
+    places: BTreeMap<Note, (String, usize)>,
+    /// Kinds of thing a warning counts.
+    kinds: BTreeMap<Note, BTreeMap<&'static str, usize>>,
 }
 
 impl Notes {
-    fn unread(&mut self, what: &'static str) {
-        *self.unread.entry(what).or_default() += 1;
+    fn place(&mut self, note: Note, place: impl FnOnce() -> String) {
+        self.places.entry(note).or_insert_with(|| (place(), 0)).1 += 1;
     }
 
-    /// The warnings, ending with one for unread content if there was any.
-    fn finish(mut self) -> Vec<Warning> {
-        if !self.unread.is_empty() {
-            let list: Vec<String> = self.unread.iter().map(|(what, n)| format!("{what} ({n})")).collect();
-            self.warnings.push(Warning {
-                code: "not_compared",
-                message: format!(
-                    "the workbook has content xldif does not read, so changes to it are never reported: {}",
-                    list.join(", ")
-                ),
-            });
-        }
-        self.warnings
+    fn kind(&mut self, note: Note, what: &'static str) {
+        *self.kinds.entry(note).or_default().entry(what).or_default() += 1;
     }
+
+    /// Each warning says what it is about, and after a colon which. The
+    /// report reads them so (`html.rs`).
+    fn finish(self) -> Vec<Warning> {
+        let places = self.places.into_iter().map(|(note, (first, count))| match count - 1 {
+            0 => (note, first),
+            more => (note, format!("{first} and {more} more")),
+        });
+        let kinds = self.kinds.into_iter().map(|(note, kinds)| {
+            let list: Vec<String> = kinds.iter().map(|(what, n)| format!("{what} ({n})")).collect();
+            (note, list.join(", "))
+        });
+        places.chain(kinds).map(|((code, says), which)| Warning { code, message: format!("{says}: {which}") }).collect()
+    }
+}
+
+/// A cell as a warning names it.
+fn cell_of(sheet: &str, row: u32, col: u32) -> String {
+    format!("{} on sheet {sheet:?}", cell_name(row, col))
 }
 
 /// A worksheet child element the model does not hold, by what it is.
@@ -238,10 +259,10 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
 
     let mut notes = Notes::default();
     if wb.protected {
-        notes.unread("workbook protection");
+        notes.kind(NOT_COMPARED, "workbook protection");
     }
     for _ in rels.iter().filter(|r| r.kind == "vbaProject") {
-        notes.unread("VBA macros");
+        notes.kind(NOT_COMPARED, "VBA macros");
     }
     // Formulas keep `[1]Sheet!A1`; which file `[1]` names is here.
     let mut external_links = Vec::with_capacity(wb.external.len());
@@ -251,7 +272,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
             None => None,
         };
         if target.is_none() {
-            notes.unread("external links that name no workbook file");
+            notes.kind(NOT_COMPARED, "external links that name no workbook file");
         }
         external_links.push(target.unwrap_or_default());
     }
@@ -288,13 +309,13 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                     SheetContext { shared: &shared, rels: &sheet_rels, styles: &styles, date1904: wb.date1904 };
                 parse_sheet(&text, &rel.target, &context, &mut sheet, &mut budget, &mut notes)?;
                 read_comments(pkg, &sheet_rels, &people, &mut sheet)?;
-                sheet_rels.iter().filter_map(|r| unread_sheet_part(&r.kind)).for_each(|what| notes.unread(what));
+                sheet_rels
+                    .iter()
+                    .filter_map(|r| unread_sheet_part(&r.kind))
+                    .for_each(|what| notes.kind(NOT_COMPARED, what));
             }
-            (Some(_), Some(_)) => notes.unread("chart sheets"),
-            (None, _) => notes.warnings.push(Warning {
-                code: "sheet_part_missing",
-                message: format!("sheet {:?} has no readable part; it is treated as empty", entry.name),
-            }),
+            (Some(_), Some(_)) => notes.kind(NOT_COMPARED, "chart sheets"),
+            (None, _) => notes.place(SHEET_PART_MISSING, || format!("{:?}", entry.name)),
             _ => {}
         }
         sheets.push(sheet);
@@ -306,13 +327,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
             let Some(sheet) = id.parse::<usize>().ok().and_then(|i| sheets.get(i)) else {
                 // Promoting it to workbook scope could collide with a real
                 // workbook-level name of the same spelling.
-                notes.warnings.push(Warning {
-                    code: "defined_name_scope_invalid",
-                    message: format!(
-                        "defined name {:?} names sheet index {id:?}, which does not exist; it is left out",
-                        n.name
-                    ),
-                });
+                notes.place(NAME_SCOPE_INVALID, || format!("{:?}", n.name));
                 continue;
             };
             Some(sheet.name.clone())
@@ -559,7 +574,6 @@ fn parse_sheet(
     let mut row: Option<Row> = None;
     let mut next_row = 1u32;
     let mut next_col = 1u32;
-    let mut bad_values = 0usize;
     // Rows without cells carry only formatting, which M3 reads; they are
     // not kept, so a part full of empty `<row/>` costs no memory.
     let finish = |row: Option<Row>, rows: &mut Vec<Row>| {
@@ -614,7 +628,7 @@ fn parse_sheet(
                     let value = match type_value(&kind, raw.value, raw.inline, context) {
                         Ok(v) => v,
                         Err(raw) => {
-                            bad_values += 1;
+                            notes.place(UNREADABLE_VALUE, || cell_of(&sheet.name, row_index, col));
                             Value::Text(raw.into())
                         }
                     };
@@ -652,7 +666,7 @@ fn parse_sheet(
                 }
                 other => {
                     if let Some(what) = unread_element(other) {
-                        notes.unread(what);
+                        notes.kind(NOT_COMPARED, what);
                     }
                     p.skip_element()?;
                 }
@@ -667,12 +681,6 @@ fn parse_sheet(
     sheet.layout.rows = disjoint_lines(std::mem::take(&mut sheet.layout.rows));
     sheet.layout.cols = disjoint_lines(std::mem::take(&mut sheet.layout.cols));
     expand_shared_formulas(&mut sheet.rows, budget)?;
-    if bad_values > 0 {
-        notes.warnings.push(Warning {
-            code: "unreadable_value",
-            message: format!("sheet {:?}: {bad_values} cell value(s) could not be read as their type", sheet.name),
-        });
-    }
     Ok(())
 }
 

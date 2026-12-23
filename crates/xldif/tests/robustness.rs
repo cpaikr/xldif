@@ -153,6 +153,33 @@ fn office_documents_that_are_not_workbooks_are_unsupported() {
     assert_eq!(code(read_bytes(docx)), ErrorCode::UnsupportedFormat);
 }
 
+/// A small file could ask for any number of warnings if each entry gave one.
+#[test]
+fn a_warning_is_given_once_and_counts_what_it_is_about() {
+    let bad = r#"<row r="1"><c r="A1" t="b"><v>x</v></c><c r="B1" t="b"><v>x</v></c></row>"#;
+    let entries: String = (0..50).map(|i| format!(r#"<sheet name="Lost {i}" r:id="none"/>"#)).collect();
+    let names: String =
+        (0..50).map(|i| format!(r#"<definedName name="n{i}" localSheetId="99">S!A1</definedName>"#)).collect();
+    let book = RawBook::new()
+        .sheet("S", bad)
+        .sheet("T", bad)
+        .workbook_after(&format!("<sheets>{entries}</sheets><definedNames>{names}</definedNames>"));
+    let warnings: Vec<(&str, String)> =
+        read_bytes(book.build()).unwrap().warnings.into_iter().map(|w| (w.code, w.message)).collect();
+    let says = |text: &str| text.to_owned();
+    assert_eq!(
+        warnings,
+        [
+            (
+                "defined_name_scope_invalid",
+                says(r#"defined names of a sheet that does not exist are left out: "n0" and 49 more"#)
+            ),
+            ("sheet_part_missing", says(r#"sheets without a readable part are read as empty: "Lost 0" and 49 more"#)),
+            ("unreadable_value", says(r#"cell values could not be read as their type: A1 on sheet "S" and 3 more"#)),
+        ]
+    );
+}
+
 #[test]
 fn a_name_scoped_to_a_missing_sheet_is_dropped_with_a_warning() {
     let book = RawBook::new()

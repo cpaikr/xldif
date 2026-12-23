@@ -159,7 +159,9 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   that name no workbook file, VBA) is counted while reading and named in
   one `not_compared` warning per workbook, so an empty comparison never
   silently covers it
-  ([reader.rs](crates/xldif/src/reader.rs)). The HTML report shows every
+  ([reader.rs](crates/xldif/src/reader.rs)). Reading a workbook gives at
+  most one warning of each code, with counts or the first place and how many
+  more, so a small file cannot ask for any number. The HTML report shows every
   warning over the grids in Korean, with the original as its tooltip; a
   warning or unread name `html.rs` has no Korean for shows as it came.
   Autofilter criteria are the
