@@ -418,9 +418,10 @@ fn a_bad_excel_timeout_fails_before_excel_starts() {
     assert_eq!(run("soon", &book).code, 0);
 }
 
-/// A workbook's path need not be valid Unicode (Unix allows any bytes but
-/// `/` and NUL in a name).
-#[cfg(unix)]
+/// A workbook's path need not be valid Unicode (Linux allows any bytes but
+/// `/` and NUL in a name). macOS cannot run this: APFS refuses to create
+/// such a name.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_path_that_is_not_unicode_is_read() {
     use std::os::unix::ffi::OsStrExt as _;
