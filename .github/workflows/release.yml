@@ -19,7 +19,7 @@ jobs:
     if: github.actor == 'sjunepark'
     # Windows only: xldif is used beside Excel. Other platforms build from
     # source, and CI still checks Linux.
-    runs-on: windows-2025
+    runs-on: blacksmith-2vcpu-windows-2025
     timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: 1.89.0
@@ -61,7 +61,7 @@ jobs:
 
   publish:
     needs: [verify, build]
-    runs-on: ubuntu-26.04
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     # Only this job writes: it creates the release.
     permissions:
       contents: write
