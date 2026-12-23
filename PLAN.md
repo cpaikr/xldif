@@ -83,47 +83,50 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   gave a wrong change in 3 (in 1,149 before). A ledger whose top half was
   deleted takes 0.23 s instead of 2.2 s, a formula of `#` characters is read
   once.
+- The modules xldif, pptdif, and docdif had copied from one another are one
+  crate ([dif-core](crates/dif-core/src/lib.rs)), with docdif's seven fixes.
+  A damaged part is an error instead of deleted content. A file that lists
+  4,000,000 members is refused after 0.3 s and 106 MB instead of 5.1 s and
+  1.1 GB, and 40,000 hyperlinks take 0.1 s instead of 1.4 s. 200 pairs of
+  real workbooks compare as before.
 
-**Next action:** land the shared crate (`crates/dif-core`), then the items of
-[TODO.md](TODO.md#audit-2026-12-24) in this order: damaged and hostile files;
-wrong or missing results; the shared CLI crate with the release workflow and
-licence notices; the report and stale documents; weak tests.
+**Next action:** the items of [TODO.md](TODO.md#audit-2026-12-24) in this
+order.
 
-**Waiting for Windows** (a check in Excel):
+1. Damaged and hostile files: 12, 13, 15, 23 to 26.
+2. Wrong or missing results: 3, 5 to 9, 17, 18, 21, 22, and what was found by
+   reading only.
+3. The shared CLI crate, with the release workflow and licence notices.
+4. The report (27, its content security policy, runs over 20,000 rows, a look
+   at the `예상` row in a browser), clean-ups, and stale documents.
+5. Weak tests, by a sample of mutations (`cargo-mutants`).
+6. The features in TODO.md that need no new Office file.
 
-- The cell a rule's relative references are written for when it has several
-  ranges. xldif takes the top left of the box around them.
-- What becomes of a rule that reads the row above when the first row it
-  covers is deleted, and of `B1<>B1048576` on a whole column.
-- The text of the weekday codes `aaa` and `aaaa`.
+**Assumed for the owner** (tell the next run to change any of these):
 
-**Next action**, by TODO.md's numbers:
-1. Rules and formulas that follow sheets: 1, 2, 4.
-2. Running totals over deleted rows: 14.
-3. Damaged and hostile files: 10 to 13, 15, 16, with docdif's fixes to the
-   shared modules.
-4. The other wrong or missing results: 3, 5 to 9.
-5. The files not read yet, and the findings not reproduced yet.
-6. The shared-crate decision, before porting the `release_check.rs` and
-   `upgrade.rs` fixes, the licence notices, and the report's content security
-   policy.
-7. The open features in TODO.md that need no new Office file.
+- The shared crate lives in this repository, and pptdif and docdif pin it to
+  a commit. Alternative: a repository of its own.
+- Two members of one name make a workbook unreadable only where they differ
+  and one of them is needed. Alternative: refuse every such file.
+
+**Waiting for Windows:**
+
+- display and format parity with Excel, and the tests that drive Excel;
+- parity and the compare smoke run over the private corpus, which is not on
+  this Mac;
+- the cell a rule's relative references are written for when it has several
+  ranges (xldif takes the top left of the box around them);
+- what becomes of a rule that reads the row above when the first row it
+  covers is deleted, and of `B1<>B1048576` on a whole column;
+- the text Excel shows for the weekday codes `aaa` and `aaaa`.
+
+**For the owner to look at:** nothing yet.
 
 **Checking on this Mac:** `check.py` runs Python with `-I`, which hides
 packages in the user folder. Use a virtual environment, and make it again after
 `cargo clean`: `python3 -m venv target/check-venv`, then
 `target/check-venv/bin/python -m pip install openpyxl==3.1.5`, then
 `target/check-venv/bin/python scripts/check.py`.
-
-**Assumed for the owner:** nothing yet.
-
-**Waiting for Windows:**
-- display and format parity with Excel, and the tests that drive Excel;
-- parity and the compare smoke run over the private corpus, which is not on
-  this Mac;
-- the text Excel shows for the weekday codes `aaa` and `aaaa`.
-
-**For the owner to look at:** nothing yet.
 
 ## Decisions
 

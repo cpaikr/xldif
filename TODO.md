@@ -70,10 +70,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: damaged or hostile files
 
-10. A worksheet part that is empty, blank, or has another root element reads
-    as an empty sheet: every row is reported as deleted, with no warning. A
-    styles part with another root is accepted too.
-11. A second root element is read as more of the sheet.
 12. Two sheets with one name, or with names equal but for their case, are
     accepted and paired wrongly. Two names in one scope, and two notes on one
     cell, make a workbook differ from itself: one of each is kept as the
@@ -96,17 +92,18 @@ Numbers are never reused; a missing one has landed.
     2.7 s and 395 MB, four times as much per doubling. The record budget
     charges the sum, not the product. Decided: place each shared list of
     ranges once and match rules by its number.
-19. Hyperlinks: 10,000, 20,000, and 40,000 on one sheet take 0.31, 0.75, and
-    3.1 s, since each looks through the sheet's relationships.
-20. The archive's list of members is read whole before `max_members` is
-    checked: a 207 MB file that lists 4,000,000 members takes 5.8 s and
-    917 MB before it is refused.
 25. A link's address and a comment's author are copied into every link and
     comment: 400 links to one address of 1 MB, a 3 KB file, take 397 MB.
     Decided: share them (`Arc<str>`), and count comments, persons, and
     threads in the record budget (1,000,000 comments in 46 KB take 140 MB).
 26. Threads are put in a set again for each comments relationship: 20,000 of
     each take 15 s. Build the set once.
+
+### Reproduced: the report
+
+27. Once a report has spent its budget for marking changed words, which texts
+    are still marked depends on which file is the base. docdif sorts the
+    texts first (`mark` in its `diff.rs`).
 
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.
@@ -117,8 +114,6 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 
 - The `x14:id` in a conditional format's description may differ between saves
   of the same rule. Decided: leave a `cfRule`'s `extLst` out of it.
-- A rule's description joins attributes as `k=v; `, so one with `; ` in a
-  message can read as another. Compare the parts, or quote where needed.
 - Comments, merges, and rules on inserted rows are reported and those on
   deleted rows are not; a moved row's merge or rule shows as added. Decide,
   then document it.
@@ -144,20 +139,53 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
   publishing" in PLAN.md; the skill's description excludes `.xls` and `.xlsb`,
   which `references/comparing.md` says work where Excel is installed.
 
-### Carry over from docdif
+### Carry over from docdif: the shared CLI crate, `crates/dif-cli`
 
-Its `TODO.md`, "Shared modules", has the full list. xldif lacks these:
+`dif-core` took the first four files of the list in docdif's `TODO.md`,
+"Shared modules". The rest is in the CLIs: the envelope, HTTP, the release
+check, and `upgrade`, which are copies too. Settled after reading all three;
+nothing is written yet:
 
-- `xml.rs`, `package.rs`, `align.rs`, `textdiff.rs`: seven fixes, which arrive
-  with the shared crate (PLAN.md, "Decisions").
-- `release_check.rs`: read at most 64 KB of the cache, save under a new
-  temporary name, and leave a cache that is not a regular file alone.
-  `upgrade.rs`, `http.rs`, and the release workflow: check each point in that
-  list, then port what is missing.
-- Licence notices in the archive (`scripts/notices.py`). **Released versions
-  of `xldif upgrade` accept only an archive of exactly `xldif.exe`,
+- Modules `envelope`, `process` (writing the one document, the exit code,
+  the command's name, catching a panic), `http`, `release_check`, and
+  `upgrade`, around one constant for each tool: `App { name, version,
+  repository, env: "XLDIF", noun: "workbook", archive_target }`. Messages in
+  xldif's style: lower case, without a final period.
+- `Envelope::success` takes warnings of any type that serializes, so each
+  tool keeps its own. `Failure` gets `internal` and `From<dif_core::Error>`.
+  `Failure::excel` stays in xldif, and the 16 MB stack for commands in
+  docdif.
+- `GetError` has `TimedOut`, as in pptdif. The proxy comes from
+  `ureq::Proxy::try_from_env()`, for HTTPS only; with ureq's
+  `win-system-proxy` feature (on in xldif, off in docdif) that also reads
+  Windows' own setting.
+- One rule for what is said unasked: `update_available` and nothing else.
+  Trouble with the check shows only in `version --check`, and never a local
+  path. The other two skills already tell agents to ignore
+  `update_check_*`.
+- Start from docdif's `release_check.rs` and `upgrade.rs`: at most 64 KB of
+  the cache read, a new temporary name for each save (`tempfile`), a cache
+  that is not a regular file left alone, the time of the last request in a
+  problem, 5 s for another process's attempt, files in use waited for, 60 s
+  for a new executable to report its version, links followed, the system's
+  own error in a failure, documents allowed beside the executable.
+- `version --check` returns every field any of the three has: `archiveUrl`
+  stays, and `distribution`, `observedAt`, and `lastRefreshFailedAt` are
+  new. Times are RFC 3339 (`humantime`), in a cache file under a new name,
+  `release-check-v2.json`, since xldif's holds seconds.
+- The new executable is staged as `.xnew.exe`, no longer than `xldif.exe`;
+  leftovers of released versions (`.xldif-new-…`) are cleared too, and the
+  running executable never is.
+- The release workflow follows docdif's: tags `v<x>.<y>.<z>` on main only,
+  tests, a static C runtime and a check that none is imported, a smoke test
+  of the packaged executable, licence notices, one `gh release create
+  --verify-tag`.
+- Licence notices (docdif's `scripts/notices.py`, and Rust's own). **Released
+  versions of `xldif upgrade` accept only an archive of exactly `xldif.exe`,
   `README.md`, and `LICENSE.md`**, so a fourth file would stop them from
-  upgrading. Appending the notices to the packaged `LICENSE.md` avoids that.
+  upgrading. Append the notices to the packaged `LICENSE.md`.
+- Dev builds compile `crc32fast`, `flate2`, `sha2`, `zlib-rs`, and `zip`
+  optimized, which the tests of `upgrade` need to be quick.
 
 ### Not read yet
 
