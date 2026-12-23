@@ -355,6 +355,10 @@ pub fn render(tokens: &[Token]) -> String {
     out
 }
 
+fn is_spacing(t: &Token) -> bool {
+    matches!(t, Token::Text(s) if s.trim().is_empty())
+}
+
 /// Whether two token streams are the same formula: spacing ignored, names
 /// compared without case, string literals and cells exactly.
 pub fn same(a: &[Token], b: &[Token]) -> bool {
@@ -374,8 +378,7 @@ pub fn same(a: &[Token], b: &[Token]) -> bool {
         }
         _ => p == q,
     };
-    let significant = |t: &&Token| !matches!(t, Token::Text(s) if s.trim().is_empty());
-    let (mut x, mut y) = (a.iter().filter(significant), b.iter().filter(significant));
+    let (mut x, mut y) = (a.iter().filter(|t| !is_spacing(t)), b.iter().filter(|t| !is_spacing(t)));
     loop {
         match (x.next(), y.next()) {
             (None, None) => return true,
@@ -445,6 +448,7 @@ pub fn widens(base: &[Token], moved: &[Token]) -> bool {
 /// form: relative parts become offsets (`R[-1]C[0]`) and `$` parts stay
 /// absolute. Equal forms in neighbouring cells mean "the same formula
 /// filled down or across", which is how a block of changes folds into one.
+/// In one cell, forms are equal exactly when the formulas are the [`same`].
 pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
     let point = |out: &mut String, p: &Point| match *p {
         Point::Cell { row: r, col: c, row_abs, col_abs } => {
@@ -462,6 +466,12 @@ pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
     };
     let mut out = String::new();
     for t in tokens {
+        if is_spacing(t) {
+            continue;
+        }
+        // Between tokens, or two names (`Red Tax`, what both cover) would
+        // read as one.
+        out.push(' ');
         match t {
             Token::Ref(r) => {
                 if let Some(sheet) = &r.sheet {
@@ -483,7 +493,6 @@ pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
             Token::Str(s) => {
                 let _ = write!(out, "{s:?}");
             }
-            Token::Text(s) if s.trim().is_empty() => {}
             Token::Text(s) => out.push_str(&s.to_lowercase()),
         }
     }
@@ -656,12 +665,12 @@ impl AxisMap {
         if self.moves.binary_search_by_key(&n, |m| m.0).is_ok() { None } else { self.map(n) }
     }
 
-    /// The first surviving number at or after `n`, up to `limit`, mapped.
-    fn map_forward(&self, n: u32, limit: u32) -> Option<u32> {
+    /// The first number from `n` up to `limit` that survives as a corner.
+    fn first_kept(&self, n: u32, limit: u32) -> Option<u32> {
         let mut k = n;
         while k <= limit {
-            if let Some(mapped) = self.corner(k) {
-                return Some(mapped);
+            if self.corner(k).is_some() {
+                return Some(k);
             }
             k = if self.base_taken.binary_search(&k).is_ok() {
                 k.checked_add(1)?
@@ -674,12 +683,12 @@ impl AxisMap {
         None
     }
 
-    /// The last surviving number at or before `n`, down to `limit`, mapped.
-    fn map_backward(&self, n: u32, limit: u32) -> Option<u32> {
+    /// The last number from `n` down to `limit` that survives as a corner.
+    fn last_kept(&self, n: u32, limit: u32) -> Option<u32> {
         let mut k = n;
         while k >= limit && k > 0 {
-            if let Some(mapped) = self.corner(k) {
-                return Some(mapped);
+            if self.corner(k).is_some() {
+                return Some(k);
             }
             k = if self.base_taken.binary_search(&k).is_ok() {
                 k - 1
@@ -703,6 +712,14 @@ impl AxisMap {
 pub struct SheetMap {
     pub rows: AxisMap,
     pub cols: AxisMap,
+}
+
+impl SheetMap {
+    /// The top left cell of what is left of a range, by its base numbers;
+    /// `None` when nothing is.
+    pub fn first_kept(&self, r: crate::cellref::Range) -> Option<(u32, u32)> {
+        Some((self.rows.first_kept(r.first_row, r.last_row)?, self.cols.first_kept(r.first_col, r.last_col)?))
+    }
 }
 
 /// A cell range carried through an alignment the way Excel moves a range:
@@ -738,7 +755,7 @@ fn remap_point(p: &Point, rows: &AxisMap, cols: &AxisMap) -> Option<Point> {
 fn remap_range(start: &Point, end: &Point, rows: &AxisMap, cols: &AxisMap) -> Option<(Point, Point)> {
     let span = |a: u32, b: u32, axis: &AxisMap| -> Option<(u32, u32)> {
         let (lo, hi) = (a.min(b), a.max(b));
-        Some((axis.map_forward(lo, hi)?, axis.map_backward(hi, lo)?))
+        Some((axis.map(axis.first_kept(lo, hi)?)?, axis.map(axis.last_kept(hi, lo)?)?))
     };
     match (*start, *end) {
         (
@@ -822,13 +839,13 @@ mod tests {
         // Base rows 2..=9 are blank between the pairs (1, 1) and (10, 4):
         // the other side kept two of them.
         let map = AxisMap::new(vec![(1, 1), (10, 4)], Vec::new(), Vec::new(), Vec::new(), 100);
-        assert_eq!(map.map_backward(7, 1), Some(3));
-        assert_eq!(map.map_backward(7, 4), None);
-        assert_eq!(map.map_forward(7, 20), Some(4));
-        assert_eq!(map.map_forward(7, 9), None);
+        assert_eq!(map.last_kept(7, 1).and_then(|n| map.map(n)), Some(3));
+        assert_eq!(map.last_kept(7, 4), None);
+        assert_eq!(map.first_kept(7, 20).and_then(|n| map.map(n)), Some(4));
+        assert_eq!(map.first_kept(7, 9), None);
         // With no blank row kept, the corner falls back to the pair before.
         let none = AxisMap::new(vec![(1, 1), (10, 2)], Vec::new(), Vec::new(), Vec::new(), 100);
-        assert_eq!((none.map_backward(7, 1), none.map_backward(7, 2)), (Some(1), None));
+        assert_eq!((none.last_kept(7, 1), none.last_kept(7, 2)), (Some(1), None));
     }
 
     /// Every string of up to four of the characters the tokenizer branches
@@ -859,6 +876,27 @@ mod tests {
             for tokens in [&tokens[..], &read, &moved] {
                 let written = render(tokens);
                 assert!(same(&tokenize(&written), tokens), "{text:?} written as {written:?}");
+            }
+        }
+    }
+
+    /// Every formula of up to three of those characters against every one of
+    /// up to two: enough for `A A` beside `AA`.
+    #[test]
+    fn forms_are_equal_exactly_when_formulas_are_the_same() {
+        let longer = |texts: &[String]| -> Vec<String> {
+            let one_more = texts.iter().flat_map(|t| ALPHABET.iter().map(move |c| format!("{t}{c}")));
+            std::iter::once(String::new()).chain(one_more).collect()
+        };
+        let read = |texts: &[String]| -> Vec<(Vec<Token>, String)> {
+            let tokens = texts.iter().flat_map(|t| [tokenize(t), tokenize(&t.to_lowercase())]);
+            tokens.map(|t| (t.clone(), super::relative_form(&t, 1, 1))).collect()
+        };
+        let two = longer(&longer(&[String::new()]));
+        let short = read(&two);
+        for (a, form) in read(&longer(&two)) {
+            for (b, other) in &short {
+                assert_eq!(form == *other, same(&a, b), "{:?} and {:?}", render(&a), render(b));
             }
         }
     }

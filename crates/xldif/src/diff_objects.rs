@@ -4,11 +4,11 @@
 //! carried through the sheet's alignment first, so an inserted row does
 //! not flag every comment or merge below it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::cellref::{Range, cell_name, col_name};
 use crate::diff::{Change, Kind, Location, Place, Property, Status};
-use crate::formula::{SheetMap, map_range};
+use crate::formula::{self, SheetMap, Token, map_range};
 use crate::links::Naming;
 use crate::model::{LineProps, RangeRule, Sheet, line_at};
 use crate::styles::Styles;
@@ -339,121 +339,160 @@ fn ranges_name(ranges: &[Range]) -> String {
     ranges.iter().map(Range::name).collect::<Vec<_>>().join(" ")
 }
 
-/// A rule with its (mapped, sorted) ranges, as matched.
-type Placed<'a> = (Vec<Range>, &'a RangeRule);
-/// How rules are keyed in one matching pass.
-type RuleKey<'k> = &'k dyn Fn(&Placed<'_>, Option<Carry<'_>>) -> String;
+/// What carries a base rule to the other workbook: the sheet pair's
+/// alignment, every other sheet's by its name there, and what the base
+/// workbook's links and sheets are called there.
+#[derive(Clone, Copy)]
+pub struct Carry<'a> {
+    pub this: &'a SheetMap,
+    pub maps: &'a HashMap<String, SheetMap>,
+    pub naming: &'a Naming,
+}
 
-/// What carries a base rule's formulas to the other workbook: the sheet
-/// pair's alignment and the workbooks' external links.
-type Carry<'a> = (&'a SheetMap, &'a Naming);
+/// A rule as matched.
+struct Placed<'a> {
+    /// Its ranges, sorted; for a base rule, where they are in the other
+    /// workbook.
+    ranges: Vec<Range>,
+    /// What it says, with its formulas in position-free form: the same for
+    /// two rules that ask the same of each of their cells.
+    form: String,
+    rule: &'a RangeRule,
+}
+
+impl Placed<'_> {
+    /// What one matching pass compares.
+    fn key(&self, ranges: bool, rule: bool) -> (Option<&[Range]>, Option<&str>) {
+        (ranges.then_some(self.ranges.as_slice()), rule.then_some(self.form.as_str()))
+    }
+}
+
+/// The first row and the first column of several cells: the cell a rule's
+/// relative references are written for, given the top left cell of each of
+/// its ranges. For one range that is its own top left cell. For several it
+/// is taken to be that of the box around them, which is unverified against
+/// Excel.
+fn anchor(cells: impl Iterator<Item = (u32, u32)>) -> Option<(u32, u32)> {
+    cells.reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+}
+
+/// A rule with its ranges at `ranges` and its formulas, as `read` has them,
+/// written for the cell `at`.
+fn place(
+    rule: &RangeRule,
+    mut ranges: Vec<Range>,
+    at: (u32, u32),
+    read: impl Fn(Vec<Token>) -> Vec<Token>,
+) -> Placed<'_> {
+    ranges.sort_unstable();
+    let mut form = rule.rule.clone();
+    for f in &rule.formulas {
+        form.push_str("; formula=");
+        form.push_str(&formula::relative_form(&read(formula::tokenize(f)), at.0, at.1));
+    }
+    Placed { ranges, form, rule }
+}
+
+/// A base rule as the other workbook would have it; `None` when every row
+/// or column of its ranges was deleted.
+fn carried<'a>(rule: &'a RangeRule, Carry { this, maps, naming }: Carry<'_>) -> Option<Placed<'a>> {
+    let Some(written) = anchor(rule.ranges.iter().map(|r| (r.first_row, r.first_col))) else {
+        // A rule whose ranges could not be read has nowhere to go from.
+        return Some(place(rule, Vec::new(), (1, 1), |tokens| tokens));
+    };
+    let ranges = rule.ranges.iter().filter_map(|&r| map_range(r, this)).collect();
+    // When the anchor's row or column was deleted, Excel writes the formula
+    // for the first cell that is left. So the formula is filled there first,
+    // and then carried over with that cell.
+    let kept = anchor(rule.ranges.iter().filter_map(|&r| this.first_kept(r)))?;
+    let at = (this.rows.map(kept.0)?, this.cols.map(kept.1)?);
+    let fill = (i64::from(kept.0) - i64::from(written.0), i64::from(kept.1) - i64::from(written.1));
+    Some(place(rule, ranges, at, |tokens| {
+        let filled = formula::shift(&naming.read(&tokens), fill.0, fill.1);
+        formula::remap(&filled, this, |sheet| maps.get(&sheet.to_lowercase()))
+    }))
+}
+
+/// A rule as its file writes it.
+fn rule_text(rule: &RangeRule) -> String {
+    let mut text = rule.rule.clone();
+    for f in &rule.formulas {
+        text.push_str("; formula=");
+        text.push_str(f);
+    }
+    text
+}
 
 /// Rules over ranges (validation, conditional formatting, hyperlinks),
 /// matched in three passes: the same (mapped) ranges and rule is no change;
 /// then the same ranges with a different rule is a rule change; then the
 /// same rule on different ranges is a ranges change. What is left is
 /// one-sided.
-/// A rule as compared: its description and its formulas, normalized (and,
-/// for the base side, carried through the alignment).
-fn rule_text(rule: &RangeRule, carry: Option<Carry<'_>>) -> String {
-    let mut text = rule.rule.clone();
-    for f in &rule.formulas {
-        let tokens = crate::formula::tokenize(f);
-        let tokens = match carry {
-            // The other workbook's names first, then its rows and columns.
-            Some((map, naming)) => crate::formula::remap(&naming.read(&tokens), map, |_| None),
-            None => tokens,
-        };
-        text.push_str("; formula=");
-        text.push_str(&crate::formula::render(&tokens).to_uppercase());
-    }
-    text
-}
-
-fn rule_changes(
-    id: &str,
-    kind: Kind,
-    base: &[RangeRule],
-    other: &[RangeRule],
-    (fwd, naming): Carry<'_>,
-) -> Vec<Change> {
-    let sorted = |ranges: &[Range]| {
-        let mut m = ranges.to_vec();
-        m.sort_unstable();
-        m
-    };
-    let mapped = |r: &RangeRule| -> Option<Vec<Range>> {
-        let m: Vec<Range> = r.ranges.iter().filter_map(|&x| map_range(x, fwd)).collect();
-        (!m.is_empty()).then(|| sorted(&m))
-    };
+fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], carry: Carry<'_>) -> Vec<Change> {
     // Base rules whose ranges survive, and every other-side rule, by index.
-    let left: Vec<Placed<'_>> = base.iter().filter_map(|r| mapped(r).map(|m| (m, r))).collect();
-    let right: Vec<Placed<'_>> = other.iter().map(|r| (sorted(&r.ranges), r)).collect();
+    let left: Vec<Placed<'_>> = base.iter().filter_map(|r| carried(r, carry)).collect();
+    let right: Vec<Placed<'_>> = other
+        .iter()
+        .map(|r| {
+            let at = anchor(r.ranges.iter().map(|r| (r.first_row, r.first_col))).unwrap_or((1, 1));
+            place(r, r.ranges.to_vec(), at, |tokens| tokens)
+        })
+        .collect();
     let mut left_done = vec![false; left.len()];
     let mut right_done = vec![false; right.len()];
-    // Index of other-side rules by a key, consumed in order.
-    let index = |key: RuleKey<'_>| {
-        let mut map: HashMap<String, std::collections::VecDeque<usize>> = HashMap::new();
-        for (j, r) in right.iter().enumerate() {
-            map.entry(key(r, None)).or_default().push_back(j);
-        }
-        map
-    };
-    let both = |r: &Placed<'_>, carry: Option<Carry<'_>>| format!("{}|{}", ranges_name(&r.0), rule_text(r.1, carry));
-    let by_ranges = |r: &Placed<'_>, _: Option<Carry<'_>>| ranges_name(&r.0);
-    let by_rule = |r: &Placed<'_>, carry: Option<Carry<'_>>| rule_text(r.1, carry);
     let loc = |ranges: &[Range], rule: &RangeRule| Location {
         place: Place::Ranges(ranges.to_vec()),
-        text: Some(rule_text(rule, None)),
+        text: Some(rule_text(rule)),
         ..Location::default()
     };
     let mut out = Vec::new();
-    for (pass, key) in [(0, &both as RuleKey<'_>), (1, &by_ranges), (2, &by_rule)] {
-        let mut available = index(key);
+    for (same_ranges, same_rule) in [(true, true), (true, false), (false, true)] {
+        // The other side's unmatched rules by this pass's key, taken in order.
+        let mut available: HashMap<_, VecDeque<usize>> = HashMap::new();
+        for (j, r) in right.iter().enumerate().filter(|(j, _)| !right_done[*j]) {
+            available.entry(r.key(same_ranges, same_rule)).or_default().push_back(j);
+        }
         for (i, l) in left.iter().enumerate() {
             if left_done[i] {
                 continue;
             }
-            let Some(queue) = available.get_mut(&key(l, Some((fwd, naming)))) else { continue };
-            let Some(j) = std::iter::from_fn(|| queue.pop_front()).find(|&j| !right_done[j]) else { continue };
+            let key = l.key(same_ranges, same_rule);
+            let Some(j) = available.get_mut(&key).and_then(VecDeque::pop_front) else { continue };
             left_done[i] = true;
             right_done[j] = true;
-            if pass == 0 {
-                continue;
-            }
-            let (n, s) = &right[j];
-            let (name, before, after) = if pass == 1 {
-                ("rule", rule_text(l.1, None), rule_text(s, None))
-            } else {
-                ("ranges", ranges_name(&l.0), ranges_name(n))
+            let r = &right[j];
+            let property = match (same_ranges, same_rule) {
+                (true, true) => continue,
+                (true, false) => prop("rule", rule_text(l.rule), rule_text(r.rule)),
+                _ => prop("ranges", ranges_name(&l.ranges), ranges_name(&r.ranges)),
             };
             let mut c = change(
-                format!("{id}:{}:{}:{}", kind.as_str(), ranges_name(&l.1.ranges), ranges_name(n)),
+                format!("{id}:{}:{}:{}", kind.as_str(), ranges_name(&l.rule.ranges), ranges_name(&r.ranges)),
                 kind,
                 Status::Changed,
-                Some(loc(&l.1.ranges, l.1)),
-                Some(loc(n, s)),
+                Some(loc(&l.rule.ranges, l.rule)),
+                Some(loc(&r.ranges, r.rule)),
             );
-            c.properties = vec![prop(name, before, after)];
+            c.properties = vec![property];
             out.push(c);
         }
     }
-    for (_, (_, r)) in left.iter().enumerate().filter(|(i, _)| !left_done[*i]) {
+    for (_, l) in left.iter().enumerate().filter(|(i, _)| !left_done[*i]) {
         out.push(change(
-            format!("{id}:{}:{}:-", kind.as_str(), ranges_name(&r.ranges)),
+            format!("{id}:{}:{}:-", kind.as_str(), ranges_name(&l.rule.ranges)),
             kind,
             Status::OnlyBase,
-            Some(loc(&r.ranges, r)),
+            Some(loc(&l.rule.ranges, l.rule)),
             None,
         ));
     }
-    for (_, (n, s)) in right.iter().enumerate().filter(|(j, _)| !right_done[*j]) {
+    for (_, r) in right.iter().enumerate().filter(|(j, _)| !right_done[*j]) {
         out.push(change(
-            format!("{id}:{}:-:{}", kind.as_str(), ranges_name(n)),
+            format!("{id}:{}:-:{}", kind.as_str(), ranges_name(&r.ranges)),
             kind,
             Status::OnlyOther,
             None,
-            Some(loc(n, s)),
+            Some(loc(&r.ranges, r.rule)),
         ));
     }
     out
@@ -470,28 +509,22 @@ fn hyperlink_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change
 }
 
 /// Every non-cell change of one sheet pair.
-pub fn sheet_object_changes(
-    id: &str,
-    b: Side,
-    o: Side,
-    fwd: &SheetMap,
-    inv: &SheetMap,
-    naming: &Naming,
-) -> Vec<Change> {
+pub fn sheet_object_changes(id: &str, b: Side, o: Side, inv: &SheetMap, carry: Carry<'_>) -> Vec<Change> {
+    let fwd = carry.this;
     let mut out = format_changes(id, b, o, fwd, inv);
     out.extend(layout_changes(id, Kind::Row, b, o, &fwd.rows, &inv.rows));
     out.extend(layout_changes(id, Kind::Column, b, o, &fwd.cols, &inv.cols));
     out.extend(merge_changes(id, b, o, fwd));
     out.extend(comment_changes(id, b, o, fwd));
-    out.extend(rule_changes(id, Kind::Validation, &b.sheet.validations, &o.sheet.validations, (fwd, naming)));
+    out.extend(rule_changes(id, Kind::Validation, &b.sheet.validations, &o.sheet.validations, carry));
     out.extend(rule_changes(
         id,
         Kind::ConditionalFormat,
         &b.sheet.conditional_formats,
         &o.sheet.conditional_formats,
-        (fwd, naming),
+        carry,
     ));
-    out.extend(hyperlink_changes(id, b, o, (fwd, naming)));
+    out.extend(hyperlink_changes(id, b, o, carry));
     if b.sheet.visibility != o.sheet.visibility {
         let mut c = change(format!("{id}:sheet:visibility"), Kind::Sheet, Status::Changed, None, None);
         c.properties = vec![prop(

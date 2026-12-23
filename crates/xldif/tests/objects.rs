@@ -343,3 +343,203 @@ fn rule_formulas_follow_inserted_rows() {
     });
     assert!(of_kind(&c, Kind::Validation).is_empty(), "{:?}", of_kind(&c, Kind::Validation));
 }
+
+/// Rows of a label and two figures, all different: one row for each label.
+fn labelled(labels: &[&str]) -> String {
+    use std::fmt::Write as _;
+    let mut xml = String::new();
+    for (r, label) in (1..).zip(labels) {
+        let n = label.bytes().fold(7u32, |h, b| h * 31 % 99_991 + u32::from(b));
+        let _ = write!(
+            xml,
+            r#"<row r="{r}"><c r="A{r}" t="inlineStr"><is><t>{label}</t></is></c><c r="B{r}"><v>{n}</v></c><c r="C{r}"><v>{}</v></c></row>"#,
+            n * 3
+        );
+    }
+    xml
+}
+
+const LINES: [&str; 10] = ["heading", "cash", "stock", "land", "plant", "loans", "tax", "bonds", "capital", "reserves"];
+
+/// A worksheet of these rows with rules of `kind`, each a range and a
+/// formula.
+fn ruled_sheet(kind: Kind, rows: &str, rules: &[(&str, &str)]) -> String {
+    let rules: Vec<String> = rules
+        .iter()
+        .map(|(sqref, f)| match kind {
+            Kind::Validation => {
+                let ty = if f.contains("&gt;") { "custom" } else { "list" };
+                format!(r#"<dataValidation type="{ty}" sqref="{sqref}"><formula1>{f}</formula1></dataValidation>"#)
+            }
+            _ => format!(
+                r#"<conditionalFormatting sqref="{sqref}"><cfRule type="expression" priority="1"><formula>{f}</formula></cfRule></conditionalFormatting>"#
+            ),
+        })
+        .collect();
+    let rules = match kind {
+        Kind::Validation => format!("<dataValidations>{}</dataValidations>", rules.concat()),
+        _ => rules.concat(),
+    };
+    let main = xldif_fixtures::raw::MAIN_NS;
+    format!(r#"<worksheet xmlns="{main}"><sheetData>{rows}</sheetData>{rules}</worksheet>"#)
+}
+
+/// A workbook of `Entry`, with these labels and rules, and a sheet called
+/// `lists.0` with the labels `lists.1`.
+fn ruled(kind: Kind, lines: &[&str], rules: &[(&str, &str)], lists: (&str, &[&str])) -> xldif::model::Workbook {
+    let entry = ruled_sheet(kind, &labelled(lines), rules);
+    let book = xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &entry).sheet(lists.0, &labelled(lists.1));
+    read_bytes(book.build()).unwrap()
+}
+
+const RULE_KINDS: [Kind; 2] = [Kind::Validation, Kind::ConditionalFormat];
+const LISTS: (&str, &[&str]) = ("Lists", &["codes", "red", "green", "blue"]);
+
+/// The rule changes between two workbooks with these lines and rules on
+/// `Entry`, as `status property base→other`, or the range for a lone rule.
+fn rule_changes(kind: Kind, base: (&[&str], &[(&str, &str)]), other: (&[&str], &[(&str, &str)])) -> Vec<String> {
+    let c = compare(
+        "a",
+        &ruled(kind, base.0, base.1, LISTS),
+        "b",
+        &ruled(kind, other.0, other.1, LISTS),
+        CompareOptions::default(),
+    );
+    shown(&c, kind)
+}
+
+fn shown(c: &Comparison, kind: Kind) -> Vec<String> {
+    of_kind(c, kind)
+        .iter()
+        .map(|c| match c.properties.first() {
+            Some(p) => format!("{:?} {} {}→{}", c.status, p.name, p.base, p.other),
+            None => format!("{:?} {}", c.status, c.base.as_ref().or(c.other.as_ref()).unwrap().range().unwrap()),
+        })
+        .collect()
+}
+
+#[test]
+fn a_rules_text_is_shown_as_written_and_its_literals_compare_exactly() {
+    let c = compare(
+        "a",
+        &ruled(Kind::Validation, &LINES, &[("B2:B10", "&quot;Yes,No&quot;")], LISTS),
+        "b",
+        &ruled(Kind::Validation, &LINES, &[("B2:B10", "&quot;yes,no&quot;")], LISTS),
+        CompareOptions::default(),
+    );
+    let (yes, no) = (r#"type=list; formula="Yes,No""#, r#"type=list; formula="yes,no""#);
+    assert_eq!(shown(&c, Kind::Validation), [format!("Changed rule {yes}→{no}")]);
+    let change = of_kind(&c, Kind::Validation)[0];
+    assert_eq!(change.base.as_ref().unwrap().text.as_deref(), Some(yes));
+    assert_eq!(change.other.as_ref().unwrap().text.as_deref(), Some(no));
+
+    // Names without case and spacing do not count, as in a cell's formula,
+    // and a rule that did change shows them as they are in the file.
+    for kind in RULE_KINDS {
+        let base: &[(&str, &str)] = &[("B2:B10", "sum( b2 , Fee )&gt;0")];
+        assert!(rule_changes(kind, (&LINES, base), (&LINES, &[("B2:B10", "SUM(B2,FEE)&gt;0")])).is_empty());
+        let found = rule_changes(kind, (&LINES, base), (&LINES, &[("B2:B10", "SUM(B2,FEE)&gt;1")]));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("formula=sum( b2 , Fee )>0→") && found[0].ends_with("SUM(B2,FEE)>1"), "{found:?}");
+        // Two names apart are not one name.
+        let names = |f: &'static str| -> [(&'static str, &'static str); 1] { [("B2:B10", f)] };
+        assert_eq!(rule_changes(kind, (&LINES, &names("Red Tax")), (&LINES, &names("RedTax"))).len(), 1);
+    }
+}
+
+#[test]
+fn a_rule_follows_the_other_sheets_its_formula_reads() {
+    let inserted = ("Lists", &["codes", "amber", "red", "green", "blue"][..]);
+    let renamed = ("Colour codes", LISTS.1);
+    for kind in RULE_KINDS {
+        let base = ruled(kind, &LINES, &[("B2:B10", "Lists!$A$2:$A$4")], LISTS);
+        for (lists, formula) in [(inserted, "Lists!$A$3:$A$5"), (renamed, "'Colour codes'!$A$2:$A$4")] {
+            let other = ruled(kind, &LINES, &[("B2:B10", formula)], lists);
+            let c = compare("a", &base, "b", &other, CompareOptions::default());
+            assert!(of_kind(&c, kind).is_empty(), "{formula}: {:?}", of_kind(&c, kind));
+        }
+        // Another column of the sheet is a change to the rule.
+        let other = ruled(kind, &LINES, &[("B2:B10", "'Colour codes'!$B$2:$B$4")], renamed);
+        assert_eq!(shown(&compare("a", &base, "b", &other, CompareOptions::default()), kind).len(), 1);
+    }
+}
+
+#[test]
+fn a_rule_is_read_at_the_first_cell_left_of_its_range() {
+    let without = |gone: &[usize]| -> Vec<&str> {
+        LINES.iter().enumerate().filter(|(i, _)| !gone.contains(&(i + 1))).map(|(_, l)| *l).collect()
+    };
+    for kind in RULE_KINDS {
+        for (gone, base, other) in [
+            // The first row of the range, and the first two.
+            (&[2][..], ("B2:B10", "B2&gt;C2"), ("B2:B9", "B2&gt;C2")),
+            (&[2, 3], ("B2:B10", "B2&gt;$C$1"), ("B2:B8", "B2&gt;$C$1")),
+            // A row in the middle, and one above.
+            (&[5], ("B2:B10", "B2&gt;0"), ("B2:B9", "B2&gt;0")),
+            (&[2], ("B4:B10", "B4&gt;0"), ("B3:B9", "B3&gt;0")),
+            // Two ranges: the formula is written for B2, where the box
+            // around them starts, and then for C3, where what is left does.
+            (&[2], ("B5:B6 C2:C3", "B2&gt;0"), ("B4:B5 C2", "B2&gt;0")),
+            (&[2, 3], ("B2:B3 C5:C6", "B2&gt;0"), ("C3:C4", "C3&gt;0")),
+        ] {
+            let found = rule_changes(kind, (&LINES, &[base]), (&without(gone), &[other]));
+            assert!(found.is_empty(), "{gone:?} {base:?}: {found:?}");
+        }
+        // The whole range went with its rows, which those rows say.
+        assert!(rule_changes(kind, (&LINES, &[("B2:B3", "B2&gt;0")]), (&without(&[2, 3]), &[])).is_empty());
+    }
+}
+
+#[test]
+fn a_rule_is_read_at_the_first_column_left_of_its_range() {
+    use std::fmt::Write as _;
+    // Columns name, low, mid, and high; `low`, the first of the rule's, was
+    // deleted.
+    let book = |kind: Kind, columns: &[(&str, u32)], range: &str| {
+        let mut rows = String::new();
+        for r in 1..=8u32 {
+            let _ = write!(rows, r#"<row r="{r}">"#);
+            for ((name, n), col) in columns.iter().zip('A'..) {
+                let _ = if r == 1 {
+                    write!(rows, r#"<c r="{col}1" t="inlineStr"><is><t>{name}</t></is></c>"#)
+                } else {
+                    write!(rows, r#"<c r="{col}{r}"><v>{}</v></c>"#, n * r * r)
+                };
+            }
+            rows.push_str("</row>");
+        }
+        let sheet = ruled_sheet(kind, &rows, &[(range, "B2&gt;$A2")]);
+        read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &sheet).build()).unwrap()
+    };
+    let columns = [("name", 11), ("low", 23), ("mid", 37), ("high", 53)];
+    for kind in RULE_KINDS {
+        let base = book(kind, &columns, "B2:D8");
+        let other = book(kind, &[columns[0], columns[2], columns[3]], "B2:C8");
+        let c = compare("a", &base, "b", &other, CompareOptions::default());
+        assert_eq!(c.summary.columns_only_base, 1);
+        assert!(of_kind(&c, kind).is_empty(), "{:?}", of_kind(&c, kind));
+    }
+}
+
+#[test]
+fn a_rule_moved_or_extended_is_one_change_of_its_ranges() {
+    for kind in RULE_KINDS {
+        for (range, formula) in [("C2:C10", "C2&gt;0"), ("B3:B10", "B3&gt;0"), ("B2:C10", "B2&gt;0")] {
+            let found = rule_changes(kind, (&LINES, &[("B2:B10", "B2&gt;0")]), (&LINES, &[(range, formula)]));
+            assert_eq!(found, [format!("Changed ranges B2:B10→{range}")]);
+        }
+        // The same text on another range reads another cell for each of its
+        // own, so it is another rule.
+        let found = rule_changes(kind, (&LINES, &[("B2:B10", "B2&gt;0")]), (&LINES, &[("C2:C10", "B2&gt;0")]));
+        assert_eq!(found, ["OnlyBase B2:B10", "OnlyOther C2:C10"]);
+    }
+}
+
+#[test]
+fn a_rule_whose_range_cannot_be_read_is_no_change_against_itself() {
+    // Other tools write whole columns without rows, which Excel does not.
+    for kind in RULE_KINDS {
+        let rules: &[(&str, &str)] = &[("B:B", "B1&gt;0")];
+        assert!(rule_changes(kind, (&LINES, rules), (&LINES, rules)).is_empty());
+    }
+}

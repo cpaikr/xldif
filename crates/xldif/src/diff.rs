@@ -598,7 +598,8 @@ pub fn compare(
             crate::diff_objects::Side { sheet: b, styles: &base.styles },
             crate::diff_objects::Side { sheet: o, styles: &other.styles },
         );
-        changes.extend(crate::diff_objects::sheet_object_changes(&id, bs, os, this, back, &naming));
+        let carry = crate::diff_objects::Carry { this, maps: &maps, naming: &naming };
+        changes.extend(crate::diff_objects::sheet_object_changes(&id, bs, os, back, carry));
         changes.sort_by_key(order_key);
         if al.fell_back {
             pair_warnings.push(Warning {
