@@ -33,11 +33,11 @@ Status:
   a sheet list, a card for the selected change, search, "changes only" view, large sheets trimmed to
   changed rows and their context, long added or removed runs folded). Checked in a browser on a synthetic
   demo pair (`cargo run -p xldif-fixtures --example write_demo -- DIR`).
-- M5 is done except publishing: the `xldif` agent skill (`skills/xldif`,
-  with evals on the synthetic demo pair) and a release workflow that builds
-  the Windows x64 archive when a `v*` tag is pushed. Windows is the only
-  release target: the tool is used beside Excel. CI still checks Linux, and
-  other platforms build from source.
+- M5 is done: the `xldif` agent skill (`skills/xldif`, with evals on the
+  synthetic demo pair) and a release workflow that builds the Windows x64
+  archive when a `v*` tag is pushed. Windows is the only release target: the
+  tool is used beside Excel. CI still checks Linux, and other platforms build
+  from source.
 - The project review (2026-11-11) kept Rust and the own reader and put
   correctness of the comparison ahead of new features. Its first fixes
   are in; the rest, in order, is in [TODO.md](TODO.md).
@@ -63,6 +63,8 @@ Status:
   "Numbered Changes" redesign, with numbered changes, search, Korean
   warnings, and switches greyed out where they would do nothing (see
   "HTML report").
+- v0.4.1 (2026-12-21) renews two dependencies. Not released yet: the report's
+  card with the selected cell's own formula, and the audit below.
 
 ## Unattended run, 2026-12-24
 
@@ -89,18 +91,35 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   4,000,000 members is refused after 0.3 s and 106 MB instead of 5.1 s and
   1.1 GB, and 40,000 hyperlinks take 0.1 s instead of 1.4 s. 200 pairs of
   real workbooks compare as before.
+- Damaged and hostile files. A workbook that lists no sheets, or two of one
+  name, is refused. Of two names or notes where Excel allows one, the first is
+  read, and a part or a shared formula the file lacks is named, each in one
+  warning with a count. A text or list that the file holds once is held once
+  in memory too and counts for each use
+  ([limits.rs](crates/xldif/src/limits.rs)): 400 links to one address of 1 MB
+  take 15 MB instead of 2.2 GB, 40,000 number formats 0.2 s instead of 3.4 s,
+  and one text of 30,000 characters in 2,000 cells 50 MB instead of 360 MB.
+  Of 26 kinds of hostile workbook, each at two sizes, none takes more than
+  linear time or memory to compare; the report still does (item 6 below). A
+  sound workbook gains too: 120,000 formulas over sheets with Korean names
+  take 1.3 s instead of 2.4 s. Real workbooks compare as before, except that
+  sheets pair whatever the case of their names.
 
 **Next action:** the items of [TODO.md](TODO.md#audit-2026-12-24) in this
 order.
 
-1. Damaged and hostile files: 12, 13, 15, 23 to 26.
-2. Wrong or missing results: 3, 5 to 9, 17, 18, 21, 22, and what was found by
-   reading only.
-3. The shared CLI crate, with the release workflow and licence notices.
-4. The report (27, its content security policy, runs over 20,000 rows, a look
-   at the `예상` row in a browser), clean-ups, and stale documents.
-5. Weak tests, by a sample of mutations (`cargo-mutants`).
-6. The features in TODO.md that need no new Office file.
+1. Moved rows and columns, and references lost to a deletion: 21, 28 to 31.
+2. Rules and objects on the cells both workbooks have: 6 (its rules), 7, 22,
+   29, 32 to 35.
+3. What a cell and a format say: 3, 5, 6 (its formats), 8, 9, 17, 18, 36 to
+   38.
+4. The rules newer Excel keeps in the extension list
+   ([Features](TODO.md#features)).
+5. The shared CLI crate, with 39, the release workflow, and licence notices.
+6. The report: 27, 41, a bound on what it lists and writes (42), its content
+   security policy, runs over 20,000 rows; clean-ups and stale documents.
+7. Weak tests, by a sample of mutations (`cargo-mutants`).
+8. Tables, and row labels from dates ([Features](TODO.md#features)).
 
 **Assumed for the owner** (tell the next run to change any of these):
 
@@ -108,6 +127,15 @@ order.
   a commit. Alternative: a repository of its own.
 - Two members of one name make a workbook unreadable only where they differ
   and one of them is needed. Alternative: refuse every such file.
+- A workbook with two sheets of one name, or with none, is refused, since a
+  formula would not say which one it reads. Alternative: read it and warn.
+- A sheet, defined name, font, cell style, or author of more than 256
+  characters makes a workbook unreadable; Excel allows at most 255. So does a
+  number format code of more than 1,024, or a color, pattern, or size of more
+  than 64. Alternative: cut the text and warn.
+- Rules that list millions of ranges between them (2,000 rules of 2,000
+  ranges each) are refused. Alternative: a higher bound, and more memory for
+  a damaged file.
 
 **Waiting for Windows:**
 

@@ -216,8 +216,16 @@ fn name_len(s: &str) -> usize {
     if word > 0 && s[word..].starts_with('[') { word + bracketed_len(&s[word..]) } else { word }
 }
 
-/// Tokenizes a formula as stored (without the leading `=`).
+/// The longest formula read as tokens, in bytes. Excel allows 8,192
+/// characters.
+const MAX_FORMULA: usize = 1 << 16;
+
+/// Tokenizes a formula as stored (without the leading `=`). One longer than
+/// any of Excel's is one opaque text.
 pub fn tokenize(formula: &str) -> Vec<Token> {
+    if formula.len() > MAX_FORMULA {
+        return vec![Token::Text(formula.to_owned())];
+    }
     let mut out = Vec::new();
     let mut rest = formula;
     while let Some(c) = rest.chars().next() {
@@ -259,6 +267,18 @@ fn quoted(s: &str, q: char) -> (String, usize) {
         }
     }
     (content, s.len())
+}
+
+/// Writes `text` as [`quoted`] reads it.
+fn write_quoted(out: &mut String, text: &str, q: char) {
+    out.push(q);
+    for (i, part) in text.split(q).enumerate() {
+        if i > 0 {
+            out.extend([q, q]);
+        }
+        out.push_str(part);
+    }
+    out.push(q);
 }
 
 /// The length of a balanced `[...]` group at the start of `s`. Inside one,
@@ -348,7 +368,12 @@ fn write_sheet(out: &mut String, sheet: &str) {
         Some("") => true,
         names => !names.unwrap_or(sheet).split(':').any(needs_quotes),
     };
-    let _ = if bare { write!(out, "{sheet}!") } else { write!(out, "'{}'!", sheet.replace('\'', "''")) };
+    if bare {
+        out.push_str(sheet);
+    } else {
+        write_quoted(out, sheet, '\'');
+    }
+    out.push('!');
 }
 
 /// Formula text from tokens, as Excel would store it.
@@ -372,9 +397,7 @@ pub fn render(tokens: &[Token]) -> String {
                     Target::Gone => out.push_str("#REF!"),
                 }
             }
-            Token::Str(s) => {
-                let _ = write!(out, "\"{}\"", s.replace('"', "\"\""));
-            }
+            Token::Str(s) => write_quoted(&mut out, s, '"'),
             Token::Text(t) => out.push_str(t),
         }
     }
@@ -445,7 +468,8 @@ pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
         match t {
             Token::Ref(r) => {
                 if let Some(sheet) = &r.sheet {
-                    let _ = write!(out, "{:?}!", sheet.to_lowercase());
+                    write_quoted(&mut out, &sheet.to_lowercase(), '\'');
+                    out.push('!');
                 }
                 match &r.target {
                     Target::Cells { start, end } => {
@@ -459,10 +483,7 @@ pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
                     Target::Gone => out.push_str("#ref!"),
                 }
             }
-            // Debug quoting escapes quotes, so distinct literals stay distinct.
-            Token::Str(s) => {
-                let _ = write!(out, "{s:?}");
-            }
+            Token::Str(s) => write_quoted(&mut out, s, '"'),
             Token::Text(s) => out.push_str(&s.to_lowercase()),
         }
     }
@@ -894,6 +915,15 @@ mod tests {
                 assert!(start.elapsed().as_secs() < 10, "{a:?} and {b:?}: took {:?}", start.elapsed());
             }
         }
+    }
+
+    #[test]
+    fn a_formula_longer_than_any_of_excels_is_one_text() {
+        let sum = |n: usize| format!("A1{}", "+A1".repeat(n));
+        assert!(tokenize(&sum(21_000)).len() > 40_000);
+        let long = sum(22_000);
+        assert_eq!(tokenize(&long), [Token::Text(long.clone())]);
+        round_trip(&long);
     }
 
     #[test]

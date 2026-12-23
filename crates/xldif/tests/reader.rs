@@ -142,7 +142,7 @@ fn workbook_settings_names_and_visibility_are_read() {
     assert!(book.sheets.iter().all(|s| s.kind == SheetKind::Worksheet));
     assert_eq!(book.defined_names[0].scope, None);
     assert_eq!(book.defined_names[0].refers_to, "Visible!$B$2");
-    assert_eq!(book.defined_names[1].scope.as_deref(), Some("Hidden"));
+    assert_eq!(book.defined_names[1].scope, Some(1));
     assert!(book.defined_names[1].hidden);
 }
 

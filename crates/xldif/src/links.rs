@@ -20,8 +20,11 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
 use crate::diff::{Change, Kind, Location, Property, Status};
-use crate::formula::{Reference, Token};
-use crate::limits::{MAX_NAME, MAX_SHOWN, apart, cut};
+use crate::formula::{Reference, Token, render};
+use crate::limits::{MAX_NAME, MAX_SHOWN, Room, apart, cut};
+
+/// The most bytes of adjusted formulas one comparison writes.
+const ADJUSTED_ROOM: usize = 1 << 28;
 
 /// For each base link, the other workbook's link that names the same file
 /// (0-based indexes). Names compare without case, as Windows paths do. A
@@ -55,6 +58,11 @@ fn repointed(base: &[String], other: &[String], paired: &[Option<usize>]) -> Vec
     (0..base.len()).map(|i| (paired[i].is_none() && i < other.len() && !other_paired[i]).then_some(i)).collect()
 }
 
+/// A link's file as a change names it.
+fn named(target: &str) -> &str {
+    if target.is_empty() { "(no workbook file)" } else { target }
+}
+
 /// Changes to the links themselves, for the workbook-level list. A file
 /// linked on one side only is `onlyBase` or `onlyOther`; where both sides
 /// have such a link at the same position, the link was pointed at another
@@ -69,11 +77,8 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
     for &j in paired.iter().chain(&repointed).flatten() {
         other_done[j] = true;
     }
-    let shown = |target: &str| match target {
-        "" => "(no workbook file)".to_owned(),
-        _ => cut(target, MAX_SHOWN).into_owned(),
-    };
-    let loc = |target: &str| Some(Location { text: Some(shown(target)), ..Location::default() });
+    let loc =
+        |target: &str| Some(Location { text: Some(cut(named(target), MAX_SHOWN).into_owned()), ..Location::default() });
     let position = |i: Option<usize>| i.map_or_else(|| "-".to_owned(), |i| (i + 1).to_string());
     let change = |b: Option<usize>, o: Option<usize>| Change {
         id: format!("externalLink:{}:{}", position(b), position(o)),
@@ -90,8 +95,8 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
         expected: None,
         properties: match (b, o) {
             (Some(i), Some(j)) => {
-                let (base, other) = apart(shown(&base[i]), shown(&other[j]));
-                vec![Property { name: "target".to_owned(), base, other }]
+                let (base, other) = apart(named(&base[i]), named(&other[j]), MAX_SHOWN);
+                vec![Property::new("target", base, other)]
             }
             _ => Vec::new(),
         },
@@ -113,6 +118,7 @@ pub struct Naming {
     links: Vec<String>,
     /// Each renamed sheet's new name, by its old one in lower case.
     sheets: HashMap<String, String>,
+    room: Room,
 }
 
 impl Naming {
@@ -140,7 +146,8 @@ impl Naming {
                 (None, name) => name.into_owned(),
             })
             .collect();
-        Self { links, sheets: renamed.into_iter().map(|(old, new)| (old.to_lowercase(), new)).collect() }
+        let sheets = renamed.into_iter().map(|(old, new)| (old.to_lowercase(), new)).collect();
+        Self { links, sheets, room: Room::new(ADJUSTED_ROOM) }
     }
 
     /// A base formula's tokens in the other workbook's link numbering, with
@@ -161,6 +168,12 @@ impl Naming {
         replace_sheets(tokens, |sheet| self.renumbered(sheet).or_else(|| self.renamed(sheet)))
     }
 
+    /// A base formula as the other workbook should have it, for a change to
+    /// show.
+    pub fn written(&self, adjusted: &[Token]) -> String {
+        self.room.place(render(adjusted))
+    }
+
     /// `[1]Prices` as `[2]Prices`; `None` when `sheet` has no link index or
     /// the index names no link (`[0]` is the workbook itself).
     fn renumbered(&self, sheet: &str) -> Option<String> {
@@ -175,8 +188,8 @@ impl Naming {
     /// `Calc` under its new name, or a span with either end renamed
     /// (`Calc:End`); `None` when neither was, or for a sheet of another
     /// workbook, which only shares the name.
-    pub fn renamed(&self, sheet: &str) -> Option<String> {
-        if sheet.starts_with('[') {
+    fn renamed(&self, sheet: &str) -> Option<String> {
+        if self.sheets.is_empty() || sheet.starts_with('[') {
             return None;
         }
         let new = |name: &str| self.sheets.get(&name.to_lowercase());
@@ -303,6 +316,12 @@ mod tests {
         ] {
             assert_eq!(read(&map, base), other);
         }
+        // Each says the new name again, so what they may write is limited.
+        let small = Naming { room: super::Room::new(250), ..map.clone() };
+        let adjusted = small.read(&tokenize(&["Calc!B2"; 20].join("+"))).into_owned();
+        let whole = ["Model!B2"; 20].join("+");
+        assert_eq!(small.written(&adjusted), whole);
+        assert_eq!(small.written(&adjusted), format!("{}… (cut here, 179 bytes in all)", &whole[..100]));
         // Link numbers alone leave the sheets as the base names them.
         assert_eq!(render(&map.relink(&tokenize("[1]Calc!B2+Calc!B2"))), "[2]Calc!B2+Calc!B2");
     }

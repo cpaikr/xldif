@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use xldif::diff::{CompareOptions, Summary, compare};
+use xldif::diff::{Change, CompareOptions, Summary, compare};
 use xldif::model::{SheetKind, Value, Workbook};
 use xldif::{ErrorCode, Limits, read_bytes, read_bytes_with};
 use xldif_fixtures::raw::{RawBook, zip_parts};
@@ -228,9 +228,9 @@ fn the_first_of_two_names_or_notes_is_read() {
         .part("xl/worksheets/two.xml", notes_xml(&[("B2", "third"), ("C3", "last")]).as_bytes())
         .workbook_after(names);
     let book = read_bytes(book.build()).unwrap();
-    let names: Vec<(Option<&str>, &str)> =
-        book.defined_names.iter().map(|n| (n.scope.as_deref(), n.refers_to.as_str())).collect();
-    assert_eq!(names, [(None, "S!$A$1"), (Some("S"), "S!$C$1")]);
+    let names: Vec<(Option<usize>, &str)> =
+        book.defined_names.iter().map(|n| (n.scope, n.refers_to.as_str())).collect();
+    assert_eq!(names, [(None, "S!$A$1"), (Some(0), "S!$C$1")]);
     let notes: Vec<&str> = book.sheets[0].comments.iter().map(|c| c.text.as_str()).collect();
     assert_eq!(notes, ["other", "first", "last"]);
     let says = "of entries that repeat where there can be one, only the first is read: defined names (2), notes (2)";
@@ -240,10 +240,10 @@ fn the_first_of_two_names_or_notes_is_read() {
 
 type Naming<'a> = &'a dyn Fn(&str) -> RawBook;
 
-/// A name is said again in each change to what it names, so one of 200 KB
-/// used by 2,000 formulas or formats made 400 MB of changes.
+/// A name or a word of a format is said again in each change to what has it,
+/// so one of 200 KB used by 2,000 formulas or formats made 400 MB of changes.
 #[test]
-fn a_name_longer_than_any_program_writes_is_refused() {
+fn a_text_longer_than_any_program_writes_is_refused() {
     let main = xldif_fixtures::raw::MAIN_NS;
     let styles = |inside: &str| {
         let xml = format!(r#"<styleSheet xmlns="{main}">{inside}</styleSheet>"#);
@@ -252,32 +252,43 @@ fn a_name_longer_than_any_program_writes_is_refused() {
     let beside = |kind: &str, xml: &str| {
         RawBook::new().sheet("S", "").sheet_rel(kind, "beside.xml").part("xl/worksheets/beside.xml", xml.as_bytes())
     };
-    let places: [(&str, Naming<'_>); 11] = [
-        ("sheet", &|name| RawBook::new().sheet(name, "")),
-        ("defined name", &|name| {
+    let places: &[(&str, usize, Naming<'_>)] = &[
+        ("sheet", 256, &|name| RawBook::new().sheet(name, "")),
+        ("defined name", 256, &|name| {
             let names = format!(r#"<definedNames><definedName name="{name}">S!$A$1</definedName></definedNames>"#);
             RawBook::new().sheet("S", "").workbook_after(&names)
         }),
-        ("font", &|name| styles(&format!(r#"<fonts><font><name val="{name}"/></font></fonts>"#))),
-        ("colour", &|name| styles(&format!(r#"<fonts><font><color rgb="{name}"/></font></fonts>"#))),
-        ("fill", &|name| styles(&format!(r#"<fills><fill><patternFill patternType="{name}"/></fill></fills>"#))),
-        ("edge", &|name| styles(&format!(r#"<borders><border><left style="{name}"/></border></borders>"#))),
-        ("alignment", &|name| styles(&format!(r#"<cellXfs><xf><alignment vertical="{name}"/></xf></cellXfs>"#))),
-        ("number format", &|name| {
-            styles(&format!(r#"<numFmts><numFmt numFmtId="170" formatCode="{name}"/></numFmts>"#))
+        ("font", 256, &|name| styles(&format!(r#"<fonts><font><name val="{name}"/></font></fonts>"#))),
+        ("size", 64, &|size| styles(&format!(r#"<fonts><font><sz val="{size}"/></font></fonts>"#))),
+        ("underline", 64, &|word| styles(&format!(r#"<fonts><font><u val="{word}"/></font></fonts>"#))),
+        ("baseline", 64, &|word| styles(&format!(r#"<fonts><font><vertAlign val="{word}"/></font></fonts>"#))),
+        ("color", 64, &|word| styles(&format!(r#"<fonts><font><color rgb="{word}"/></font></fonts>"#))),
+        ("tint", 64, &|word| styles(&format!(r#"<fonts><font><color theme="1" tint="{word}"/></font></fonts>"#))),
+        ("fill", 64, &|word| styles(&format!(r#"<fills><fill><patternFill patternType="{word}"/></fill></fills>"#))),
+        ("edge", 64, &|word| styles(&format!(r#"<borders><border><left style="{word}"/></border></borders>"#))),
+        ("alignment", 64, &|word| styles(&format!(r#"<cellXfs><xf><alignment vertical="{word}"/></xf></cellXfs>"#))),
+        ("number format", 1_024, &|code| {
+            styles(&format!(r#"<numFmts><numFmt numFmtId="170" formatCode="{code}"/></numFmts>"#))
         }),
-        ("cell style", &|name| styles(&format!(r#"<cellStyles><cellStyle name="{name}" xfId="0"/></cellStyles>"#))),
-        ("author", &|name| {
+        ("cell style", 256, &|name| {
+            styles(&format!(r#"<cellStyles><cellStyle name="{name}" xfId="0"/></cellStyles>"#))
+        }),
+        ("row", 64, &|size| RawBook::new().sheet("S", &format!(r#"<row r="1" ht="{size}" customHeight="1"/>"#))),
+        ("column", 64, &|size| {
+            let column = format!(r#"<cols><col min="1" max="1" width="{size}" customWidth="1"/></cols>"#);
+            RawBook::new().sheet_part("S", &worksheet(&column))
+        }),
+        ("author", 256, &|name| {
             beside("comments", &format!("<comments><authors><author>{name}</author></authors></comments>"))
         }),
-        ("person", &|name| {
+        ("person", 256, &|name| {
             let people = format!(r#"<personList><person id="1" displayName="{name}"/></personList>"#);
             RawBook::new().sheet("S", "").workbook_rel("person", "people.xml").part("xl/people.xml", people.as_bytes())
         }),
     ];
-    for (what, book) in places {
-        assert!(read_bytes(book(&"가".repeat(1_024)).build()).is_ok(), "{what}");
-        assert_eq!(code(read_bytes(book(&"가".repeat(1_025)).build())), ErrorCode::InvalidArchive, "{what}");
+    for &(what, most, book) in places {
+        assert!(read_bytes(book(&"가".repeat(most)).build()).is_ok(), "{what}");
+        assert_eq!(code(read_bytes(book(&"가".repeat(most + 1)).build())), ErrorCode::InvalidArchive, "{what}");
     }
 }
 
@@ -363,10 +374,15 @@ fn each_use_of_a_shared_text_counts_toward_the_limit() {
         let limits = Limits { max_records, ..Limits::default() };
         read_bytes_with(book.to_vec(), &limits).map(|_| ()).map_err(|e| e.code)
     };
-    // The first of 100 links is free, and the others are charged 500 records
-    // each for the address. The style is described in a few letters more.
-    let long = "k".repeat(4_000);
-    for (address, style, enough) in [(&*long, "Arial", 51_000), ("a", &*long, 51_000), (&*long, &*long, 101_000)] {
+    // The first of 100 links is free, and the others are charged 750 records
+    // each for the address. The style is described in a few letters more. A
+    // place in the address that the link's own location follows is copied for
+    // each link, the first too.
+    let long = "가".repeat(2_000);
+    let place = format!("a#{long}");
+    let cases =
+        [(&*long, "Arial", 76_000), ("a", &*long, 76_000), (&*long, &*long, 150_000), (&place, "Arial", 76_500)];
+    for (address, style, enough) in cases {
         let book = sharing(100, address, style).build();
         assert_eq!(read(&book, enough), Ok(()));
         assert_eq!(read(&book, enough - 2_000), Err(ErrorCode::InvalidArchive));
@@ -417,7 +433,7 @@ fn rules_on_one_list_of_ranges_place_it_once() {
 /// change that says it says only its start.
 #[test]
 fn a_change_shows_the_start_of_a_long_text_and_that_the_rest_differs() {
-    let start = "k".repeat(4_096);
+    let start = "k".repeat(2_083);
     let read = |end: &str| {
         let address = format!("{start}{end}");
         let linked = r#"<row r="1"><c r="A1"><f>[1]S!A1</f><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/></hyperlinks>"#;
@@ -427,18 +443,106 @@ fn a_change_shows_the_start_of_a_long_text_and_that_the_rest_differs() {
     };
     let (base, other) = (read("base"), read("else"));
     let changed = compare("a", &base, "b", &other, CompareOptions::default());
-    let shown = format!("{start}… (cut here, 4100 bytes in all)");
+    let shown = format!("{start}… (cut here, 2087 bytes in all)");
     let differs = format!("{shown} (the two differ further on)");
     for (change, name) in [(&changed.sheets[0].changes[0], "rule"), (&changed.objects[0], "target")] {
         let p = &change.properties[0];
-        assert_eq!((p.name.as_str(), &p.base, &p.other), (name, &shown, &differs));
+        assert_eq!((&*p.name, &*p.base, &*p.other), (name, &*shown, &*differs));
     }
     assert_eq!(xldif::views::inspect("a", &base).0.external_links, [shown]);
     // Each formula through a link the other workbook lacks says its file.
     let unlinked = RawBook::new().sheet("S", r#"<row r="1"><c r="A1"><f>S!A1</f><v>1</v></c></row>"#);
     let changed = compare("a", &base, "b", &read_bytes(unlinked.build()).unwrap(), CompareOptions::default());
     let expected = changed.sheets[0].changes.iter().find_map(|c| c.expected.as_deref()).unwrap();
-    assert!(expected.contains(&format!("{}… (cut here", &start[..1_024])), "{expected}");
+    assert!(expected.contains(&format!("{}… (cut here", &start[..256])), "{expected}");
+}
+
+/// What a change says of a part left out is said of the text that has it.
+#[test]
+fn a_difference_past_the_cut_is_said_of_the_text_it_is_in() {
+    let long = "k".repeat(5_000);
+    let changed = |base: Vec<u8>, other: Vec<u8>| -> Vec<Change> {
+        let (base, other) = (read_bytes(base).unwrap(), read_bytes(other).unwrap());
+        let c = compare("a", &base, "b", &other, CompareOptions::default());
+        c.sheets[0].changes.iter().filter(|c| c.kind.is_object()).cloned().collect()
+    };
+    // The addresses differ further on, and the locations where all can see.
+    let link = |end: &str, location: &str| {
+        let link = format!(r#"<hyperlinks><hyperlink ref="A1" r:id="rId1" location="{location}"/></hyperlinks>"#);
+        RawBook::new().sheet_part("S", &worksheet(&link)).sheet_rel("hyperlink", &format!("{long}{end}")).build()
+    };
+    let links = changed(link("a", "one"), link("b", "two"));
+    let p = &links[0].properties[0];
+    assert!(p.base.ends_with("5001 bytes in all)#one"));
+    assert!(p.other.ends_with("5001 bytes in all) (the two differ further on)#two"));
+    // Two rules of one style whose formulas alone differ, or read the same
+    // where Excel would have adjusted one for the inserted row.
+    let rule = |rows: &[&str], formula: &str| {
+        let rows: String = (1..)
+            .zip(rows)
+            .map(|(r, name)| format!(r#"<row r="{r}"><c r="A{r}" t="inlineStr"><is><t>{name}</t></is></c></row>"#))
+            .collect();
+        let rule = format!(
+            r#"<conditionalFormatting sqref="A1"><cfRule type="expression" dxfId="0"><formula>{formula}</formula></cfRule></conditionalFormatting>"#
+        );
+        let main = xldif_fixtures::raw::MAIN_NS;
+        let styles = format!(
+            r#"<styleSheet xmlns="{main}"><dxfs><dxf><font><name val="{long}"/></font></dxf></dxfs></styleSheet>"#
+        );
+        let sheet = worksheet(&rule).replace("<sheetData/>", &format!("<sheetData>{rows}</sheetData>"));
+        RawBook::new()
+            .sheet_part("S", &sheet)
+            .workbook_rel("styles", "styles.xml")
+            .part("xl/styles.xml", styles.as_bytes())
+            .build()
+    };
+    let base = rule(&["Cash", "Debt"], "$A$2=1");
+    for (other, expected) in [
+        (rule(&["Cash", "Debt"], "$A$2=2"), None),
+        (rule(&["Cash", "Loans", "Debt"], "$A$2=1"), Some("; formula=$A$3=1")),
+    ] {
+        let rules = changed(base.clone(), other);
+        let (p, should) = (&rules[0].properties[0], rules[0].expected.as_deref());
+        assert_eq!(rules.len(), 1);
+        assert!(p.base.contains("(cut here, ") && !p.other.contains("differ further on"));
+        assert_eq!(should.is_some(), expected.is_some());
+        assert!(should.zip(expected).is_none_or(|(all, end)| all.ends_with(end)));
+    }
+}
+
+/// A 20 KB file can have one long text in 2,000 cells, and 360 MB of copies
+/// were kept to compare them.
+#[test]
+fn changed_cells_share_the_text_they_have_in_common() {
+    let book = |which: u32| {
+        let cells: String = (1..=2)
+            .map(|r| format!(r#"<row r="{r}"><c r="A{r}"><v>{r}</v></c><c r="B{r}" t="s"><v>{which}</v></c></row>"#))
+            .collect();
+        let long = "k".repeat(3_000);
+        let strings = format!("<sst><si><t>{long}</t></si><si><t>{long}l</t></si></sst>");
+        let styles = r#"<styleSheet><numFmts><numFmt numFmtId="170" formatCode="&quot;x&quot;@"/></numFmts><cellXfs><xf numFmtId="170"/></cellXfs></styleSheet>"#;
+        RawBook::new()
+            .sheet("S", &cells)
+            .workbook_rel("sharedStrings", "strings.xml")
+            .part("xl/strings.xml", strings.as_bytes())
+            .workbook_rel("styles", "styles.xml")
+            .part("xl/styles.xml", styles.as_bytes())
+            .build()
+    };
+    let (base, other) = (read_bytes(book(0)).unwrap(), read_bytes(book(1)).unwrap());
+    let c = compare("a", &base, "b", &other, CompareOptions::default());
+    let changed: Vec<_> = c.sheets[0].changes.iter().map(|c| c.base.as_ref().unwrap()).collect();
+    let texts: Vec<&Arc<str>> = changed
+        .iter()
+        .map(|l| match &l.value {
+            Some(xldif::views::JsonValue::Text(text)) => text,
+            value => panic!("{value:?}"),
+        })
+        .collect();
+    assert!(texts.len() == 2 && texts[0].len() == 3_000 && Arc::ptr_eq(texts[0], texts[1]));
+    // What a format adds to it is each cell's own, so that shows the start.
+    let shown = format!("x{}… (cut here, 3001 bytes in all)", "k".repeat(2_082));
+    assert_eq!(changed[0].display.as_ref(), Some(&shown));
 }
 
 /// Each reads as absent, which a comparison would show as deleted.

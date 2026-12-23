@@ -11,7 +11,7 @@ use std::sync::Arc;
 use dif_core::xml::{Element, Event, Parser};
 
 use crate::cellref::Range;
-use crate::limits::{Budget, short};
+use crate::limits::{Budget, MAX_NAME, MAX_WORD, short};
 use crate::model::{Comment, LineProps, RangeRule, Text};
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
@@ -31,8 +31,8 @@ pub fn parse_sqref(text: &str) -> Vec<Range> {
 
 /// A `<row>` element's record, when it sets anything a person sees.
 pub fn row_props(e: &Element, index: u32) -> Result<Option<LineProps>, Error> {
-    let size = truthy(e.attr("customHeight")).then(|| short("a row's height", e.attr("ht").unwrap_or_default()));
-    let size = size.transpose()?;
+    let size = truthy(e.attr("customHeight")).then(|| e.attr("ht").unwrap_or_default());
+    let size = size.map(|height| short("a row's height", height, MAX_WORD)).transpose()?;
     let hidden = truthy(e.attr("hidden"));
     let style = truthy(e.attr("customFormat")).then(|| e.attr("s").and_then(|s| s.parse().ok()).unwrap_or(0));
     Ok((size.is_some() || hidden || style.is_some()).then_some(LineProps { index, last: index, size, hidden, style }))
@@ -44,8 +44,8 @@ pub fn col_props(e: &Element) -> Result<Option<LineProps>, Error> {
     let first = e.attr("min").and_then(|m| m.parse().ok()).filter(|m| (1..=crate::cellref::MAX_COL).contains(m));
     let Some(index) = first else { return Ok(None) };
     let last: u32 = e.attr("max").and_then(|m| m.parse().ok()).unwrap_or(index).clamp(index, crate::cellref::MAX_COL);
-    let size = truthy(e.attr("customWidth")).then(|| short("a column's width", e.attr("width").unwrap_or_default()));
-    let size = size.transpose()?;
+    let size = truthy(e.attr("customWidth")).then(|| e.attr("width").unwrap_or_default());
+    let size = size.map(|width| short("a column's width", width, MAX_WORD)).transpose()?;
     let hidden = truthy(e.attr("hidden"));
     let style = e.attr("style").and_then(|s| s.parse().ok()).filter(|s| *s != 0);
     Ok((size.is_some() || hidden || style.is_some()).then_some(LineProps { index, last, size, hidden, style }))
@@ -155,7 +155,7 @@ pub fn legacy_comments(text: &str, part: &str, budget: &mut Budget) -> Result<Ve
             Event::Start(e) if e.name == "author" => {
                 budget.take()?;
                 let name = decode_xstring(&p.text_until_end(&[])?);
-                authors.push(short(format_args!("an author in {part}"), &name)?.into());
+                authors.push(short(format_args!("an author in {part}"), &name, MAX_NAME)?.into());
             }
             Event::Start(e) if e.name == "comment" => {
                 budget.take()?;
@@ -187,7 +187,7 @@ pub fn persons(text: &str, part: &str, budget: &mut Budget) -> Result<People, Er
             Event::Start(e) if e.name == "person" => {
                 budget.take()?;
                 if let (Some(id), Some(name)) = (e.attr("id"), e.attr("displayName")) {
-                    out.insert(id.to_owned(), short(format_args!("a displayName in {part}"), name)?.into());
+                    out.insert(id.to_owned(), short(format_args!("a displayName in {part}"), name, MAX_NAME)?.into());
                 }
             }
             Event::Eof => return Ok(out),

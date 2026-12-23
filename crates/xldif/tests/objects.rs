@@ -106,7 +106,7 @@ fn a_format_change_names_its_properties() {
     let f = of_kind(&c, Kind::Format);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].other.as_ref().unwrap().cell().as_deref(), Some("B6"));
-    assert_eq!(f[0].properties.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["font.bold"]);
+    assert_eq!(f[0].properties.iter().map(|p| &*p.name).collect::<Vec<_>>(), ["font.bold"]);
     assert_eq!(c.summary.format, 1);
 }
 
@@ -231,7 +231,7 @@ fn objects_report_what_changed() {
     let note = &of_kind(&c, Kind::Comment)[0];
     // Excel (and rust_xlsxwriter) start a note's text with its author.
     assert_eq!(
-        (note.properties[0].base.as_str(), note.properties[0].other.as_str()),
+        (&*note.properties[0].base, &*note.properties[0].other),
         (
             "Auditor:
 checked",
@@ -240,15 +240,15 @@ checked twice"
         )
     );
     assert_eq!(of_kind(&c, Kind::Validation)[0].status, Status::Changed);
-    assert_eq!(of_kind(&c, Kind::Hyperlink)[0].properties[0].other, "https://example.com/new");
+    assert_eq!(&*of_kind(&c, Kind::Hyperlink)[0].properties[0].other, "https://example.com/new");
     assert_eq!(of_kind(&c, Kind::ConditionalFormat).len(), 1);
     let rows = of_kind(&c, Kind::Row);
     assert!(rows.iter().any(|r| r.properties.iter().any(|p| p.name == "hidden")), "{rows:?}");
     let cols = of_kind(&c, Kind::Column);
     assert!(cols.iter().any(|r| r.properties.iter().any(|p| p.name == "width")), "{cols:?}");
-    assert_eq!(of_kind(&c, Kind::Sheet)[0].properties[0].other, "hidden");
+    assert_eq!(&*of_kind(&c, Kind::Sheet)[0].properties[0].other, "hidden");
     let name = &of_kind(&c, Kind::Name)[0];
-    assert_eq!(name.properties[0].other, "Notes!$A$2");
+    assert_eq!(&*name.properties[0].other, "Notes!$A$2");
 }
 
 fn pair(make: impl Fn(&mut Workbook, bool)) -> Comparison {
@@ -736,5 +736,5 @@ fn merges_and_notes_stay_on_a_row_that_was_typed_over() {
     assert_eq!(merges, [Status::OnlyBase, Status::OnlyOther]);
     let notes = of_kind(&c, Kind::Comment);
     assert_eq!((notes.len(), notes[0].status), (1, Status::Changed), "{notes:?}");
-    assert_eq!((notes[0].properties[0].base.as_str(), notes[0].properties[0].other.as_str()), ("checked", "agreed"));
+    assert_eq!((&*notes[0].properties[0].base, &*notes[0].properties[0].other), ("checked", "agreed"));
 }

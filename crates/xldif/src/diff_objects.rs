@@ -9,19 +9,46 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use dif_core::align::fnv;
+
 use crate::carry::{Carry, Ways};
 use crate::cellref::{Range, cell_name, col_name};
 use crate::diff::{Change, Kind, Location, Place, Property, Status};
-use crate::formula::{self, Token};
+use crate::formula::{self, AxisMap, Token};
 use crate::limits::{MAX_SHOWN, apart, cut};
-use crate::model::{LineProps, RangeRule, Sheet, Text, line_at};
+use crate::links::Naming;
+use crate::model::{LineProps, RangeRule, Sheet, Text, Visibility, line_at};
 use crate::styles::Styles;
 
-/// One side of a sheet pair.
-#[derive(Clone, Copy)]
-pub struct Side<'a> {
-    pub sheet: &'a Sheet,
-    pub styles: &'a Styles,
+/// What differs between the cell formats of two workbooks, worked out once for
+/// each two formats, with each text stored once: a small file can have many
+/// cells use many formats that share one long name.
+pub struct StylePairs<'a> {
+    base: &'a Styles,
+    other: &'a Styles,
+    known: HashMap<(u32, u32), Vec<Property>>,
+    texts: HashSet<Arc<str>>,
+}
+
+impl<'a> StylePairs<'a> {
+    pub fn new(base: &'a Styles, other: &'a Styles) -> Self {
+        Self { base, other, known: HashMap::new(), texts: HashSet::new() }
+    }
+
+    fn differences(&mut self, pair: (u32, u32)) -> &[Property] {
+        let mut stored = |text: String| {
+            if let Some(known) = self.texts.get(text.as_str()) {
+                return Arc::clone(known);
+            }
+            let text: Arc<str> = text.into();
+            self.texts.insert(Arc::clone(&text));
+            text
+        };
+        self.known.entry(pair).or_insert_with(|| {
+            let differences = self.base.format(pair.0).differences(&self.other.format(pair.1));
+            differences.into_iter().map(|(name, b, o)| Property::new(name, stored(b), stored(o))).collect()
+        })
+    }
 }
 
 fn change(id: String, kind: Kind, status: Status, base: Option<Location>, other: Option<Location>) -> Change {
@@ -30,10 +57,6 @@ fn change(id: String, kind: Kind, status: Status, base: Option<Location>, other:
 
 fn range_location(r: Range) -> Location {
     Location { place: Place::Ranges(vec![r]), ..Location::default() }
-}
-
-fn prop(name: &str, base: impl Into<String>, other: impl Into<String>) -> Property {
-    Property { name: name.to_owned(), base: base.into(), other: other.into() }
 }
 
 /// The style a cell shows: its own when written, else its row's (when the
@@ -51,8 +74,6 @@ fn effective_style(sheet: &Sheet, row: u32, col: u32) -> u32 {
     line_at(&sheet.layout.cols, col).and_then(|l| l.style).unwrap_or(0)
 }
 
-/// Property changes between two styles: `(property, base, other)`.
-type StyleDiff = Vec<(&'static str, String, String)>;
 /// A changed cell: other row, other column, base row, base column, and the
 /// `(base, other)` style pair.
 type FormatCell = (u32, u32, u32, u32, (u32, u32));
@@ -62,28 +83,30 @@ type FormatRun = (u32, u32, u32, u32, (u32, u32));
 
 /// Format changes on every written cell of either side, folded into
 /// rectangles that share the same property changes.
-fn format_changes(id: &str, b: Side, o: Side, Ways { to: fwd, back: inv }: &Ways) -> Vec<Change> {
-    let mut cache: HashMap<(u32, u32), StyleDiff> = HashMap::new();
-    let mut diffs = |sb: u32, so: u32| -> bool {
-        !cache.entry((sb, so)).or_insert_with(|| b.styles.format(sb).differences(&o.styles.format(so))).is_empty()
-    };
+fn format_changes(
+    id: &str,
+    b: &Sheet,
+    o: &Sheet,
+    Ways { to: fwd, back: inv }: &Ways,
+    styles: &mut StylePairs,
+) -> Vec<Change> {
     let mut cells: Vec<FormatCell> = Vec::new();
     let mut seen: HashSet<(u32, u32)> = HashSet::new();
-    for (rb, cell) in b.sheet.cells() {
+    for (rb, cell) in b.cells() {
         let (Some(ro), Some(co)) = (fwd.rows.map(rb), fwd.cols.map(cell.col)) else { continue };
         seen.insert((ro, co));
-        let key = (cell.style, effective_style(o.sheet, ro, co));
-        if diffs(key.0, key.1) {
+        let key = (cell.style, effective_style(o, ro, co));
+        if !styles.differences(key).is_empty() {
             cells.push((ro, co, rb, cell.col, key));
         }
     }
-    for (ro, cell) in o.sheet.cells() {
+    for (ro, cell) in o.cells() {
         if seen.contains(&(ro, cell.col)) {
             continue;
         }
         let (Some(rb), Some(cb)) = (inv.rows.map(ro), inv.cols.map(cell.col)) else { continue };
-        let key = (effective_style(b.sheet, rb, cb), cell.style);
-        if diffs(key.0, key.1) {
+        let key = (effective_style(b, rb, cb), cell.style);
+        if !styles.differences(key).is_empty() {
             cells.push((ro, cell.col, rb, cb, key));
         }
     }
@@ -135,7 +158,7 @@ fn format_changes(id: &str, b: Side, o: Side, Ways { to: fwd, back: inv }: &Ways
                 Some(loc(base)),
                 Some(loc(other)),
             );
-            c.properties = cache[&key].iter().map(|(n, x, y)| prop(n, x.clone(), y.clone())).collect();
+            c.properties = styles.differences(key).to_vec();
             c
         })
         .collect()
@@ -147,16 +170,12 @@ fn format_changes(id: &str, b: Side, o: Side, Ways { to: fwd, back: inv }: &Ways
 fn layout_changes(
     id: &str,
     kind: Kind,
-    b: Side,
-    o: Side,
-    fwd: &crate::formula::AxisMap,
-    inv: &crate::formula::AxisMap,
+    base: &[LineProps],
+    other: &[LineProps],
+    fwd: &AxisMap,
+    inv: &AxisMap,
+    styles: &mut StylePairs,
 ) -> Vec<Change> {
-    let (base, other) = if kind == Kind::Row {
-        (&b.sheet.layout.rows, &o.sheet.layout.rows)
-    } else {
-        (&b.sheet.layout.cols, &o.sheet.layout.cols)
-    };
     // Lines named by any record, in order; the records are disjoint, so
     // these are at most the grid's extent.
     let lines = |records: &[LineProps]| -> Vec<u32> { records.iter().flat_map(|l| l.index..=l.last).collect() };
@@ -178,7 +197,6 @@ fn layout_changes(
     pairs.sort_unstable();
     pairs.dedup();
     let size_name = if kind == Kind::Row { "height" } else { "width" };
-    let mut style_cache: HashMap<(u32, u32), Vec<Property>> = HashMap::new();
     let mut out: Vec<(u32, u32, u32, u32, Vec<Property>)> = Vec::new();
     for (no, nb) in pairs {
         let (lb, lo) = (line_at(base, nb), line_at(other, no));
@@ -188,30 +206,17 @@ fn layout_changes(
         let show = |s: &Option<String>| s.clone().unwrap_or_else(|| "default".to_owned());
         let mut properties = Vec::new();
         if size(lb) != size(lo) {
-            properties.push(prop(size_name, show(&size(lb)), show(&size(lo))));
+            properties.push(Property::new(size_name, show(&size(lb)), show(&size(lo))));
         }
         if hidden(lb) != hidden(lo) {
-            properties.push(prop(
+            properties.push(Property::new(
                 "hidden",
                 if hidden(lb) { "yes" } else { "no" },
                 if hidden(lo) { "yes" } else { "no" },
             ));
         }
-        let (sb, so) = (style(lb), style(lo));
-        properties.extend(
-            style_cache
-                .entry((sb, so))
-                .or_insert_with(|| {
-                    b.styles
-                        .format(sb)
-                        .differences(&o.styles.format(so))
-                        .into_iter()
-                        .map(|(n, x, y)| prop(&format!("style.{n}"), x, y))
-                        .collect()
-                })
-                .iter()
-                .cloned(),
-        );
+        let of_style = |p: &Property| Property { name: format!("style.{}", p.name).into(), ..p.clone() };
+        properties.extend(styles.differences((style(lb), style(lo))).iter().map(of_style));
         if properties.is_empty() {
             continue;
         }
@@ -252,10 +257,10 @@ fn layout_changes(
         .collect()
 }
 
-fn merge_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> {
-    let other: HashSet<Range> = o.sheet.merges.iter().copied().collect();
+fn merge_changes(id: &str, b: &Sheet, o: &Sheet, carry: Carry<'_>) -> Vec<Change> {
+    let other: HashSet<Range> = o.merges.iter().copied().collect();
     let mapped: Vec<(Range, Range)> =
-        b.sheet.merges.iter().filter_map(|&r| Some((r, carry.range(r, |r| other.contains(&r))?))).collect();
+        b.merges.iter().filter_map(|&r| Some((r, carry.range(r, |r| other.contains(&r))?))).collect();
     let moved: HashSet<Range> = mapped.iter().map(|p| p.1).collect();
     let mut out = Vec::new();
     for (r, m) in &mapped {
@@ -269,7 +274,7 @@ fn merge_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> {
             ));
         }
     }
-    for r in &o.sheet.merges {
+    for r in &o.merges {
         if !moved.contains(r) {
             out.push(change(
                 format!("{id}:merge:-:{}", r.name()),
@@ -283,13 +288,12 @@ fn merge_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> {
     out
 }
 
-fn comment_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> {
+fn comment_changes(id: &str, b: &Sheet, o: &Sheet, carry: Carry<'_>) -> Vec<Change> {
     let at = |row: u32, col: u32| Location { place: Place::Cell { row, col }, ..Location::default() };
-    let other: HashMap<(u32, u32), &crate::model::Comment> =
-        o.sheet.comments.iter().map(|c| ((c.row, c.col), c)).collect();
+    let other: HashMap<(u32, u32), &crate::model::Comment> = o.comments.iter().map(|c| ((c.row, c.col), c)).collect();
     let mut matched = HashSet::new();
     let mut out = Vec::new();
-    for cb in &b.sheet.comments {
+    for cb in &b.comments {
         let target = carry
             .range(Range::cell(cb.row, cb.col), |r| other.contains_key(&(r.first_row, r.first_col)))
             .map(|r| (r.first_row, r.first_col));
@@ -299,10 +303,10 @@ fn comment_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> 
                 matched.insert(t);
                 let mut properties = Vec::new();
                 if cb.text != co.text {
-                    properties.push(prop("text", cb.text.clone(), co.text.clone()));
+                    properties.push(Property::new("text", cb.text.as_str(), co.text.as_str()));
                 }
                 if cb.author != co.author {
-                    properties.push(prop("author", &*cb.author, &*co.author));
+                    properties.push(Property::new("author", Arc::clone(&cb.author), Arc::clone(&co.author)));
                 }
                 if !properties.is_empty() {
                     let mut c = change(
@@ -327,7 +331,7 @@ fn comment_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> 
             None => {}
         }
     }
-    for co in &o.sheet.comments {
+    for co in &o.comments {
         if !matched.contains(&(co.row, co.col)) {
             out.push(change(
                 format!("{id}:comment:-:{}", cell_name(co.row, co.col)),
@@ -353,11 +357,13 @@ struct Placed<'a> {
     ranges: Rc<[Range]>,
     /// The cell its formulas are written for there.
     at: (u32, u32),
-    /// Its formulas; for a base rule, as the other workbook should have them.
-    formulas: Vec<Vec<Token>>,
-    /// The formulas in position-free form: the same for two rules that ask the
-    /// same of each of their cells.
-    form: String,
+    /// Its formulas as the other workbook should have them, where that is not
+    /// as they are written.
+    adjusted: Option<Vec<String>>,
+    /// Its formulas (for a base rule, as the other workbook should have them)
+    /// hashed in position-free form: the same for two rules that ask the same
+    /// of each of their cells.
+    form: u64,
     /// The numbers its ranges and its other texts have ([`Numbers`]).
     list: usize,
     texts: [usize; 3],
@@ -365,11 +371,11 @@ struct Placed<'a> {
 
 /// What one matching pass compares: numbers and the rule's own formulas, so
 /// that a rule costs no more for ranges, a style, or an address it shares.
-type RuleKey<'a> = (Option<usize>, Option<([usize; 3], &'a str)>);
+type RuleKey = (Option<usize>, Option<([usize; 3], u64)>);
 
 impl Placed<'_> {
-    fn key(&self, ranges: bool, rule: bool) -> RuleKey<'_> {
-        (ranges.then_some(self.list), rule.then_some((self.texts, self.form.as_str())))
+    fn key(&self, ranges: bool, rule: bool) -> RuleKey {
+        (ranges.then_some(self.list), rule.then_some((self.texts, self.form)))
     }
 }
 
@@ -397,17 +403,22 @@ impl<'a> Numbers<'a> {
         rules: &'a [RangeRule],
         mut ranges: Vec<Range>,
         at: (u32, u32),
-        read: impl Fn(Vec<Token>) -> Vec<Token>,
+        naming: &Naming,
+        read: impl Fn(&[Token]) -> Vec<Token>,
     ) -> Vec<Placed<'a>> {
         ranges.sort_unstable();
         let ranges: Rc<[Range]> = ranges.into();
         let next = self.lists.len();
         let list = *self.lists.entry(Rc::clone(&ranges)).or_insert(next);
         let place = |rule: &'a RangeRule| {
-            let formulas: Vec<Vec<Token>> = rule.formulas.iter().map(|f| read(formula::tokenize(f))).collect();
-            let form = with_formulas(String::new(), formulas.iter().map(|f| formula::relative_form(f, at.0, at.1)));
+            let stored: Vec<Vec<Token>> = rule.formulas.iter().map(|f| formula::tokenize(f)).collect();
+            let should: Vec<Vec<Token>> = stored.iter().map(|f| read(f)).collect();
+            let forms = should.iter().map(|f| formula::relative_form(f, at.0, at.1));
+            let form = fnv(&[with_formulas(String::new(), forms).as_bytes()]);
+            let as_written = stored.iter().zip(&should).all(|(a, b)| formula::same(a, b));
+            let adjusted = (!as_written).then(|| should.iter().map(|f| naming.written(f)).collect());
             let texts = [0, 1, 2].map(|i| self.text(&rule.rule.0[i]));
-            Placed { rule, ranges: Rc::clone(&ranges), at, formulas, form, list, texts }
+            Placed { rule, ranges: Rc::clone(&ranges), at, adjusted, form, list, texts }
         };
         rules.iter().map(place).collect()
     }
@@ -447,7 +458,7 @@ fn carried<'a>(
     let as_written = &rules[0].ranges;
     let Some(written) = written_for(as_written) else {
         // Rules whose ranges could not be read have nowhere to go from.
-        return numbers.place(rules, Vec::new(), (1, 1), |tokens| tokens);
+        return numbers.place(rules, Vec::new(), (1, 1), carry.naming, <[Token]>::to_vec);
     };
     let ranges: Vec<Range> = as_written.iter().filter_map(|&r| carry.range(r, &has_range)).collect();
     if ranges.is_empty() {
@@ -461,8 +472,8 @@ fn carried<'a>(
     let kept = anchor(as_written.iter().filter_map(|&r| to.first_kept(r))).unwrap_or(written);
     let at = to.rows.map(kept.0).zip(to.cols.map(kept.1)).unwrap_or(kept);
     let fill = (i64::from(kept.0) - i64::from(written.0), i64::from(kept.1) - i64::from(written.1));
-    numbers.place(rules, ranges, at, |tokens| {
-        let filled = formula::shift(&carry.naming.read(&tokens), fill.0, fill.1);
+    numbers.place(rules, ranges, at, carry.naming, |tokens| {
+        let filled = formula::shift(&carry.naming.read(tokens), fill.0, fill.1);
         carry.choose(&filled, |r| has_reference(&formula::relative_form(std::slice::from_ref(r), at.0, at.1)))
     })
 }
@@ -490,13 +501,17 @@ fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], c
     for rules in sharing_ranges(other) {
         let list = &rules[0].ranges;
         ranges.extend(list.iter());
-        right.extend(numbers.place(rules, list.to_vec(), written_for(list).unwrap_or((1, 1)), |tokens| tokens));
+        let at = written_for(list).unwrap_or((1, 1));
+        right.extend(numbers.place(rules, list.to_vec(), at, carry.naming, <[Token]>::to_vec));
     }
     let references = LazyCell::new(|| -> HashSet<String> {
-        let each = right.iter().flat_map(|r| r.formulas.iter().flatten().map(|t| (t, r.at)));
-        each.filter(|(t, _)| matches!(t, Token::Ref(_)))
-            .map(|(t, at)| formula::relative_form(std::slice::from_ref(t), at.0, at.1))
-            .collect()
+        let formulas = right.iter().flat_map(|r| r.rule.formulas.iter().map(|f| (formula::tokenize(f), r.at)));
+        let mut out = HashSet::new();
+        for (tokens, at) in formulas {
+            let references = tokens.iter().filter(|t| matches!(t, Token::Ref(_)));
+            out.extend(references.map(|t| formula::relative_form(std::slice::from_ref(t), at.0, at.1)));
+        }
+        out
     });
     let left: Vec<Placed<'_>> = sharing_ranges(base)
         .flat_map(|rules| {
@@ -531,12 +546,18 @@ fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], c
             let property = match (same_ranges, same_rule) {
                 (true, true) => continue,
                 (true, false) => {
-                    let should = rule_text(&l.rule.rule, l.formulas.iter().map(|f| formula::render(f)));
-                    let (text, now) = apart(as_written(l.rule), as_written(r.rule));
-                    expected = (should != text).then_some(should);
-                    prop("rule", text, now)
+                    let (mut text, mut now) = (String::new(), String::new());
+                    for (a, b) in l.rule.rule.0.iter().zip(&r.rule.rule.0) {
+                        let (a, b) = apart(a, b, MAX_SHOWN);
+                        text += &a;
+                        now += &b;
+                    }
+                    let text = with_formulas(text, l.rule.formulas.iter().cloned());
+                    let now = with_formulas(now, r.rule.formulas.iter().cloned());
+                    expected = l.adjusted.as_ref().map(|should| rule_text(&l.rule.rule, should.iter().cloned()));
+                    Property::new("rule", text, now)
                 }
-                _ => prop("ranges", ranges_name(&l.ranges), ranges_name(&r.ranges)),
+                _ => Property::new("ranges", ranges_name(&l.ranges), ranges_name(&r.ranges)),
             };
             let mut c = change(
                 format!("{id}:{}:{}:{}", kind.as_str(), ranges_name(&l.rule.ranges), ranges_name(&r.ranges)),
@@ -572,27 +593,25 @@ fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], c
 }
 
 /// Every non-cell change of one sheet pair.
-pub fn sheet_object_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> {
+pub fn sheet_object_changes(id: &str, b: &Sheet, o: &Sheet, carry: Carry<'_>, styles: &mut StylePairs) -> Vec<Change> {
     let Ways { to, back } = carry.this;
-    let mut out = format_changes(id, b, o, carry.this);
-    out.extend(layout_changes(id, Kind::Row, b, o, &to.rows, &back.rows));
-    out.extend(layout_changes(id, Kind::Column, b, o, &to.cols, &back.cols));
+    let mut out = format_changes(id, b, o, carry.this, styles);
+    let (base, other) = (&b.layout, &o.layout);
+    out.extend(layout_changes(id, Kind::Row, &base.rows, &other.rows, &to.rows, &back.rows, styles));
+    out.extend(layout_changes(id, Kind::Column, &base.cols, &other.cols, &to.cols, &back.cols, styles));
     out.extend(merge_changes(id, b, o, carry));
     out.extend(comment_changes(id, b, o, carry));
     for (kind, base, other) in [
-        (Kind::Validation, &b.sheet.validations, &o.sheet.validations),
-        (Kind::ConditionalFormat, &b.sheet.conditional_formats, &o.sheet.conditional_formats),
-        (Kind::Hyperlink, &b.sheet.hyperlinks, &o.sheet.hyperlinks),
+        (Kind::Validation, &b.validations, &o.validations),
+        (Kind::ConditionalFormat, &b.conditional_formats, &o.conditional_formats),
+        (Kind::Hyperlink, &b.hyperlinks, &o.hyperlinks),
     ] {
         out.extend(rule_changes(id, kind, base, other, carry));
     }
-    if b.sheet.visibility != o.sheet.visibility {
+    if b.visibility != o.visibility {
         let mut c = change(format!("{id}:sheet:visibility"), Kind::Sheet, Status::Changed, None, None);
-        c.properties = vec![prop(
-            "visibility",
-            format!("{:?}", b.sheet.visibility).to_lowercase(),
-            format!("{:?}", o.sheet.visibility).to_lowercase(),
-        )];
+        let named = |v: Visibility| format!("{v:?}").to_lowercase();
+        c.properties = vec![Property::new("visibility", named(b.visibility), named(o.visibility))];
         out.push(c);
     }
     // Several objects can share a location (two rules on one range); their

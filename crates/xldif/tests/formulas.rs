@@ -745,6 +745,37 @@ fn a_defined_name_follows_a_renamed_sheets_name() {
 }
 
 #[test]
+fn a_sheets_own_name_goes_with_its_sheet() {
+    // Sheets by name and a figure they alone hold, and names by the sheet
+    // they belong to.
+    let book = |sheets: &[(&str, u32)], names: &[(Option<usize>, &str, u32)]| {
+        let cells = |n: u32| format!(r#"<row r="1"><c r="A1"><v>{n}1</v></c><c r="B1"><v>{n}2</v></c></row>"#);
+        let book = sheets.iter().fold(xldif_fixtures::raw::RawBook::new(), |b, (name, n)| b.sheet(name, &cells(*n)));
+        let own = |sheet: Option<usize>| sheet.map(|i| format!(r#" localSheetId="{i}""#)).unwrap_or_default();
+        let name = |(sheet, name, value): &(Option<usize>, &str, u32)| {
+            format!(r#"<definedName name="{name}"{}>{value}</definedName>"#, own(*sheet))
+        };
+        let names: String = names.iter().map(name).collect();
+        read_bytes(book.workbook_after(&format!("<definedNames>{names}</definedNames>")).build()).unwrap()
+    };
+    let base = book(
+        &[("Calc", 4), ("Notes", 5), ("Old", 6)],
+        &[(None, "Rate", 1), (Some(0), "Rate", 2), (Some(1), "Rate", 3), (Some(2), "Rate", 4)],
+    );
+    let other = book(
+        &[("NOTES", 5), ("Model", 4)],
+        &[(None, "Rate", 1), (Some(0), "Rate", 8), (Some(1), "RATE", 2), (Some(1), "Fee", 9)],
+    );
+    let c = compare_books(&base, &other);
+    assert_eq!((c.summary.sheets_renamed, c.summary.sheets_only_base), (2, 1));
+    let found = ["name:Notes!Rate Changed 3→8", "name:Old!Rate OnlyBase 4→", "name:Model!Fee OnlyOther →9"];
+    assert_eq!(objects(&c), found);
+    let (inspected, _) = xldif::views::inspect("other.xlsx", &other);
+    let scopes: Vec<Option<&str>> = inspected.defined_names.iter().map(|n| n.scope.as_deref()).collect();
+    assert_eq!(scopes, [None, Some("NOTES"), Some("Model"), Some("Model")]);
+}
+
+#[test]
 fn rows_of_formulas_into_a_renamed_sheet_pair() {
     use std::fmt::Write as _;
     // Rows with no labels, each two formulas into Calc, whose name and every

@@ -18,7 +18,7 @@ use dif_core::package::{Format, Package, Relationships};
 use dif_core::xml::{Element, Event, Parser};
 
 use crate::cellref::{MAX_COL, MAX_ROW, cell_name, parse_cell};
-use crate::limits::{Budget, Limits, short};
+use crate::limits::{Budget, Limits, MAX_NAME, short};
 use crate::model::{
     BookFormat, CalcMode, Calculation, Cell, Comment, DefinedName, Formula, FormulaKind, LineProps, RangeRule, Row,
     Sheet, SheetKind, Value, Visibility, Warning, Workbook,
@@ -301,7 +301,6 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
             notes.kind(DUPLICATE_ENTRY, "defined names");
             continue;
         }
-        let scope = scope.map(|i| sheets[i].name.clone());
         defined_names.push(DefinedName { name: n.name, scope, refers_to: n.refers_to, hidden: n.hidden });
     }
     Ok(Workbook {
@@ -441,7 +440,7 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
                     let (Some(name), Some(rel_id)) = (e.attr("name"), e.attr("id")) else {
                         return Err(Error::new(ErrorCode::InvalidXml, format!("{part}: a sheet lacks name or r:id")));
                     };
-                    let name = short(format_args!("a sheet name in {part}"), name)?;
+                    let name = short(format_args!("a sheet name in {part}"), name, MAX_NAME)?;
                     // A formula names a sheet without regard to case, so with
                     // two of one name nothing says which of them it reads.
                     if !sheet_names.insert(name.to_lowercase()) {
@@ -458,7 +457,8 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
                 }
                 "definedName" => {
                     budget.take()?;
-                    let name = short(format_args!("a defined name in {part}"), e.attr("name").unwrap_or_default())?;
+                    let name = e.attr("name").unwrap_or_default();
+                    let name = short(format_args!("a defined name in {part}"), name, MAX_NAME)?;
                     let local_sheet = e.attr("localSheetId").map(str::to_owned);
                     let hidden = truthy(e.attr("hidden"));
                     let refers_to = p.text_until_end(&[])?;

@@ -133,10 +133,6 @@ Numbers are never reused; a missing one has landed.
     text, `cells --limit 0` with 300,000 cells at 412 MB against 159 MB.
     Decided: serialize the result straight into the envelope, with the shared
     CLI crate below.
-40. **A formula with very many references to a renamed sheet** repeats the
-    new name in each: up to 1,024 characters for a reference of four.
-    Decided: a change shows at most 32,767 characters of a formula, and
-    folding compares forms without keeping them.
 
 ### Reproduced: the report
 
@@ -144,6 +140,12 @@ Numbers are never reused; a missing one has landed.
     are still marked depends on which file is the base. docdif sorts the
     texts first (`mark` in its `diff.rs`).
 41. The card's `예상 수식` row shows `(없음)` in the old column.
+42. **Nothing bounds what a report writes.** It lists every change, about 1 KB
+    each, and writes a text again for each cell that has it: one text of
+    30,000 characters in 2,000 cells (a file of 23 KB) gives 561 MB of HTML
+    and takes 1.4 GB. Decided: as with adjusted formulas, texts are whole
+    while there is room and then their start, and past a number of changes
+    the list says how many it leaves out. The counts stay whole.
 
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.
@@ -215,12 +217,13 @@ nothing is written yet:
 - Dev builds compile `crc32fast`, `flate2`, `sha2`, `zlib-rs`, and `zip`
   optimized, which the tests of `upgrade` need to be quick.
 
-### Not read yet
+### Weak tests
 
-For whether they would still pass with the feature broken: `compare.rs` from
-line 331, `series.rs`, and `excel_saved.rs` in `crates/xldif/tests`, and all of
-`crates/xldif-cli/tests`. A sample of mutations finds such tests faster than
-reading.
+Every test has been read for assertions that cannot fail. A sample of
+mutations (`cargo-mutants`) is still to be run, since reading does not find
+behaviour without a test. Known to have none: the failures
+`upgrade_in_progress` and `upgrade_recovery_required`. docdif's copy has them,
+and they come with the shared crate.
 
 ## Verification
 

@@ -148,10 +148,10 @@ are not changes.
   formats and validations, links to something other than a workbook,
   macros).
   "No changes" does not cover it; say what was left out.
-- `(cut here, N bytes in all)` in a rule, link, or address means that only
-  its first 4,096 characters are shown (1,024 in a formula). The whole text was
-  compared; `(the two differ further on)` says that the difference is in the
-  part left out.
+- `(cut here, N bytes in all)` in a rule, link, address, or displayed text
+  means that only its first 2,083 characters are shown (fewer of a file's name
+  in a formula). The whole text was compared; `(the two differ further on)`
+  says that the difference is in the part left out.
 - A `duplicate_entry` warning means the file holds two defined names or two
   notes where Excel allows one, and only the first was compared. A program
   other than Excel wrote or damaged it.

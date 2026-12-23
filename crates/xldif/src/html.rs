@@ -16,6 +16,7 @@ use dif_core::textdiff::{Marker, Marks};
 use crate::cellref::{Range, cell_name, col_name};
 use crate::diff::{Axis, Change, Kind, Listing, Location, SheetComparison, Status};
 use crate::formula;
+use crate::limits::Room;
 use crate::model::{Cell, Sheet, Value, Workbook};
 use crate::numfmt::Formats;
 use crate::views::JsonValue;
@@ -599,6 +600,10 @@ struct SheetData<'a> {
     cells: BTreeMap<usize, GroupCells>,
 }
 
+/// The most bytes of `expected` formulas a report writes for the cells of
+/// folded changes.
+const EXPECTED_ROOM: usize = 1 << 25;
+
 /// The cells of a folded formula change after its first. Their formulas are
 /// in the grids (`data-f`); this is the rest of what the card shows.
 #[derive(Debug, Default, PartialEq, serde::Serialize)]
@@ -621,6 +626,7 @@ fn group_cells(
     sheets: [&Sheet; 2],
     firsts: &BTreeMap<String, Marks>,
     marker: &mut Marker,
+    room: &Room,
 ) -> BTreeMap<usize, GroupCells> {
     let mut out = BTreeMap::new();
     for (i, change) in changes.iter().enumerate().filter(|(_, c)| c.kind == Kind::Formula) {
@@ -633,7 +639,7 @@ fn group_cells(
             let tokens = formula::tokenize(expected);
             let filled = |&(_, (row, col)): &(_, (u32, u32))| {
                 let (down, right) = (i64::from(row) - i64::from(first.0), i64::from(col) - i64::from(first.1));
-                formula::render(&formula::shift(&tokens, down, right))
+                room.place(formula::render(&formula::shift(&tokens, down, right)))
             };
             group.expected = rest.iter().map(filled).collect();
         }
@@ -665,7 +671,7 @@ fn shown(loc: Option<&Location>) -> Option<String> {
     let loc = loc?;
     match (&loc.formula, &loc.value) {
         (Some(formula), _) => Some(format!("={formula}")),
-        (None, Some(JsonValue::Text(text))) => Some(text.clone()),
+        (None, Some(JsonValue::Text(text))) => Some(text.to_string()),
         (None, _) => None,
     }
 }
@@ -934,6 +940,7 @@ pub fn render_html(
 
     let (fb, fo) = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
     let mut marker = Marker::default();
+    let room = Room::new(EXPECTED_ROOM);
     let mut sheet_data = Vec::with_capacity(order.len());
     for (k, &i) in order.iter().enumerate() {
         let sheet = &cmp.sheets[i];
@@ -961,7 +968,7 @@ pub fn render_html(
         };
         let marks = text_marks(&sheet.changes, &mut marker);
         let cells = match (b, o) {
-            (Some(b), Some(o)) => group_cells(&sheet.changes, [b, o], &marks, &mut marker),
+            (Some(b), Some(o)) => group_cells(&sheet.changes, [b, o], &marks, &mut marker, &room),
             _ => BTreeMap::new(),
         };
         sheet_data.push(SheetData {
@@ -1310,11 +1317,6 @@ mod tests {
 
     #[test]
     fn a_changed_property_is_marked_under_its_own_key() {
-        let property = |name: &str, base: &str, other: &str| Property {
-            name: name.to_owned(),
-            base: base.to_owned(),
-            other: other.to_owned(),
-        };
         let change = |properties: Vec<Property>| Change {
             id: String::new(),
             kind: Kind::Comment,
@@ -1329,8 +1331,8 @@ mod tests {
         let changes = [
             change(vec![]),
             change(vec![
-                property("author", "Kim", "Lee"),
-                property("text", "Agreed to the ledger at year end", "Agreed to the ledger at period end"),
+                Property::new("author", "Kim", "Lee"),
+                Property::new("text", "Agreed to the ledger at year end", "Agreed to the ledger at period end"),
             ]),
         ];
         let marks = text_marks(&changes, &mut Marker::default());

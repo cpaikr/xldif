@@ -34,16 +34,19 @@ pub use listing::{
     AlignmentBrief, Counts, Filter, Listing, MATERIALITY, Overview, SheetOverview, count_key, fair_shares,
 };
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use dif_core::align::{self, Item, fnv};
 use serde::Serialize;
 
 use crate::carry::{Carry, Ways};
 use crate::cellref::{MAX_COL, MAX_ROW, Range, cell_name, col_name};
+use crate::diff_objects::{StylePairs, sheet_object_changes};
 use crate::formula::{self, AxisMap, SheetMap};
 use crate::links::Naming;
-use crate::model::{Sheet, Warning, Workbook};
+use crate::model::{DefinedName, Sheet, Warning, Workbook};
 use crate::numfmt::Formats;
 use crate::views::{JsonValue, stale_value_warnings};
 
@@ -344,12 +347,19 @@ impl Location {
     }
 }
 
-/// One property that differs, as `base` and `other` show it.
+/// One property that differs, as `base` and `other` show it. The changes
+/// between the same two formats share these texts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Property {
-    pub name: String,
-    pub base: String,
-    pub other: String,
+    pub name: Cow<'static, str>,
+    pub base: Arc<str>,
+    pub other: Arc<str>,
+}
+
+impl Property {
+    pub fn new(name: &'static str, base: impl Into<Arc<str>>, other: impl Into<Arc<str>>) -> Self {
+        Self { name: name.into(), base: base.into(), other: other.into() }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -589,6 +599,7 @@ pub fn compare(
     let mut paired_other = vec![false; other.sheets.len()];
     let mut in_order = aligned.iter().peekable();
     let shared = Shared { options, formats, date_offsets };
+    let mut styles = StylePairs::new(&base.styles, &other.styles);
     for (bi, b) in base.sheets.iter().enumerate() {
         let id = format!("s{}", sheets.len());
         let Some((_, oi, renamed, gb, go, al)) = in_order.next_if(|a| a.0 == bi) else {
@@ -601,11 +612,7 @@ pub fn compare(
         let (mut changes, n_adjusted, n_computed) = sheet_changes(&id, gb, go, al, carry, &shared);
         adjusted += n_adjusted;
         computed += n_computed;
-        let (bs, os) = (
-            crate::diff_objects::Side { sheet: b, styles: &base.styles },
-            crate::diff_objects::Side { sheet: o, styles: &other.styles },
-        );
-        changes.extend(crate::diff_objects::sheet_object_changes(&id, bs, os, carry));
+        changes.extend(sheet_object_changes(&id, b, o, carry, &mut styles));
         changes.sort_by_key(order_key);
         if al.fell_back {
             pair_warnings.push(Warning {
@@ -638,7 +645,7 @@ pub fn compare(
             sheets.push(lone_sheet(id, Status::OnlyOther, &o.name));
         }
     }
-    let mut objects = workbook_objects(base, other, &ways, &naming);
+    let mut objects = workbook_objects(base, other, &pairs, &ways, &naming);
     objects.extend(crate::links::changes(&base.external_links, &other.external_links));
     let mut summary = summarize(&sheets);
     summary.formulas_adjusted = adjusted;
@@ -658,7 +665,13 @@ pub fn compare(
 
 /// Defined names (compared by name and scope, their references carried
 /// through the alignments like formulas) and the theme.
-fn workbook_objects(base: &Workbook, other: &Workbook, sheets: &HashMap<String, Ways>, naming: &Naming) -> Vec<Change> {
+fn workbook_objects(
+    base: &Workbook,
+    other: &Workbook,
+    pairs: &[(usize, usize, bool)],
+    sheets: &HashMap<String, Ways>,
+    naming: &Naming,
+) -> Vec<Change> {
     let blank = || Change {
         id: String::new(),
         kind: Kind::Name,
@@ -670,63 +683,49 @@ fn workbook_objects(base: &Workbook, other: &Workbook, sheets: &HashMap<String, 
         expected: None,
         properties: Vec::new(),
     };
-    let scope_key = |scope: &Option<String>, renames: bool| -> String {
-        let scope = scope.as_deref().unwrap_or_default();
-        let renamed = if renames { naming.renamed(scope) } else { None };
-        renamed.as_deref().unwrap_or(scope).to_lowercase()
+    let id = |book: &Workbook, n: &DefinedName| match n.scope {
+        Some(scope) => format!("name:{}!{}", book.sheets[scope].name, n.name),
+        None => format!("name:{}", n.name),
     };
-    let key = |n: &crate::model::DefinedName, renames: bool| (n.name.to_lowercase(), scope_key(&n.scope, renames));
-    let label = |n: &crate::model::DefinedName| match &n.scope {
-        Some(scope) => format!("{scope}!{}", n.name),
-        None => n.name.clone(),
+    // Both sides' names by the scope they have in the other workbook.
+    let key = |n: &DefinedName| (n.name.to_lowercase(), n.scope);
+    let other_names: HashMap<(String, Option<usize>), &DefinedName> =
+        other.defined_names.iter().map(|n| (key(n), n)).collect();
+    let paired: HashMap<usize, usize> = pairs.iter().map(|&(bi, oi, _)| (bi, oi)).collect();
+    let counterpart = |n: &DefinedName| {
+        // A name goes with the sheet it belongs to.
+        let scope = n.scope.map(|sheet| paired.get(&sheet).copied());
+        if scope == Some(None) { None } else { other_names.get_key_value(&(n.name.to_lowercase(), scope.flatten())) }
     };
-    let other_names: HashMap<(String, String), &crate::model::DefinedName> =
-        other.defined_names.iter().map(|n| (key(n, false), n)).collect();
     // A name's references all say their sheet.
     let nowhere = || SheetMap { rows: AxisMap::identity(MAX_ROW), cols: AxisMap::identity(MAX_COL) };
     let carry = Carry { this: &Ways { to: nowhere(), back: nowhere() }, sheets, naming };
     let mut out = Vec::new();
     let mut matched = HashSet::new();
+    let loc = |d: &DefinedName| Some(Location { text: Some(d.refers_to.clone()), ..Location::default() });
     for n in &base.defined_names {
-        let k = key(n, true);
-        let loc = |d: &crate::model::DefinedName| Location { text: Some(d.refers_to.clone()), ..Location::default() };
-        match other_names.get(&k) {
-            Some(o) => {
-                matched.insert(k.clone());
+        match counterpart(n) {
+            Some((k, o)) => {
+                matched.insert(k);
                 let (stored, to) = (formula::tokenize(&n.refers_to), formula::tokenize(&o.refers_to));
                 let moved = carry.follow(&naming.read(&stored), &to);
                 if !formula::same(&moved, &to) {
                     out.push(Change {
-                        id: format!("name:{}", label(n)),
-                        base: Some(loc(n)),
-                        other: Some(loc(o)),
-                        expected: (!formula::same(&moved, &stored)).then(|| formula::render(&moved)),
-                        properties: vec![Property {
-                            name: "refersTo".into(),
-                            base: n.refers_to.clone(),
-                            other: o.refers_to.clone(),
-                        }],
+                        id: id(base, n),
+                        base: loc(n),
+                        other: loc(o),
+                        expected: (!formula::same(&moved, &stored)).then(|| naming.written(&moved)),
+                        properties: vec![Property::new("refersTo", n.refers_to.as_str(), o.refers_to.as_str())],
                         ..blank()
                     });
                 }
             }
-            None => out.push(Change {
-                id: format!("name:{}", label(n)),
-                status: Status::OnlyBase,
-                base: Some(loc(n)),
-                ..blank()
-            }),
+            None => out.push(Change { id: id(base, n), status: Status::OnlyBase, base: loc(n), ..blank() }),
         }
     }
     for o in &other.defined_names {
-        if !matched.contains(&key(o, false)) {
-            let loc = Location { text: Some(o.refers_to.clone()), ..Location::default() };
-            out.push(Change {
-                id: format!("name:{}", label(o)),
-                status: Status::OnlyOther,
-                other: Some(loc),
-                ..blank()
-            });
+        if !matched.contains(&key(o)) {
+            out.push(Change { id: id(other, o), status: Status::OnlyOther, other: loc(o), ..blank() });
         }
     }
     // A theme added, removed, or with a different color scheme.

@@ -192,17 +192,12 @@ fn many_sheets_pair_without_a_look_at_each_pair() {
 
 #[test]
 fn renamed_sheets_are_looked_for_within_a_bound() {
-    // `n` sheets of three values under other names. They are the same on
-    // both sides, but for `edited`: then one value in three is another.
-    let book = |n: usize, side: usize, edited: bool| {
-        let rows = |i: usize| {
-            let last = if edited { side } else { 0 };
-            format!(
-                r#"<row r="1"><c r="A1"><v>{i}</v></c><c r="B1"><v>-1</v></c><c r="C1"><v>-{}</v></c></row>"#,
-                last + 2
-            )
-        };
-        let mut book = read_bytes(xldif_fixtures::raw::RawBook::new().sheet("S", &rows(0)).build()).unwrap();
+    // `n` sheets of so many `values` under other names. They are the same on
+    // both sides, but for `edited`: then the last value is another.
+    let book = |n: usize, side: usize, values: usize, edited: bool| {
+        let last = if edited { side + 2 } else { 2 };
+        let row = format!("<row>{}<c><v>-{last}</v></c></row>", "<c><v>-1</v></c>".repeat(values - 1));
+        let mut book = read_bytes(xldif_fixtures::raw::RawBook::new().sheet("S", &row).build()).unwrap();
         let sheet = book.sheets.remove(0);
         book.sheets = (0..n)
             .map(|i| {
@@ -214,15 +209,20 @@ fn renamed_sheets_are_looked_for_within_a_bound() {
             .collect();
         book
     };
-    let run = |n: usize, edited: bool| {
-        let c = compare("a", &book(n, 0, edited), "b", &book(n, 1, edited), CompareOptions::default());
+    let run = |n: usize, values: [usize; 2], edited: bool| {
+        let (base, other) = (book(n, 0, values[0], edited), book(n, 1, values[1], edited));
+        let c = compare("a", &base, "b", &other, CompareOptions::default());
         let too_many = c.pair_warnings.iter().filter(|w| w.code == "alignment_fallback").count();
         (c.summary.sheets_renamed, c.summary.sheets_only_base, c.summary.sheets_only_other, too_many)
     };
     // Sheets with the same values pair however many there are.
-    assert_eq!(run(2_500, false), (2_500, 0, 0, 0));
-    assert_eq!(run(200, true), (200, 0, 0, 0));
-    assert_eq!(run(2_500, true), (0, 2_500, 2_500, 1));
+    assert_eq!(run(2_500, [3, 3], false), (2_500, 0, 0, 0));
+    assert_eq!(run(200, [3, 3], true), (200, 0, 0, 0));
+    // Too many to compare each with each, for their number or their values.
+    assert_eq!(run(2_500, [3, 3], true), (0, 2_500, 2_500, 1));
+    assert_eq!(run(2_000, [101, 101], true), (0, 2_000, 2_000, 1));
+    // No two of these are alike enough whatever they hold.
+    assert_eq!(run(2_000, [101, 50], true), (0, 2_000, 2_000, 0));
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! Read views over a [`Workbook`]: serializable results the CLI prints.
 
+use std::sync::Arc;
+
 use serde::Serialize;
 
 use crate::cellref::{Range, cell_name};
@@ -36,10 +38,20 @@ pub struct Inspection {
     pub date1904: bool,
     pub calculation: Calculation,
     pub sheets: Vec<SheetSummary>,
-    pub defined_names: Vec<DefinedName>,
+    pub defined_names: Vec<NameSummary>,
     /// The file each external link names, in the order formulas number
     /// them: `[1]` is the first. Empty for a link that names no workbook.
     pub external_links: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NameSummary {
+    pub name: String,
+    /// The sheet a local name belongs to; `None` for workbook scope.
+    pub scope: Option<String>,
+    pub refers_to: String,
+    pub hidden: bool,
 }
 
 fn summarize(index: usize, sheet: &Sheet) -> SheetSummary {
@@ -75,13 +87,19 @@ pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
     let sheets: Vec<SheetSummary> = book.sheets.iter().enumerate().map(|(i, s)| summarize(i, s)).collect();
     let mut warnings = book.warnings.clone();
     warnings.extend(stale_value_warnings(book));
+    let name_summary = |n: &DefinedName| NameSummary {
+        name: n.name.clone(),
+        scope: n.scope.map(|sheet| book.sheets[sheet].name.clone()),
+        refers_to: n.refers_to.clone(),
+        hidden: n.hidden,
+    };
     let inspection = Inspection {
         file: file.to_owned(),
         format: book.format,
         date1904: book.date1904,
         calculation: book.calculation,
         sheets,
-        defined_names: book.defined_names.clone(),
+        defined_names: book.defined_names.iter().map(name_summary).collect(),
         external_links: book.external_links.iter().map(|target| cut(target, MAX_SHOWN).into_owned()).collect(),
     };
     (inspection, warnings)
@@ -121,7 +139,8 @@ pub fn stale_value_warnings(book: &Workbook) -> Vec<Warning> {
 #[serde(untagged)]
 pub enum JsonValue {
     Number(f64),
-    Text(String),
+    /// Shared with the cell, as many cells may have one text.
+    Text(Arc<str>),
     Bool(bool),
 }
 
@@ -131,8 +150,8 @@ pub fn json_value(v: &Value) -> Option<JsonValue> {
     match v {
         Value::Empty => None,
         Value::Number(n) => Some(JsonValue::Number(*n)),
-        Value::Text(t) => Some(JsonValue::Text(t.to_string())),
-        Value::Error(t) => Some(JsonValue::Text(t.clone())),
+        Value::Text(t) => Some(JsonValue::Text(Arc::clone(t))),
+        Value::Error(t) => Some(JsonValue::Text(t.as_str().into())),
         Value::Bool(b) => Some(JsonValue::Bool(*b)),
     }
 }

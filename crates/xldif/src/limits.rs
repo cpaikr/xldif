@@ -2,6 +2,7 @@
 //! names may be, and how often it may use one long text again.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::fmt;
 use std::sync::Arc;
 
@@ -57,49 +58,107 @@ impl Budget {
     }
 
     /// One more use of a text that is stored once. Each use after the first
-    /// is charged for what a change may write out of it ([`cut`]), a record
-    /// for eight bytes: all 65,530 links a sheet can have may go to one
-    /// address as long as Excel takes.
+    /// is charged for what a change may write out of it ([`cut`]; a character
+    /// takes up to four bytes), a record for eight bytes: all 65,530 links a
+    /// sheet can have may go to one address as long as Excel takes.
     pub fn share(&mut self, text: &Arc<str>) -> Result<Arc<str>, Error> {
         if Arc::strong_count(text) > 1 {
-            self.take_n(text.len().min(MAX_SHOWN) / 8)?;
+            self.take_n(text.len().min(4 * MAX_SHOWN) / 8)?;
         }
         Ok(Arc::clone(text))
     }
 }
 
-/// The most a change shows of a text that others may share, in characters.
-/// Excel takes an address of up to 2,083.
-pub const MAX_SHOWN: usize = 4_096;
-
-/// What stands where a text is cut.
-const CUT: &str = "… (cut here, ";
+/// The most a change shows of a text that others may share, in characters:
+/// the longest address Excel takes.
+pub const MAX_SHOWN: usize = 2_083;
 
 /// A text as a change shows it: whole, or its start and how long it is.
 pub fn cut(text: &str, most: usize) -> Cow<'_, str> {
     match text.char_indices().nth(most) {
         None => Cow::Borrowed(text),
-        Some((end, _)) => Cow::Owned(format!("{}{CUT}{} bytes in all)", &text[..end], text.len())),
+        Some((end, _)) => Cow::Owned(format!("{}… (cut here, {} bytes in all)", &text[..end], text.len())),
     }
 }
 
-/// Two texts that differ, as a change shows them beside each other. Where
-/// both are cut before they part, the second says that they do.
-pub fn apart(base: String, other: String) -> (String, String) {
-    let unseen = base == other && base.contains(CUT);
-    (base, if unseen { other + " (the two differ further on)" } else { other })
+/// Two texts cut alike, as a change shows them beside each other. Where both
+/// are cut before they part, the second says that they do.
+pub fn apart<'a>(base: &'a str, other: &'a str, most: usize) -> (Cow<'a, str>, Cow<'a, str>) {
+    let (a, mut b) = (cut(base, most), cut(other, most));
+    if a == b && base != other {
+        b.to_mut().push_str(" (the two differ further on)");
+    }
+    (a, b)
+}
+
+/// The most characters shown of a formula that is written out: as many as a
+/// cell can hold.
+const MAX_WRITTEN: usize = 32_767;
+
+/// Room for the formulas written out for each of many cells or rules. A file
+/// stores a sheet's name once, and a formula of a few bytes says it any number
+/// of times.
+#[derive(Debug, Clone)]
+pub struct Room(Cell<usize>);
+
+impl Room {
+    pub const fn new(bytes: usize) -> Self {
+        Self(Cell::new(bytes))
+    }
+
+    /// The text while there is room for it, no longer than a cell's, and then
+    /// only its first hundred characters.
+    pub fn place(&self, text: String) -> String {
+        let start = match cut(&text, MAX_WRITTEN) {
+            Cow::Borrowed(_) => None,
+            Cow::Owned(start) => Some(start),
+        };
+        let text = start.unwrap_or(text);
+        let Some(left) = self.0.get().checked_sub(text.len()) else { return cut(&text, 100).into_owned() };
+        self.0.set(left);
+        text
+    }
 }
 
 /// The longest name read, in characters. Excel allows a sheet or a font 31,
-/// and a number format, a defined name, or a cell style 255.
-pub const MAX_NAME: usize = 1_024;
+/// and a defined name or a cell style 255.
+pub const MAX_NAME: usize = 256;
 
-/// A name, or a refusal when it is longer than any program writes. Many
-/// cells may use one name, and each change to one of them says it again.
-pub fn short(what: impl fmt::Display, name: &str) -> Result<String, Error> {
-    if name.len() > MAX_NAME && name.chars().nth(MAX_NAME).is_some() {
-        let long = format!("{what} is longer than {MAX_NAME} characters");
-        return Err(Error::new(ErrorCode::InvalidArchive, long).with_hint("Excel writes none longer than 255"));
+/// The longest number format code read, in characters. Excel allows 255 as
+/// typed, and the file may spell the same code longer: in English, and with a
+/// backslash before each plain character.
+pub const MAX_CODE: usize = 1_024;
+
+/// The longest word of a format read, in characters: a pattern, a color, or a
+/// size as written.
+pub const MAX_WORD: usize = 64;
+
+/// A text of at most `most` characters, or a refusal: many cells may use one
+/// name or format, and each change to one of them says it again.
+pub fn short(what: impl fmt::Display, text: &str, most: usize) -> Result<String, Error> {
+    if text.len() > most && text.chars().nth(most).is_some() {
+        let long = format!("{what} is longer than {most} characters");
+        return Err(Error::new(ErrorCode::InvalidArchive, long).with_hint("Excel writes none so long"));
     }
-    Ok(name.to_owned())
+    Ok(text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Room;
+
+    #[test]
+    fn a_text_is_placed_whole_until_the_room_is_used() {
+        let room = Room::new(500);
+        let text = |n: usize| "k".repeat(n);
+        assert_eq!(room.place(text(300)), text(300));
+        // The next does not fit, and leaves what room there is to the others.
+        assert_eq!(room.place(text(300)), format!("{}… (cut here, 300 bytes in all)", text(100)));
+        assert_eq!(room.place(text(200)), text(200));
+        assert_eq!(room.place(text(101)), format!("{}… (cut here, 101 bytes in all)", text(100)));
+        assert_eq!(room.place(text(100)), text(100));
+        // However much room there is, one text takes no more than a cell's.
+        let shown = Room::new(1 << 20).place(text(40_000));
+        assert_eq!(shown, format!("{}… (cut here, 40000 bytes in all)", text(32_767)));
+    }
 }

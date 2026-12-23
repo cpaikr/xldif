@@ -101,15 +101,22 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   ([package.rs](crates/dif-core/src/package.rs),
   [xml.rs](crates/dif-core/src/xml.rs), [reader.rs](crates/xldif/src/reader.rs)).
   Hostile input fails with `invalid_archive` instead of exhausting memory or
-  the stack. So does a name longer than 1,024 characters (`short` in
-  [limits.rs](crates/xldif/src/limits.rs)): each change to what a sheet, font,
-  number format, style, or author names says the name again. What may be long
-  in a sound file, or is a list, is stored once for all that use it: a link's
-  address, a conditional format's style, a rule's ranges, an author. Each use
-  after the first counts toward the records for what a change to it writes,
-  and rules are matched by a number for each such text or list, not by what
-  it says. A change shows at most 4,096 characters of an address or a style,
-  how long the whole is, and whether what is left out differs too. In the
+  the stack. So does a name longer than 256 characters, a number format code
+  longer than 1,024, or a word of a format (a pattern, a color, a size)
+  longer than 64 (`short` in [limits.rs](crates/xldif/src/limits.rs)): each
+  change to a cell or sheet that uses it says it again. What may be long in a
+  sound file, or is a list, is stored once for all that use it: a cell's
+  text, a link's address, a conditional format's style, a rule's ranges, an
+  author. Each use after the first counts toward the records for what a
+  change to it writes, and rules are matched by a number for each such text
+  or list, not by what it says. How two formats differ is worked out once for
+  each pair of formats. A change shows at most 2,083 characters of an
+  address, a style, or a cell's displayed text, how long the whole is, and
+  whether what is left out differs too. An adjusted formula can say a long
+  sheet or file name thousands of times (`Room`): 32,767 characters of each
+  are shown until those of one comparison fill 256 MB, or those a report
+  writes for folded cells 32 MB, and then 100. A formula of more than 64 KB,
+  where Excel allows 8,192 characters, is compared as it is written. In the
   report, a sheet's object changes together mark at most as many cells as a
   grid may have (250,000), the narrowest first; the others are listed under
   the grids. Alignment work is capped per gap; a gap beyond the cap, with

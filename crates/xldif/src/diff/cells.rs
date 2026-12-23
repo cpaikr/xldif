@@ -3,12 +3,15 @@
 
 use std::collections::HashMap;
 
+use dif_core::align::fnv;
+
 use super::axis::Aligned;
 use super::grid::{Grid, numeric_text, value_bytes};
 use super::{Change, CompareOptions, Kind, Location, Place, Status};
 use crate::carry::Carry;
 use crate::cellref::{Range, cell_name, col_name};
-use crate::formula;
+use crate::formula::{self, Token};
+use crate::limits::{MAX_SHOWN, cut};
 use crate::model::{Formula, FormulaKind, Value, Workbook};
 use crate::numfmt::Formats;
 use crate::views::json_value;
@@ -33,7 +36,7 @@ pub(super) enum FormulaDiff {
         expected: Option<String>,
         /// The adjusted base formula as it reads in the other cell,
         /// position-free; part of what folding compares.
-        moved: Option<Vec<formula::Token>>,
+        moved: Option<Vec<Token>>,
         base: Option<String>,
         other: Option<String>,
     },
@@ -66,7 +69,7 @@ pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: C
                     FormulaDiff::Adjusted
                 }
             } else {
-                let expected = (!formula::same(&moved, &stored)).then(|| formula::render(&moved));
+                let expected = (!formula::same(&moved, &stored)).then(|| carry.naming.written(&moved));
                 FormulaDiff::Changed { expected, moved: Some(moved), base: text(Some(fb)), other: text(Some(fo)) }
             }
         }
@@ -88,8 +91,9 @@ pub(super) struct FormulaEdit {
     pub(super) base: Option<String>,
     pub(super) other: Option<String>,
     pub(super) expected: Option<String>,
-    /// `(base form, other form, expected form)` relative to each cell.
-    pub(super) shape: (String, String, String),
+    /// The base, the other, and the adjusted base formula, each hashed in the
+    /// form it has relative to its cell; an absent one as the empty form.
+    pub(super) shape: [u64; 3],
 }
 
 /// What every sheet pair's comparison reads besides its own grids and
@@ -174,10 +178,10 @@ pub(super) fn sheet_changes(
                 FormulaDiff::Same => {}
                 FormulaDiff::Adjusted => adjusted += 1,
                 FormulaDiff::Changed { expected, moved, base, other } => {
-                    let form = |f: &Option<String>, r: u32, c: u32| {
-                        f.as_deref().map(|f| formula::relative_form(&formula::tokenize(f), r, c)).unwrap_or_default()
+                    let form = |tokens: Option<&[Token]>, r: u32, c: u32| {
+                        fnv(&[tokens.map(|t| formula::relative_form(t, r, c)).unwrap_or_default().as_bytes()])
                     };
-                    let moved_form = moved.as_deref().map(|m| formula::relative_form(m, ro, co)).unwrap_or_default();
+                    let [from, to] = [&base, &other].map(|f| f.as_deref().map(formula::tokenize));
                     edits.push(FormulaEdit {
                         rb,
                         cb,
@@ -190,7 +194,11 @@ pub(super) fn sheet_changes(
                             (_, None) => Status::OnlyBase,
                             _ => Status::Changed,
                         },
-                        shape: (form(&base, rb, cb), form(&other, ro, co), moved_form),
+                        shape: [
+                            form(from.as_deref(), rb, cb),
+                            form(to.as_deref(), ro, co),
+                            form(moved.as_deref(), ro, co),
+                        ],
                         base,
                         other,
                         expected,
@@ -327,7 +335,7 @@ pub(super) fn cell_location((row, col): (u32, u32), v: &Value, style: u32, forma
         place: Place::Cell { row, col },
         kind,
         value: json_value(v),
-        display: formats.display(style, v),
+        display: formats.display(style, v).map(|shown| cut(&shown, MAX_SHOWN).into_owned()),
         date: formats.iso_date(style, v),
         ..Location::default()
     }

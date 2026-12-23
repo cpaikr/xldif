@@ -229,12 +229,12 @@ impl Sheet {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DefinedName {
     pub name: String,
-    /// The sheet a local name belongs to; `None` for workbook scope.
-    pub scope: Option<String>,
+    /// The sheet a local name belongs to, by its place in
+    /// [`Workbook::sheets`]; `None` for workbook scope.
+    pub scope: Option<usize>,
     pub refers_to: String,
     pub hidden: bool,
 }

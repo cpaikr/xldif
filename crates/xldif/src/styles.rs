@@ -21,7 +21,7 @@ use std::sync::Arc;
 use dif_core::xml::{Element, Event, Parser};
 
 use crate::Error;
-use crate::limits::{Budget, short};
+use crate::limits::{Budget, MAX_CODE, MAX_NAME, MAX_WORD, short};
 
 /// A color as the file names it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -54,19 +54,20 @@ impl fmt::Display for Color {
     }
 }
 
-/// A text attribute as [`short`] allows it, empty when absent: a format gives
-/// it to every cell that has the format.
-fn text(e: &Element, name: &str) -> Result<String, Error> {
-    short(format_args!("the {name} of <{}>", e.name), e.attr(name).unwrap_or_default())
+/// A text attribute of at most `most` characters ([`short`]), empty when
+/// absent: a format gives it to every cell that has the format.
+fn text(e: &Element, name: &str, most: usize) -> Result<String, Error> {
+    short(format_args!("the {name} of <{}>", e.name), e.attr(name).unwrap_or_default(), most)
 }
 
 fn color(e: &Element) -> Result<Color, Error> {
     let color = if e.attr("auto").is_some_and(|v| v == "1" || v == "true") {
         Color::Auto
     } else if e.attr("rgb").is_some() {
-        Color::Rgb(text(e, "rgb")?.to_ascii_uppercase())
+        Color::Rgb(text(e, "rgb", MAX_WORD)?.to_ascii_uppercase())
     } else if let Some(index) = e.attr("theme").and_then(|t| t.parse().ok()) {
-        let tint = Some(text(e, "tint")?).filter(|t| t.parse::<f64>().is_ok_and(|v| v != 0.0)).unwrap_or_default();
+        let tint =
+            Some(text(e, "tint", MAX_WORD)?).filter(|t| t.parse::<f64>().is_ok_and(|v| v != 0.0)).unwrap_or_default();
         Color::Theme { index, tint }
     } else if let Some(i) = e.attr("indexed").and_then(|t| t.parse().ok()) {
         Color::Indexed(i)
@@ -373,14 +374,14 @@ fn read_font(p: &mut Parser<'_>) -> Result<Font, Error> {
                 depth += 1;
                 let val = e.attr("val");
                 match e.name.as_str() {
-                    "name" | "rFont" => font.name = text(&e, "val")?,
-                    "sz" => font.size = text(&e, "val")?,
+                    "name" | "rFont" => font.name = text(&e, "val", MAX_NAME)?,
+                    "sz" => font.size = text(&e, "val", MAX_WORD)?,
                     "b" => font.bold = val.is_none_or(|v| v != "0" && v != "false"),
                     "i" => font.italic = val.is_none_or(|v| v != "0" && v != "false"),
                     "strike" => font.strike = val.is_none_or(|v| v != "0" && v != "false"),
                     "u" if val.is_none() => "single".clone_into(&mut font.underline),
-                    "u" => font.underline = text(&e, "val")?,
-                    "vertAlign" => font.vert_align = text(&e, "val")?,
+                    "u" => font.underline = text(&e, "val", MAX_WORD)?,
+                    "vertAlign" => font.vert_align = text(&e, "val", MAX_WORD)?,
                     "color" => font.color = color(&e)?,
                     _ => {}
                 }
@@ -407,12 +408,12 @@ fn read_fill(p: &mut Parser<'_>) -> Result<Fill, Error> {
             Event::Start(e) => {
                 depth += 1;
                 match e.name.as_str() {
-                    "patternFill" => fill.pattern = text(&e, "patternType")?,
+                    "patternFill" => fill.pattern = text(&e, "patternType", MAX_WORD)?,
                     "fgColor" => fill.fg = color(&e)?,
                     "bgColor" => fill.bg = color(&e)?,
                     // Gradient fills are rare; they compare by their type only.
                     "gradientFill" if e.attr("type").is_none() => "gradient:linear".clone_into(&mut fill.pattern),
-                    "gradientFill" => fill.pattern = format!("gradient:{}", text(&e, "type")?),
+                    "gradientFill" => fill.pattern = format!("gradient:{}", text(&e, "type", MAX_WORD)?),
                     _ => {}
                 }
             }
@@ -441,7 +442,7 @@ fn read_border(e: &Element, p: &mut Parser<'_>) -> Result<Border, Error> {
                 depth += 1;
                 match e.name.as_str() {
                     "left" | "start" | "right" | "end" | "top" | "bottom" | "diagonal" if depth == 2 => {
-                        let style = text(&e, "style")?;
+                        let style = text(&e, "style", MAX_WORD)?;
                         let slot = edge_slot(&mut border, &e.name);
                         slot.style = if style == "none" { String::new() } else { style };
                         edge = Some(e.name.clone());
@@ -505,8 +506,8 @@ fn read_xf(e: &Element, p: &mut Parser<'_>, nested: bool) -> Result<Xf, Error> {
                 match c.name.as_str() {
                     "alignment" => {
                         xf.alignment = Alignment {
-                            horizontal: text(&c, "horizontal")?,
-                            vertical: text(&c, "vertical")?,
+                            horizontal: text(&c, "horizontal", MAX_WORD)?,
+                            vertical: text(&c, "vertical", MAX_WORD)?,
                             wrap: truthy(c.attr("wrapText")),
                             indent: c.attr("indent").and_then(|v| v.parse().ok()).unwrap_or(0),
                             rotation: c.attr("textRotation").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -543,7 +544,7 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                 "numFmt" => {
                     budget.take()?;
                     if let Some(id) = e.attr("numFmtId").and_then(|v| v.parse().ok()) {
-                        let code = text(&e, "formatCode")?;
+                        let code = text(&e, "formatCode", MAX_CODE)?;
                         styles.num_fmts.entry(id).or_insert(code);
                     }
                 }
@@ -581,7 +582,7 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                             .attr("builtinId")
                             .and_then(|id| id.parse().ok())
                             .and_then(|id| builtin_style_name(id, e.attr("iLevel")));
-                        let name = known.map_or_else(|| text(&e, "name"), Ok)?;
+                        let name = known.map_or_else(|| text(&e, "name", MAX_NAME), Ok)?;
                         styles.style_names.entry(xf).or_insert(name);
                     }
                 }

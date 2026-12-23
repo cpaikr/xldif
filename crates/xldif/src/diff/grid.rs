@@ -49,12 +49,17 @@ pub(super) fn value_bytes(v: &Value, tolerance: f64) -> Option<Vec<u8>> {
     })
 }
 
+/// The most characters of a label that rows and columns align by. Each row
+/// keeps its own, whichever text it shares with others.
+const MAX_LABEL: usize = 400;
+
 /// A label made comparable: whitespace removed (Korean statements space out
 /// characters, as in "자 산 총 계"), case folded, and a leading outline
 /// marker dropped ("Ⅰ.", "(1)", "1.", "가."), since renumbering a section
 /// does not make its rows different rows.
 pub fn label_key(text: &str) -> Option<String> {
-    let compact: String = text.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
+    let compact = text.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).take(MAX_LABEL);
+    let compact: String = compact.collect();
     let key = strip_outline_marker(&compact);
     let key = if key.is_empty() { compact.as_str() } else { key };
     (!key.is_empty()).then(|| key.to_owned())
@@ -366,6 +371,8 @@ mod tests {
             assert_eq!(label_key(text).as_deref(), Some(key), "{text}");
         }
         assert_eq!(label_key("   "), None);
+        // The rest of a long text is told apart by the row's values.
+        assert_eq!(label_key(&"가 나".repeat(10_000)), Some("가나".repeat(200)));
     }
 
     #[test]
