@@ -13,9 +13,11 @@
 //! 1. **Anchors.** Items whose whole content (label and tokens) occurs
 //!    exactly once on each side of a region are candidates to pair, and so
 //!    are items whose label does; the longest run of candidates in order
-//!    anchors, so one line that moved cannot split the rest. Equal items at
-//!    a region's two ends pair as well. Each anchor splits its region and
-//!    the parts are searched again.
+//!    anchors, so one line that moved cannot split the rest. Of several as
+//!    long, one that most often keeps its distance does: the item between
+//!    two that swapped places stayed. Equal items at a region's two ends
+//!    pair as well. Each anchor splits its region and the parts are searched
+//!    again.
 //! 2. **Gaps.** Between anchors a weighted longest-common-subsequence picks
 //!    the pairs.
 //!
@@ -489,26 +491,55 @@ fn first_choices(
         .collect()
 }
 
-/// Positions of one longest strictly increasing subsequence of `seq`.
+/// Positions of one longest strictly increasing subsequence of `seq`. Of
+/// several as long, one that most often keeps its distance: where two items
+/// swap places around a third, the third is the one that stayed.
+///
+/// The distance is from an item's position to the rank of its value. An item
+/// keeps it when it is as far from its place as the item before it in the
+/// subsequence, and a first or last one when it is in its place.
 pub fn longest_increasing(seq: &[usize]) -> Vec<usize> {
-    let mut tails: Vec<usize> = Vec::new();
-    let mut prev = vec![usize::MAX; seq.len()];
-    for (i, &x) in seq.iter().enumerate() {
-        let pos = tails.partition_point(|&t| seq[t] < x);
-        if pos > 0 {
-            prev[i] = tails[pos - 1];
+    let mut values = seq.to_vec();
+    values.sort_unstable();
+    values.dedup();
+    let n = seq.len();
+    // Item `i` is `seq[i - 1]`, item 0 stands before them all, and item
+    // `n + 1` after. For each, the best subsequence that ends there: its
+    // length, how often it keeps its distance, and the item before.
+    let mut best = vec![(0, 0)];
+    let mut before = vec![0];
+    // The last item at each distance: it follows every earlier one there.
+    let mut along = vec![0; n + values.len() + 1];
+    // A Fenwick tree over the ranks: the best item among those each node covers.
+    let mut tree = vec![0; values.len() + 2];
+    for i in 1..=n + 1 {
+        let rank = 1 + seq.get(i - 1).map_or(values.len(), |x| values.partition_point(|v| v < x));
+        let distance = rank + n - i;
+        let mut last = along[distance];
+        let mut run = (best[last].0, best[last].1 + usize::from(last > 0 || rank == i));
+        let mut node = rank - 1;
+        while node > 0 {
+            if best[tree[node]] > run {
+                (last, run) = (tree[node], best[tree[node]]);
+            }
+            node &= node - 1;
         }
-        if pos == tails.len() {
-            tails.push(i);
-        } else {
-            tails[pos] = i;
+        best.push((run.0 + 1, run.1));
+        before.push(last);
+        along[distance] = i;
+        node = rank;
+        while node < tree.len() {
+            if best[tree[node]] <= best[i] {
+                tree[node] = i;
+            }
+            node += node & node.wrapping_neg();
         }
     }
-    let mut keep = Vec::with_capacity(tails.len());
-    let mut at = tails.last().copied();
-    while let Some(i) = at {
-        keep.push(i);
-        at = (prev[i] != usize::MAX).then_some(prev[i]);
+    let mut keep = Vec::with_capacity(best[n + 1].0 - 1);
+    let mut at = before[n + 1];
+    while at > 0 {
+        keep.push(at - 1);
+        at = before[at];
     }
     keep.reverse();
     keep
@@ -752,7 +783,7 @@ fn find_moves(base: &[Item], other: &[Item], keys: &Keys, pairs: &[(usize, usize
 
 #[cfg(test)]
 mod tests {
-    use super::{Alignment, Item, MAX_GAP_TOKEN_WORK, Options, align, full_search, similarity};
+    use super::{Alignment, Item, MAX_GAP_TOKEN_WORK, Options, align, full_search, longest_increasing, similarity};
 
     fn item(key: Option<&str>, tokens: &[u64]) -> Item {
         let mut tokens = tokens.to_vec();
@@ -1010,6 +1041,43 @@ mod tests {
         let al = align(&a, &b, ROWS);
         assert_eq!(al.pairs, [(0, 0), (2, 1), (3, 2)]);
         assert_eq!(al.moves, [(1, 3)]);
+    }
+
+    #[test]
+    fn the_item_between_two_that_swap_places_stays() {
+        let a = rows(&["cash", "receivables", "inventory", "land", "loans", "total"]);
+        let mut b = a.clone();
+        b.swap(1, 3);
+        assert_eq!(align(&a, &b, ROWS).moves, [(1, 3), (3, 1)]);
+        // Another item that moved past all three does not change that.
+        b.rotate_left(1);
+        assert_eq!(align(&a, &b, ROWS).moves, [(0, 5), (1, 2), (3, 0)]);
+    }
+
+    #[test]
+    fn no_longer_run_and_none_as_long_that_keeps_its_distance_more_often() {
+        fn orders(n: usize) -> Vec<Vec<usize>> {
+            let with = |order: Vec<usize>| (0..n).map(move |at| [&order[..at], &[n - 1], &order[at..]].concat());
+            if n == 0 { vec![Vec::new()] } else { orders(n - 1).into_iter().flat_map(with).collect() }
+        }
+        for seq in (0..=6).flat_map(orders) {
+            let worth = |keep: &[usize]| {
+                let distances = keep.iter().map(|&i| seq[i].wrapping_sub(i));
+                let all: Vec<usize> = std::iter::once(0).chain(distances).chain([0]).collect();
+                (keep.len(), all.windows(2).filter(|w| w[0] == w[1]).count())
+            };
+            let in_order = |keep: &[usize]| keep.windows(2).all(|w| w[0] < w[1] && seq[w[0]] < seq[w[1]]);
+            let best = (0..1 << seq.len())
+                .map(|set: usize| (0..seq.len()).filter(|i| set >> i & 1 == 1).collect::<Vec<_>>())
+                .filter(|keep| in_order(keep))
+                .map(|keep| worth(&keep))
+                .max();
+            let found = longest_increasing(&seq);
+            assert!(in_order(&found), "{seq:?}: {found:?}");
+            assert_eq!(Some(worth(&found)), best, "{seq:?}: {found:?}");
+            // Only the order of the values counts, not how far apart they are.
+            assert_eq!(longest_increasing(&seq.iter().map(|v| 3 * v * v + 1).collect::<Vec<_>>()), found);
+        }
     }
 
     #[test]

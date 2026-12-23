@@ -140,6 +140,22 @@ fn a_column_that_moved_with_a_figure_changed_keeps_the_rows_paired() {
 }
 
 #[test]
+fn what_lies_between_two_that_swap_places_has_not_moved() {
+    let rows: Grid = &[BS[0], BS[1], BS[4], BS[3], BS[2], BS[5]];
+    let c = content(&[("BS", BS)], &[("BS", rows)]);
+    assert_eq!(brief(sheet(&c, "BS")), ["row Moved 5→3", "row Moved 3→5"]);
+    let base: Grid = &[&["", "2025", "2024", "2023"], &["Cash", "100", "90", "80"], &["Loans", "200", "180", "160"]];
+    let other: Grid = &[&["", "2023", "2024", "2025"], &["Cash", "80", "90", "100"], &["Loans", "160", "180", "200"]];
+    let c = content(&[("S", base)], &[("S", other)]);
+    assert_eq!(brief(sheet(&c, "S")), ["column Moved D→B", "column Moved B→D"]);
+    let tax: Grid = &[&["due", "7"], &["paid", "6"]];
+    let c = content(&[("BS", BS), ("Loans", base), ("Tax", tax)], &[("Tax", tax), ("Loans", base), ("BS", BS)]);
+    let mut moved: Vec<&str> = c.sheets.iter().filter(|s| s.moved).filter_map(|s| s.base.as_deref()).collect();
+    moved.sort_unstable();
+    assert_eq!(moved, ["BS", "Tax"]);
+}
+
+#[test]
 fn blank_spacer_rows_are_not_changes() {
     let other: Grid = &[BS[0], &[], BS[1], &[], BS[2], BS[3], BS[4], &[], &[], BS[5]];
     let c = content(&[("BS", BS)], &[("BS", other)]);
