@@ -177,6 +177,40 @@ fn the_report_hides_formatting_until_asked() {
     assert!(html.contains("<a href=\"#\" class=\"changed\" data-t=\"2\" title=\"BS\"><span class=\"no\">1</span><span class=\"t\">BS</span>"));
 }
 
+/// Any number of rules can cover one table, and a cell lists every change that
+/// marks it.
+#[test]
+fn many_rules_on_one_table_mark_a_bounded_number_of_cells() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let each = |n: u32, f: &dyn Fn(u32) -> String| (1..=n).map(f).collect::<Vec<_>>().concat();
+    let rows = each(100, &|r| format!(r#"<row r="{r}">{}</row>"#, "<c><v>1</v></c>".repeat(100)));
+    let book = |limit: u32, link: &str| {
+        let rules = each(30, &|i| {
+            let least = i * 100 + limit;
+            format!(r#"<dataValidation type="whole" sqref="A1:CV100"><formula1>{least}</formula1></dataValidation>"#)
+        });
+        let sheet = format!(
+            r#"<worksheet xmlns="{main}"><sheetData>{rows}</sheetData><dataValidations>{rules}</dataValidations><hyperlinks><hyperlink ref="A1" location="S!{link}"/></hyperlinks></worksheet>"#
+        );
+        read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("S", &sheet).build()).unwrap()
+    };
+    let (b, o) = (book(0, "B1"), book(1, "B2"));
+    let c = compare("base.xlsx", &b, "other.xlsx", &o, CompareOptions::default());
+    let changes = &c.sheets[0].changes;
+    assert_eq!((changes.len(), changes[30].kind), (31, Kind::Hyperlink));
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], false);
+    let marks: Vec<Vec<&str>> = html
+        .split("<td ")
+        .filter_map(|td| Some(td.split_once('>')?.0.split_once("data-c=\"")?.1.split_once('"')?.0.split(' ').collect()))
+        .collect();
+    // Twelve rules mark 10,000 cells in each grid. The link in A1 is the
+    // last change, and marks its cell all the same.
+    let marked: usize = marks.iter().map(Vec::len).sum();
+    assert_eq!(marked, 12 * 20_000 + 2);
+    assert_eq!(marks.iter().filter(|ids| ids.contains(&"30")).count(), 2);
+    assert!(!marks[0].contains(&"12"), "{:?}", marks[0]);
+}
+
 #[test]
 fn objects_report_what_changed() {
     let all = Variant {

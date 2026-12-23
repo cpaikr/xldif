@@ -8,12 +8,12 @@
 //! it adds no comparison logic of its own. It only reorders: sheets read in
 //! the later workbook's order (see [`reading_order`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use dif_core::textdiff::{Marker, Marks};
 
-use crate::cellref::{cell_name, col_name};
+use crate::cellref::{Range, cell_name, col_name};
 use crate::diff::{Axis, Change, Kind, Listing, Location, SheetComparison, Status};
 use crate::formula;
 use crate::model::{Cell, Sheet, Value, Workbook};
@@ -111,25 +111,44 @@ fn slots(axis: &Axis) -> Vec<Slot> {
     out
 }
 
-/// Every cell a change touches on one side, up to a bound; a larger object
-/// marks no cells and is listed under the grids instead.
-fn touched(loc: Option<&crate::diff::Location>) -> Vec<(u32, u32)> {
+/// How many cells a change marks on one side: all it touches, or none when it
+/// is too large, and then it is listed under the grids instead.
+fn marked_size(loc: Option<&Location>) -> usize {
     const MAX_MARKED: usize = 10_000;
-    let ranges = loc.map(crate::diff::Location::ranges).unwrap_or_default();
-    let area: usize =
-        ranges.iter().map(|r| (r.last_row - r.first_row + 1) as usize * (r.last_col - r.first_col + 1) as usize).sum();
-    if area > MAX_MARKED {
-        return Vec::new();
-    }
+    let size = |r: Range| (r.last_row - r.first_row + 1) as usize * (r.last_col - r.first_col + 1) as usize;
+    let all = loc.map(|loc| loc.ranges().into_iter().map(size).sum()).unwrap_or_default();
+    if all > MAX_MARKED { 0 } else { all }
+}
+
+/// The cells a change marks on one side.
+fn touched(loc: Option<&Location>) -> Vec<(u32, u32)> {
+    let ranges = loc.filter(|loc| marked_size(Some(loc)) > 0).map(Location::ranges).unwrap_or_default();
     ranges
         .iter()
         .flat_map(|r| (r.first_row..=r.last_row).flat_map(move |row| (r.first_col..=r.last_col).map(move |c| (row, c))))
         .collect()
 }
 
+/// The changes that mark no cells for want of room. A cell has one value,
+/// formula, and format, but any number of objects may cover it, so a sheet's
+/// objects together mark no more cells than a grid may have. The widest go
+/// first, so a note keeps its mark beside many wide rules.
+fn unmarked(changes: &[Change]) -> HashSet<usize> {
+    let size = |c: &Change| marked_size(c.base.as_ref()) + marked_size(c.other.as_ref());
+    let objects = changes.iter().enumerate().filter(|(_, c)| kind_class(c.kind) == "o");
+    let mut objects: Vec<(usize, usize)> = objects.map(|(i, c)| (size(c), i)).collect();
+    objects.sort_unstable();
+    let mut total = 0;
+    let past = |(size, i)| {
+        total += size;
+        (total > MAX_GRID_CELLS).then_some(i)
+    };
+    objects.into_iter().filter_map(past).collect()
+}
+
 /// The row (or column) numbers a row or column change covers on one side.
-fn lines(loc: Option<&crate::diff::Location>) -> Vec<u32> {
-    loc.and_then(crate::diff::Location::lines).map(|(a, b)| (a..=b).take(20_000).collect()).unwrap_or_default()
+fn lines(loc: Option<&Location>) -> Vec<u32> {
+    loc.and_then(Location::lines).map(|(a, b)| (a..=b).take(20_000).collect()).unwrap_or_default()
 }
 
 fn kind_class(k: Kind) -> &'static str {
@@ -237,6 +256,7 @@ fn render_sheet(
     // Which change ids touch a cell in each row, by side: a row's review
     // mark takes its colour from them.
     let mut in_row: [HashMap<u32, Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
+    let unmarked = unmarked(&s.changes);
     for (i, c) in s.changes.iter().enumerate() {
         for (side, loc) in [(0, c.base.as_ref()), (1, c.other.as_ref())] {
             match c.kind {
@@ -250,6 +270,7 @@ fn render_sheet(
                         on_col[side].entry(n).or_default().push(i);
                     }
                 }
+                _ if unmarked.contains(&i) => {}
                 _ => {
                     for p in touched(loc) {
                         on_cell[side].entry(p).or_default().push(i);
@@ -264,13 +285,13 @@ fn render_sheet(
     let filters: Vec<u8> = s.changes.iter().map(filter_of).collect();
     let rows_changed = |view: u8| -> Vec<bool> {
         let counts = |ids: &Vec<usize>| ids.iter().any(|&i| shows(filters[i], view));
-        let marked_rows: [std::collections::HashSet<u32>; 2] =
+        let marked_rows: [HashSet<u32>; 2] =
             [0, 1].map(|side| on_cell[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| k.0).collect());
-        let on_row: [std::collections::HashSet<u32>; 2] =
+        let on_row: [HashSet<u32>; 2] =
             [0, 1].map(|side| on_row[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| *k).collect());
         // Content in an inserted, deleted, or moved column is a change for
         // every row that has some.
-        let changed_cols: [std::collections::HashSet<u32>; 2] = [0, 1].map(|side| {
+        let changed_cols: [HashSet<u32>; 2] = [0, 1].map(|side| {
             cols.iter()
                 .filter(|c| c.status != Status::Same)
                 .filter_map(|c| if side == 0 { c.base } else { c.other })

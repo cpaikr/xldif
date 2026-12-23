@@ -109,7 +109,10 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   after the first counts toward the records for what a change to it writes,
   and rules are matched by a number for each such text or list, not by what
   it says. A change shows at most 4,096 characters of an address or a style,
-  how long the whole is, and whether what is left out differs too. Alignment work is capped per gap; a gap beyond the cap, with
+  how long the whole is, and whether what is left out differs too. In the
+  report, a sheet's object changes together mark at most as many cells as a
+  grid may have (250,000), the narrowest first; the others are listed under
+  the grids. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
   diagonal, or paired by position, each with an `alignment_fallback`
   warning: the best alignment may have been missed. The same goes for sheets
