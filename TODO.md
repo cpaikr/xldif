@@ -74,17 +74,6 @@ Numbers are never reused; a missing one has landed.
     and when any row is, for a whole column (`B1<>B1048576`: Excel wraps
     round). Reading the rule at another of its cells would settle both.
 
-### Reproduced: quadratic time or memory
-
-15. One `<conditionalFormatting>` with n rules on n ranges: 2,000 of each take
-    2.7 s and 395 MB, four times as much per doubling. The record budget
-    charges the sum, not the product. Decided: place each shared list of
-    ranges once and match rules by its number.
-25. A link's address and a comment's author are copied into every link and
-    comment: 400 links to one address of 1 MB, a 3 KB file, take 397 MB.
-    Decided: share them (`Arc<str>`), and count comments, persons, and
-    threads in the record budget (1,000,000 comments in 46 KB take 140 MB).
-
 ### Reproduced: the report
 
 27. Once a report has spent its budget for marking changed words, which texts

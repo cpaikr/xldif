@@ -6,13 +6,13 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
-use dif_core::package::Relationships;
 use dif_core::xml::{Element, Event, Parser};
 
 use crate::cellref::Range;
-use crate::limits::short;
-use crate::model::{Comment, LineProps, RangeRule};
+use crate::limits::{Budget, short};
+use crate::model::{Comment, LineProps, RangeRule, Text};
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
@@ -72,7 +72,7 @@ pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Err
     }
     // Every attribute but the ranges (type, operator, messages, drop-down…),
     // in a fixed order, then the formulas.
-    let rule = e.describe_attrs(&["sqref", "uid"]).join("; ");
+    let rule = Text([e.describe_attrs(&["sqref", "uid"]).join("; ").into(), Arc::default(), Arc::default()]);
     let formulas = formulas.into_iter().map(|(_, text)| text).collect();
     Ok(RangeRule { ranges: parse_sqref(e.attr("sqref").unwrap_or_default()).into(), rule, formulas })
 }
@@ -83,23 +83,38 @@ pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Err
 /// differential format, not its index, which renumbers whenever a rule is
 /// added elsewhere), and its children: formulas, color scales, data bars,
 /// and icon sets with their thresholds and colors.
+///
+/// The rules share one list of ranges, but a change to any of them writes the
+/// list out several times. So each rule after the first is charged for the
+/// whole list, eight records a range.
 pub fn conditional_formatting(
     e: &Element,
     p: &mut Parser<'_>,
     styles: &crate::styles::Styles,
+    budget: &mut Budget,
 ) -> Result<Vec<RangeRule>, Error> {
-    let ranges: std::sync::Arc<[Range]> = parse_sqref(e.attr("sqref").unwrap_or_default()).into();
+    let ranges: Arc<[Range]> = parse_sqref(e.attr("sqref").unwrap_or_default()).into();
     let mut rules = Vec::new();
     let mut depth = 1;
     while depth > 0 {
         match p.next()? {
             Event::Start(c) if c.name == "cfRule" => {
+                budget.take_n(1 + ranges.len() * if rules.is_empty() { 1 } else { 8 })?;
                 let mut attrs = c.describe_attrs(&["priority", "dxfId"]);
+                let mut style = Arc::default();
                 if let Some(dxf) = c.attr("dxfId").and_then(|d| d.parse::<usize>().ok()) {
-                    attrs.push(format!("style={}", styles.dxf(dxf)));
+                    attrs.push("style=".to_owned());
+                    style = match styles.dxfs.get(dxf) {
+                        Some(dxf) => budget.share(dxf)?,
+                        None => format!("missing dxf {dxf}").into(),
+                    };
                 }
                 attrs.sort();
-                let mut rule = attrs.join("; ");
+                // The style stands after its name, so the text is in three
+                // pieces: up to there, the style, and the rest.
+                let named = attrs.iter().position(|a| a == "style=").map_or(attrs.len(), |i| i + 1);
+                let after = attrs.split_off(named);
+                let mut rest: String = after.iter().flat_map(|a| ["; ", a.as_str()]).collect();
                 // Formulas apart; every other child (color scales, data bars,
                 // icon sets, extensions) described as written.
                 let mut formulas = Vec::new();
@@ -109,15 +124,16 @@ pub fn conditional_formatting(
                         Event::Start(child) if child.name == "formula" => formulas.push(p.text_until_end(&[])?),
                         Event::Start(child) => {
                             let attrs = child.describe_attrs(&[]).join(",");
-                            let rest = p.describe_rest()?;
-                            let _ = write!(rule, "; {}({attrs}){{{rest}}}", child.name);
+                            let inside = p.describe_rest()?;
+                            let _ = write!(rest, "; {}({attrs}){{{inside}}}", child.name);
                         }
                         Event::End(_) => inner -= 1,
                         Event::Text(_) => {}
                         Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, "a rule is not closed")),
                     }
                 }
-                rules.push(RangeRule { ranges: ranges.clone(), rule, formulas });
+                let rule = Text([attrs.join("; ").into(), style, rest.into()]);
+                rules.push(RangeRule { ranges: Arc::clone(&ranges), rule, formulas });
             }
             Event::Start(_) => depth += 1,
             Event::End(_) => depth -= 1,
@@ -129,26 +145,28 @@ pub fn conditional_formatting(
 }
 
 /// Legacy notes (`commentsN.xml`).
-pub fn legacy_comments(text: &str, part: &str) -> Result<Vec<Comment>, Error> {
+pub fn legacy_comments(text: &str, part: &str, budget: &mut Budget) -> Result<Vec<Comment>, Error> {
     let mut p = Parser::new(text, part);
     p.root(&["comments"])?;
-    let mut authors = Vec::new();
+    let mut authors: Vec<Arc<str>> = Vec::new();
     let mut out = Vec::new();
     loop {
         match p.next()? {
             Event::Start(e) if e.name == "author" => {
+                budget.take()?;
                 let name = decode_xstring(&p.text_until_end(&[])?);
-                authors.push(short(format_args!("an author in {part}"), &name)?);
+                authors.push(short(format_args!("an author in {part}"), &name)?.into());
             }
             Event::Start(e) if e.name == "comment" => {
+                budget.take()?;
                 let Some((row, col)) = e.attr("ref").and_then(crate::cellref::parse_cell) else {
                     p.skip_element()?;
                     continue;
                 };
-                let author =
-                    e.attr("authorId").and_then(|a| a.parse::<usize>().ok()).and_then(|a| authors.get(a)).cloned();
+                let author = e.attr("authorId").and_then(|a| a.parse::<usize>().ok()).and_then(|a| authors.get(a));
+                let author = author.map_or_else(|| Ok(Arc::default()), |a| budget.share(a))?;
                 let text = decode_xstring(&p.text_of("t", PHONETIC)?);
-                out.push(Comment { row, col, author: author.unwrap_or_default(), text });
+                out.push(Comment { row, col, author, text });
             }
             Event::Eof => return Ok(out),
             _ => {}
@@ -156,16 +174,20 @@ pub fn legacy_comments(text: &str, part: &str) -> Result<Vec<Comment>, Error> {
     }
 }
 
+/// The people a workbook's threads name by id.
+pub type People = HashMap<String, Arc<str>>;
+
 /// People named by threaded comments (`persons.xml`): id → display name.
-pub fn persons(text: &str, part: &str) -> Result<HashMap<String, String>, Error> {
+pub fn persons(text: &str, part: &str, budget: &mut Budget) -> Result<People, Error> {
     let mut p = Parser::new(text, part);
     p.root(&["personList"])?;
     let mut out = HashMap::new();
     loop {
         match p.next()? {
             Event::Start(e) if e.name == "person" => {
+                budget.take()?;
                 if let (Some(id), Some(name)) = (e.attr("id"), e.attr("displayName")) {
-                    out.insert(id.to_owned(), short(format_args!("a displayName in {part}"), name)?);
+                    out.insert(id.to_owned(), short(format_args!("a displayName in {part}"), name)?.into());
                 }
             }
             Event::Eof => return Ok(out),
@@ -180,19 +202,22 @@ pub fn persons(text: &str, part: &str) -> Result<HashMap<String, String>, Error>
 pub fn threaded_comments(
     text: &str,
     part: &str,
-    people: &HashMap<String, String>,
+    people: &People,
     threads: &mut BTreeMap<(u32, u32), Comment>,
+    budget: &mut Budget,
 ) -> Result<(), Error> {
     let mut p = Parser::new(text, part);
     p.root(&["ThreadedComments"])?;
     loop {
         match p.next()? {
             Event::Start(e) if e.name == "threadedComment" => {
+                budget.take()?;
                 let Some((row, col)) = e.attr("ref").and_then(crate::cellref::parse_cell) else {
                     p.skip_element()?;
                     continue;
                 };
-                let author = e.attr("personId").and_then(|id| people.get(id)).cloned().unwrap_or_default();
+                let author = e.attr("personId").and_then(|id| people.get(id));
+                let author = author.map_or_else(|| Ok(Arc::default()), |a| budget.share(a))?;
                 let line = format!("{author}: {}", decode_xstring(&p.text_of("text", &[])?));
                 match threads.entry((row, col)) {
                     Entry::Vacant(entry) => _ = entry.insert(Comment { row, col, author, text: line }),
@@ -208,15 +233,24 @@ pub fn threaded_comments(
     }
 }
 
-/// A hyperlink's target: its external address through the sheet's
-/// relationships, or `#location` inside the workbook.
-pub fn hyperlink_target(e: &Element, rels: &Relationships) -> String {
-    let external = e.attr("id").and_then(|id| rels.get(id)).map(|r| r.target.clone());
-    let location = e.attr("location").map(|l| format!("#{l}"));
-    match (external, location) {
-        (Some(t), Some(l)) => format!("{t}{l}"),
-        (Some(t), None) => t,
-        (None, Some(l)) => l,
-        (None, None) => String::new(),
+/// An external address as links share it: up to its first `#`, and from
+/// there. Excel splits an address so, and keeps the second part as the
+/// link's location; other programs leave the address whole.
+pub fn address(target: &str) -> [Arc<str>; 2] {
+    let (page, place) = target.split_at(target.find('#').unwrap_or(target.len()));
+    [page.into(), place.into()]
+}
+
+/// What a `<hyperlink>` points to: its external address, if any, and the
+/// `location` it names inside a workbook.
+pub fn hyperlink(e: &Element, address: Option<&[Arc<str>; 2]>, budget: &mut Budget) -> Result<Text, Error> {
+    let mut pieces = <[Arc<str>; 3]>::default();
+    if let Some([page, place]) = address {
+        pieces[0] = budget.share(page)?;
+        pieces[1] = budget.share(place)?;
     }
+    if let Some(location) = e.attr("location") {
+        pieces[if pieces[1].is_empty() { 1 } else { 2 }] = format!("#{location}").into();
+    }
+    Ok(Text(pieces))
 }

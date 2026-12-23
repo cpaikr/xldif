@@ -233,6 +233,8 @@ fn the_first_of_two_names_or_notes_is_read() {
     assert_eq!(against_itself(&book), xldif::diff::Summary::default());
 }
 
+type Naming<'a> = &'a dyn Fn(&str) -> RawBook;
+
 /// A name is said again in each change to what it names, so one of 200 KB
 /// used by 2,000 formulas or formats made 400 MB of changes.
 #[test]
@@ -245,7 +247,6 @@ fn a_name_longer_than_any_program_writes_is_refused() {
     let beside = |kind: &str, xml: &str| {
         RawBook::new().sheet("S", "").sheet_rel(kind, "beside.xml").part("xl/worksheets/beside.xml", xml.as_bytes())
     };
-    type Naming<'a> = &'a dyn Fn(&str) -> RawBook;
     let places: [(&str, Naming<'_>); 11] = [
         ("sheet", &|name| RawBook::new().sheet(name, "")),
         ("defined name", &|name| {
@@ -273,6 +274,133 @@ fn a_name_longer_than_any_program_writes_is_refused() {
         assert!(read_bytes(book(&"가".repeat(1_024)).build()).is_ok(), "{what}");
         assert_eq!(code(read_bytes(book(&"가".repeat(1_025)).build())), ErrorCode::InvalidArchive, "{what}");
     }
+}
+
+fn worksheet(inside: &str) -> String {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    format!(r#"<worksheet xmlns="{main}" xmlns:r="{rel}"><sheetData/>{inside}</worksheet>"#)
+}
+
+/// `n` links to one `address`, and `n` conditional formats of one `style`.
+fn sharing(n: u32, address: &str, style: &str) -> RawBook {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let each = |f: &dyn Fn(u32) -> String| -> String { (1..=n).map(f).collect() };
+    let rules = each(&|r| {
+        format!(
+            r#"<conditionalFormatting sqref="B{r}"><cfRule type="cellIs" dxfId="0" operator="equal"><formula>{r}</formula></cfRule></conditionalFormatting>"#
+        )
+    });
+    let links = each(&|r| format!(r#"<hyperlink ref="A{r}" r:id="rId1" location="S!C{r}"/>"#));
+    let styles = format!(
+        r#"<styleSheet xmlns="{main}"><dxfs><dxf><font><name val="{style}"/></font></dxf></dxfs></styleSheet>"#
+    );
+    RawBook::new()
+        .sheet_part("S", &worksheet(&format!("{rules}<hyperlinks>{links}</hyperlinks>")))
+        .sheet_rel("hyperlink", address)
+        .workbook_rel("styles", "styles.xml")
+        .part("xl/styles.xml", styles.as_bytes())
+}
+
+#[test]
+fn what_many_links_rules_or_notes_name_is_stored_once() {
+    let people = r#"<personList><person id="p" displayName="Lee"/></personList>"#;
+    let threads: String = (1..=3)
+        .map(|r| format!(r#"<threadedComment ref="E{r}" personId="p"><text>t</text></threadedComment>"#))
+        .collect();
+    let book = sharing(3, "https://example.com/a", "Arial")
+        .sheet_rel("comments", "notes.xml")
+        .part("xl/worksheets/notes.xml", notes_xml(&[("D1", "a"), ("D2", "b"), ("D3", "c")]).as_bytes())
+        .sheet_rel("threadedComment", "threads.xml")
+        .part("xl/worksheets/threads.xml", format!("<ThreadedComments>{threads}</ThreadedComments>").as_bytes())
+        .workbook_rel("person", "people.xml")
+        .part("xl/people.xml", people.as_bytes());
+    let book = read_bytes(book.build()).unwrap();
+    let sheet = &book.sheets[0];
+    assert_eq!(sheet.hyperlinks[1].rule.to_string(), "https://example.com/a#S!C2");
+    let rule = "operator=equal; style=font{name(val=Arial){}}; type=cellIs";
+    assert_eq!(sheet.conditional_formats[1].rule.to_string(), rule);
+    let by = |author: &str| sheet.comments.iter().map(|c| &c.author).filter(|a| &***a == author).collect::<Vec<_>>();
+    for shared in [
+        sheet.hyperlinks.iter().map(|h| &h.rule.0[0]).collect(),
+        sheet.conditional_formats.iter().map(|r| &r.rule.0[1]).collect(),
+        by("Kim"),
+        by("Lee"),
+    ] {
+        assert_eq!(shared.len(), 3);
+        assert!(shared.iter().all(|text| Arc::ptr_eq(text, shared[0])), "{}", shared[0]);
+    }
+}
+
+/// Excel divides an address at its first `#`, other programs leave it whole.
+#[test]
+fn a_link_is_the_same_however_its_address_is_divided() {
+    let link = |address: &str, location: &str| {
+        let link = format!(r#"<hyperlinks><hyperlink ref="A1" r:id="rId1"{location}/></hyperlinks>"#);
+        read_bytes(RawBook::new().sheet_part("S", &worksheet(&link)).sheet_rel("hyperlink", address).build()).unwrap()
+    };
+    let (whole, divided) = (link("a.xlsx#S!B2", ""), link("a.xlsx", r#" location="S!B2""#));
+    let compare = |a, b| xldif::diff::compare("a", a, "b", b, xldif::diff::CompareOptions::default());
+    assert_eq!(compare(&whole, &divided).summary, xldif::diff::Summary::default());
+    assert_eq!(compare(&whole, &link("a.xlsx", r#" location="S!B3""#)).summary.objects, 1);
+}
+
+/// A few KB of links, rules, notes, or threads can ask for a long text any
+/// number of times, so each time counts.
+#[test]
+fn each_use_of_a_shared_text_counts_toward_the_limit() {
+    let read = |book: &[u8], max_records: usize| {
+        let limits = Limits { max_records, ..Limits::default() };
+        read_bytes_with(book.to_vec(), &limits).map(|_| ()).map_err(|e| e.code)
+    };
+    // The first of 100 links is free, and the others are charged 500 records
+    // each for the address. The style is described in a few letters more.
+    let long = "k".repeat(4_000);
+    for (address, style, enough) in [(&*long, "Arial", 51_000), ("a", &*long, 51_000), (&*long, &*long, 101_000)] {
+        let book = sharing(100, address, style).build();
+        assert_eq!(read(&book, enough), Ok(()));
+        assert_eq!(read(&book, enough - 2_000), Err(ErrorCode::InvalidArchive));
+    }
+    // Comments count too, and so do the people who write them.
+    let beside = |kind: &str, root: &str, entry: &str| {
+        let xml = format!("<{root}>{}</{root}>", entry.repeat(1_000));
+        RawBook::new()
+            .sheet("S", "")
+            .sheet_rel(kind, "x.xml")
+            .part("xl/worksheets/x.xml", xml.as_bytes())
+            .workbook_rel(kind, "worksheets/x.xml")
+            .build()
+    };
+    for book in [
+        beside("comments", "comments", r#"<comment ref="A1"/>"#),
+        beside("comments", "comments", "<author>a</author>"),
+        beside("threadedComment", "ThreadedComments", r#"<threadedComment ref="A1"/>"#),
+        beside("person", "personList", r#"<person id="1" displayName="a"/>"#),
+    ] {
+        assert_eq!((read(&book, 1_010), read(&book, 900)), (Ok(()), Err(ErrorCode::InvalidArchive)));
+    }
+}
+
+/// Each rule and each range is small, but a list of ranges for each rule is
+/// not: 100,000,000 ranges here, of which 1.6 GB were kept.
+#[test]
+fn rules_on_one_list_of_ranges_place_it_once() {
+    let ruled = |n: u32, add: u32| {
+        let ranges: Vec<String> = (1..=n).map(|r| format!("A{}", r * 2)).collect();
+        let rule = |i| format!(r#"<cfRule type="expression"><formula>B2&gt;{i}+{add}</formula></cfRule>"#);
+        let rules: String = (1..=n).map(rule).collect();
+        let rules = format!(r#"<conditionalFormatting sqref="{}">{rules}</conditionalFormatting>"#, ranges.join(" "));
+        RawBook::new().sheet_part("S", &worksheet(&rules)).build()
+    };
+    let unlimited = Limits { max_records: usize::MAX, ..Limits::default() };
+    let book = read_bytes_with(ruled(10_000, 1), &unlimited).unwrap();
+    assert_eq!(against_itself(&book), xldif::diff::Summary::default());
+    // A change to a rule lists its ranges, so what every rule could write is
+    // limited: this is a 15 KB file.
+    assert_eq!(code(read_bytes(ruled(2_000, 1))), ErrorCode::InvalidArchive);
+    let (base, other) = (read_bytes(ruled(1_000, 1)).unwrap(), read_bytes(ruled(1_000, 2)).unwrap());
+    let changed = xldif::diff::compare("a", &base, "b", &other, xldif::diff::CompareOptions::default());
+    assert_eq!(changed.summary.objects, 1_000);
 }
 
 /// Each reads as absent, which a comparison would show as deleted.

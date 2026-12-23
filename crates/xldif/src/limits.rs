@@ -2,6 +2,7 @@
 //! names may be, and how often it may use one long text again.
 
 use std::fmt;
+use std::sync::Arc;
 
 use dif_core::package;
 
@@ -52,6 +53,17 @@ impl Budget {
                 .with_hint("cells, rows, shared strings, sheets, names, and the like all count toward this bound")
         })?;
         Ok(())
+    }
+
+    /// One more use of a text that is stored once. Each use after the first
+    /// is charged for what a change may write out again, a record
+    /// for eight bytes: all 65,530 links a sheet can have may go to one
+    /// address as long as Excel takes.
+    pub fn share(&mut self, text: &Arc<str>) -> Result<Arc<str>, Error> {
+        if Arc::strong_count(text) > 1 {
+            self.take_n(text.len() / 8)?;
+        }
+        Ok(Arc::clone(text))
     }
 }
 

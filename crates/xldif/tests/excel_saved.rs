@@ -90,11 +90,11 @@ fn formats_layout_and_objects_are_read() {
     assert!(row(8).is_some_and(|r| r.hidden));
     assert_eq!(row(1).and_then(|r| r.size.as_deref()), Some("24"));
     assert_eq!(s.merges, [Range::parse("A11:C11").unwrap()]);
-    assert_eq!(s.hyperlinks.iter().map(|h| h.target.as_str()).collect::<Vec<_>>(), ["https://example.com/policy"]);
+    assert_eq!(s.hyperlinks.iter().map(|h| h.rule.to_string()).collect::<Vec<_>>(), ["https://example.com/policy"]);
     assert_eq!(s.validations.len(), 1);
     // The rule's fill is a `dxf` whose colour is `bgColor`.
     assert_eq!(s.conditional_formats.len(), 1);
-    assert!(s.conditional_formats[0].rule.contains("FFFFCEC7"), "{}", s.conditional_formats[0].rule);
+    assert!(s.conditional_formats[0].rule.to_string().contains("FFFFCEC7"), "{}", s.conditional_formats[0].rule);
     // A note, and a threaded comment: Excel also writes a note for the
     // thread that says older versions cannot show it, and only the thread
     // is kept.

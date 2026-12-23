@@ -1,5 +1,8 @@
 //! The immutable workbook model the reader produces and comparisons consume.
 
+use std::fmt;
+use std::sync::Arc;
+
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -52,7 +55,7 @@ pub enum Value {
     Number(f64),
     /// Shared with the workbook's string table: cells repeating one string
     /// hold one copy.
-    Text(std::sync::Arc<str>),
+    Text(Arc<str>),
     Bool(bool),
     /// An error literal such as `#DIV/0!`.
     Error(String),
@@ -134,7 +137,7 @@ pub struct Sheet {
     pub comments: Vec<Comment>,
     pub validations: Vec<RangeRule>,
     pub conditional_formats: Vec<RangeRule>,
-    pub hyperlinks: Vec<Hyperlink>,
+    pub hyperlinks: Vec<RangeRule>,
 }
 
 /// Row and column records that change how a sheet looks: hidden, a height
@@ -171,29 +174,35 @@ pub fn line_at(records: &[LineProps], n: u32) -> Option<&LineProps> {
 pub struct Comment {
     pub row: u32,
     pub col: u32,
-    pub author: String,
+    /// Shared by every comment of one author.
+    pub author: Arc<str>,
     /// The text; for a thread, each entry as `author: text` on its own line.
     pub text: String,
 }
 
-/// A rule over ranges: data validation or conditional formatting, with the
-/// rule described as one comparable string.
+/// A text in pieces, so that a piece many rules have in common (the style
+/// they apply, the address they link to) is stored once. Two are equal when
+/// their pieces are, so the reader divides alike what is to be found alike.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Text(pub [Arc<str>; 3]);
+
+impl fmt::Display for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|piece| f.write_str(piece))
+    }
+}
+
+/// A rule over ranges: data validation, conditional formatting, or a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RangeRule {
     /// Shared by every rule of one `<conditionalFormatting>`.
-    pub ranges: std::sync::Arc<[crate::cellref::Range]>,
-    /// Everything but the formulas, described canonically.
-    pub rule: String,
+    pub ranges: Arc<[crate::cellref::Range]>,
+    /// Everything but the formulas, described canonically; for a link, the
+    /// external address, then `#` and the location inside a workbook.
+    pub rule: Text,
     /// The rule's formulas, as stored. They are compared after carrying
     /// them through the alignment, as cell formulas are.
     pub formulas: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hyperlink {
-    pub range: crate::cellref::Range,
-    /// The external address, or the location inside the workbook.
-    pub target: String,
 }
 
 impl Sheet {

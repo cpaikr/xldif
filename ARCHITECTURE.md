@@ -34,7 +34,7 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   - [reader.rs](crates/xldif/src/reader.rs): workbook, shared strings,
     sheet parts, and the files external links name, into the model;
   - [limits.rs](crates/xldif/src/limits.rs): what one workbook may cost: its
-    records, the length of its names;
+    records, the length of its names, and each use of a text it stores once;
   - [model.rs](crates/xldif/src/model.rs): the immutable workbook model;
   - [cellref.rs](crates/xldif/src/cellref.rs): A1 references and ranges;
   - [views.rs](crates/xldif/src/views.rs): `inspect` and `cells` results;
@@ -103,7 +103,12 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   Hostile input fails with `invalid_archive` instead of exhausting memory or
   the stack. So does a name longer than 1,024 characters (`short` in
   [limits.rs](crates/xldif/src/limits.rs)): each change to what a sheet, font,
-  number format, style, or author names says the name again. Alignment work is capped per gap; a gap beyond the cap, with
+  number format, style, or author names says the name again. What may be long
+  in a sound file, or is a list, is stored once for all that use it: a link's
+  address, a conditional format's style, a rule's ranges, an author. Each use
+  after the first counts toward the records for what a change to it writes,
+  and rules are matched by a number for each such text or list, not by what
+  it says. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
   diagonal, or paired by position, each with an `alignment_fallback`
   warning: the best alignment may have been missed. The same goes for sheets

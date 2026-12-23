@@ -16,6 +16,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
 use dif_core::xml::{Element, Event, Parser};
 
@@ -206,7 +207,7 @@ pub struct Styles {
     style_names: HashMap<usize, String>,
     /// Differential formats (the styles conditional formatting applies),
     /// each described canonically so they compare by content, not index.
-    pub dxfs: Vec<String>,
+    pub dxfs: Vec<Arc<str>>,
 }
 
 impl Styles {
@@ -253,12 +254,6 @@ impl Styles {
             return format!("builtin:{}", xf.num_fmt);
         }
         self.number_format(s)
-    }
-
-    /// The description of differential format `id`, or a marker when the
-    /// index is past the table.
-    pub fn dxf(&self, id: usize) -> String {
-        self.dxfs.get(id).cloned().unwrap_or_else(|| format!("missing dxf {id}"))
     }
 }
 
@@ -566,7 +561,7 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                 }
                 "dxf" if section == "dxfs" => {
                     budget.take()?;
-                    styles.dxfs.push(p.describe_rest()?);
+                    styles.dxfs.push(p.describe_rest()?.into());
                 }
                 "xf" => {
                     budget.take()?;
@@ -654,7 +649,7 @@ mod tests {
     fn cell_formats_resolve_every_property() {
         let styles = parse(STYLES, 1000).unwrap();
         assert_eq!(styles.len(), 3);
-        assert_eq!(styles.dxfs, ["font{b{}}"]);
+        assert_eq!(styles.dxfs, ["font{b{}}".into()]);
         let plain = styles.format(0);
         assert_eq!((plain.number_format.as_str(), plain.font.name.as_str()), ("General", "Calibri"));
         assert_eq!(plain.font.color, Color::Theme { index: 1, tint: String::new() });

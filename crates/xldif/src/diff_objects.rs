@@ -6,12 +6,14 @@
 
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::carry::{Carry, Ways};
 use crate::cellref::{Range, cell_name, col_name};
 use crate::diff::{Change, Kind, Location, Place, Property, Status};
 use crate::formula::{self, Token};
-use crate::model::{LineProps, RangeRule, Sheet, line_at};
+use crate::model::{LineProps, RangeRule, Sheet, Text, line_at};
 use crate::styles::Styles;
 
 /// One side of a sheet pair.
@@ -299,7 +301,7 @@ fn comment_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> 
                     properties.push(prop("text", cb.text.clone(), co.text.clone()));
                 }
                 if cb.author != co.author {
-                    properties.push(prop("author", cb.author.clone(), co.author.clone()));
+                    properties.push(prop("author", &*cb.author, &*co.author));
                 }
                 if !properties.is_empty() {
                     let mut c = change(
@@ -344,22 +346,76 @@ fn ranges_name(ranges: &[Range]) -> String {
 
 /// A rule as matched.
 struct Placed<'a> {
+    rule: &'a RangeRule,
     /// Its ranges, sorted; for a base rule, where they are in the other
     /// workbook.
-    ranges: Vec<Range>,
-    /// What it says, with its formulas in position-free form: the same for
-    /// two rules that ask the same of each of their cells.
-    form: String,
+    ranges: Rc<[Range]>,
+    /// The cell its formulas are written for there.
+    at: (u32, u32),
     /// Its formulas; for a base rule, as the other workbook should have them.
     formulas: Vec<Vec<Token>>,
-    rule: &'a RangeRule,
+    /// The formulas in position-free form: the same for two rules that ask the
+    /// same of each of their cells.
+    form: String,
+    /// The numbers its ranges and its other texts have ([`Numbers`]).
+    list: usize,
+    texts: [usize; 3],
 }
 
+/// What one matching pass compares: numbers and the rule's own formulas, so
+/// that a rule costs no more for ranges, a style, or an address it shares.
+type RuleKey<'a> = (Option<usize>, Option<([usize; 3], &'a str)>);
+
 impl Placed<'_> {
-    /// What one matching pass compares.
-    fn key(&self, ranges: bool, rule: bool) -> (Option<&[Range]>, Option<&str>) {
-        (ranges.then_some(self.ranges.as_slice()), rule.then_some(self.form.as_str()))
+    fn key(&self, ranges: bool, rule: bool) -> RuleKey<'_> {
+        (ranges.then_some(self.list), rule.then_some((self.texts, self.form.as_str())))
     }
+}
+
+/// Numbers for what the rules of both sides have in common: equal lists of
+/// ranges and equal texts have one number. What rules share is looked at
+/// once.
+#[derive(Default)]
+struct Numbers<'a> {
+    lists: HashMap<Rc<[Range]>, usize>,
+    texts: HashMap<&'a str, usize>,
+    /// The numbers of texts already met, by where they are stored.
+    stored: HashMap<*const str, usize>,
+}
+
+impl<'a> Numbers<'a> {
+    fn text(&mut self, text: &'a Arc<str>) -> usize {
+        let next = self.texts.len();
+        *self.stored.entry(Arc::as_ptr(text)).or_insert_with(|| *self.texts.entry(text).or_insert(next))
+    }
+
+    /// Rules that share one list of ranges, with the list at `ranges` and
+    /// their formulas, as `read` has them, written for the cell `at`.
+    fn place(
+        &mut self,
+        rules: &'a [RangeRule],
+        mut ranges: Vec<Range>,
+        at: (u32, u32),
+        read: impl Fn(Vec<Token>) -> Vec<Token>,
+    ) -> Vec<Placed<'a>> {
+        ranges.sort_unstable();
+        let ranges: Rc<[Range]> = ranges.into();
+        let next = self.lists.len();
+        let list = *self.lists.entry(Rc::clone(&ranges)).or_insert(next);
+        let place = |rule: &'a RangeRule| {
+            let formulas: Vec<Vec<Token>> = rule.formulas.iter().map(|f| read(formula::tokenize(f))).collect();
+            let form = with_formulas(String::new(), formulas.iter().map(|f| formula::relative_form(f, at.0, at.1)));
+            let texts = [0, 1, 2].map(|i| self.text(&rule.rule.0[i]));
+            Placed { rule, ranges: Rc::clone(&ranges), at, formulas, form, list, texts }
+        };
+        rules.iter().map(place).collect()
+    }
+}
+
+/// The rules in runs that share one list of ranges: those of one
+/// `<conditionalFormatting>`.
+fn sharing_ranges(rules: &[RangeRule]) -> impl Iterator<Item = &[RangeRule]> {
+    rules.chunk_by(|a, b| Arc::ptr_eq(&a.ranges, &b.ranges))
 }
 
 /// The first row and the first column of several cells: the cell a rule's
@@ -371,65 +427,52 @@ fn anchor(cells: impl Iterator<Item = (u32, u32)>) -> Option<(u32, u32)> {
     cells.reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
 }
 
-/// The cell a rule's formulas are written for; `None` when none of its
-/// ranges could be read.
-fn written_for(rule: &RangeRule) -> Option<(u32, u32)> {
-    anchor(rule.ranges.iter().map(|r| (r.first_row, r.first_col)))
+/// The cell formulas are written for; `None` when no range could be read.
+fn written_for(ranges: &[Range]) -> Option<(u32, u32)> {
+    anchor(ranges.iter().map(|r| (r.first_row, r.first_col)))
 }
 
-/// A rule with its ranges at `ranges` and its formulas, as `read` has them,
-/// written for the cell `at`.
-fn place(
-    rule: &RangeRule,
-    mut ranges: Vec<Range>,
-    at: (u32, u32),
-    read: impl Fn(Vec<Token>) -> Vec<Token>,
-) -> Placed<'_> {
-    ranges.sort_unstable();
-    let formulas: Vec<Vec<Token>> = rule.formulas.iter().map(|f| read(formula::tokenize(f))).collect();
-    let form = with_formulas(&rule.rule, formulas.iter().map(|f| formula::relative_form(f, at.0, at.1)));
-    Placed { ranges, form, formulas, rule }
-}
-
-/// A base rule as the other workbook should have it, given whether any of
-/// that workbook's rules has a range, or a reference in position-free form;
-/// `None` when every row or column of its ranges was deleted.
+/// Base rules that share one list of ranges, as the other workbook should
+/// have them, given whether any of that workbook's rules has a range, or a
+/// reference in position-free form; none when every row or column of their
+/// ranges was deleted.
 fn carried<'a>(
-    rule: &'a RangeRule,
+    rules: &'a [RangeRule],
     carry: Carry<'_>,
     has_range: impl Fn(Range) -> bool,
     has_reference: impl Fn(&str) -> bool,
-) -> Option<Placed<'a>> {
-    let Some(written) = written_for(rule) else {
-        // A rule whose ranges could not be read has nowhere to go from.
-        return Some(place(rule, Vec::new(), (1, 1), |tokens| tokens));
+    numbers: &mut Numbers<'a>,
+) -> Vec<Placed<'a>> {
+    let as_written = &rules[0].ranges;
+    let Some(written) = written_for(as_written) else {
+        // Rules whose ranges could not be read have nowhere to go from.
+        return numbers.place(rules, Vec::new(), (1, 1), |tokens| tokens);
     };
-    let ranges: Vec<Range> = rule.ranges.iter().filter_map(|&r| carry.range(r, &has_range)).collect();
+    let ranges: Vec<Range> = as_written.iter().filter_map(|&r| carry.range(r, &has_range)).collect();
     if ranges.is_empty() {
-        return None;
+        return Vec::new();
     }
     // When the anchor's row or column was deleted, Excel writes the formula
     // for the first cell that is left. So the formula is filled there first,
     // and then carried over with that cell. With no cell left (every row of
     // its ranges was typed over), it stays where it was written.
     let to = &carry.this.to;
-    let kept = anchor(rule.ranges.iter().filter_map(|&r| to.first_kept(r))).unwrap_or(written);
+    let kept = anchor(as_written.iter().filter_map(|&r| to.first_kept(r))).unwrap_or(written);
     let at = to.rows.map(kept.0).zip(to.cols.map(kept.1)).unwrap_or(kept);
     let fill = (i64::from(kept.0) - i64::from(written.0), i64::from(kept.1) - i64::from(written.1));
-    Some(place(rule, ranges, at, |tokens| {
+    numbers.place(rules, ranges, at, |tokens| {
         let filled = formula::shift(&carry.naming.read(&tokens), fill.0, fill.1);
         carry.choose(&filled, |r| has_reference(&formula::relative_form(std::slice::from_ref(r), at.0, at.1)))
-    }))
+    })
 }
 
-/// What a rule says besides its formulas, and then those.
-fn with_formulas(rule: &str, formulas: impl Iterator<Item = String>) -> String {
-    formulas.fold(rule.to_owned(), |text, f| text + "; formula=" + &f)
+fn with_formulas(rule: String, formulas: impl Iterator<Item = String>) -> String {
+    formulas.fold(rule, |text, f| text + "; formula=" + &f)
 }
 
-/// A rule as its file writes it.
-fn rule_text(rule: &RangeRule) -> String {
-    with_formulas(&rule.rule, rule.formulas.iter().cloned())
+/// A rule as a change shows it: what it says, and then its formulas.
+fn rule_text(rule: &Text, formulas: impl Iterator<Item = String>) -> String {
+    with_formulas(rule.to_string(), formulas)
 }
 
 /// Rules over ranges (validation, conditional formatting, hyperlinks),
@@ -439,25 +482,31 @@ fn rule_text(rule: &RangeRule) -> String {
 /// one-sided.
 fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], carry: Carry<'_>) -> Vec<Change> {
     // Every other-side rule, and base rules whose ranges survive, by index.
-    let anchor_of = |r: &RangeRule| written_for(r).unwrap_or((1, 1));
-    let right: Vec<Placed<'_>> =
-        other.iter().map(|r| place(r, r.ranges.to_vec(), anchor_of(r), |tokens| tokens)).collect();
-    let ranges: HashSet<Range> = other.iter().flat_map(|r| r.ranges.iter().copied()).collect();
+    let mut numbers = Numbers::default();
+    let mut ranges: HashSet<Range> = HashSet::new();
+    let mut right: Vec<Placed<'_>> = Vec::with_capacity(other.len());
+    for rules in sharing_ranges(other) {
+        let list = &rules[0].ranges;
+        ranges.extend(list.iter());
+        right.extend(numbers.place(rules, list.to_vec(), written_for(list).unwrap_or((1, 1)), |tokens| tokens));
+    }
     let references = LazyCell::new(|| -> HashSet<String> {
-        let each = right.iter().flat_map(|r| r.formulas.iter().flatten().map(|t| (t, anchor_of(r.rule))));
+        let each = right.iter().flat_map(|r| r.formulas.iter().flatten().map(|t| (t, r.at)));
         each.filter(|(t, _)| matches!(t, Token::Ref(_)))
             .map(|(t, at)| formula::relative_form(std::slice::from_ref(t), at.0, at.1))
             .collect()
     });
-    let left: Vec<Placed<'_>> = base
-        .iter()
-        .filter_map(|r| carried(r, carry, |r| ranges.contains(&r), |form| references.contains(form)))
+    let left: Vec<Placed<'_>> = sharing_ranges(base)
+        .flat_map(|rules| {
+            carried(rules, carry, |r| ranges.contains(&r), |form| references.contains(form), &mut numbers)
+        })
         .collect();
     let mut left_done = vec![false; left.len()];
     let mut right_done = vec![false; right.len()];
+    let as_written = |rule: &RangeRule| rule_text(&rule.rule, rule.formulas.iter().cloned());
     let loc = |ranges: &[Range], rule: &RangeRule| Location {
         place: Place::Ranges(ranges.to_vec()),
-        text: Some(rule_text(rule)),
+        text: Some(as_written(rule)),
         ..Location::default()
     };
     let mut out = Vec::new();
@@ -480,10 +529,10 @@ fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], c
             let property = match (same_ranges, same_rule) {
                 (true, true) => continue,
                 (true, false) => {
-                    let should = with_formulas(&l.rule.rule, l.formulas.iter().map(|f| formula::render(f)));
-                    let text = rule_text(l.rule);
+                    let should = rule_text(&l.rule.rule, l.formulas.iter().map(|f| formula::render(f)));
+                    let (text, now) = (as_written(l.rule), as_written(r.rule));
                     expected = (should != text).then_some(should);
-                    prop("rule", text, rule_text(r.rule))
+                    prop("rule", text, now)
                 }
                 _ => prop("ranges", ranges_name(&l.ranges), ranges_name(&r.ranges)),
             };
@@ -520,16 +569,6 @@ fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], c
     out
 }
 
-fn hyperlink_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> {
-    let to_rules = |links: &[crate::model::Hyperlink]| -> Vec<RangeRule> {
-        links
-            .iter()
-            .map(|h| RangeRule { ranges: vec![h.range].into(), rule: h.target.clone(), formulas: Vec::new() })
-            .collect()
-    };
-    rule_changes(id, Kind::Hyperlink, &to_rules(&b.sheet.hyperlinks), &to_rules(&o.sheet.hyperlinks), carry)
-}
-
 /// Every non-cell change of one sheet pair.
 pub fn sheet_object_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec<Change> {
     let Ways { to, back } = carry.this;
@@ -538,15 +577,13 @@ pub fn sheet_object_changes(id: &str, b: Side, o: Side, carry: Carry<'_>) -> Vec
     out.extend(layout_changes(id, Kind::Column, b, o, &to.cols, &back.cols));
     out.extend(merge_changes(id, b, o, carry));
     out.extend(comment_changes(id, b, o, carry));
-    out.extend(rule_changes(id, Kind::Validation, &b.sheet.validations, &o.sheet.validations, carry));
-    out.extend(rule_changes(
-        id,
-        Kind::ConditionalFormat,
-        &b.sheet.conditional_formats,
-        &o.sheet.conditional_formats,
-        carry,
-    ));
-    out.extend(hyperlink_changes(id, b, o, carry));
+    for (kind, base, other) in [
+        (Kind::Validation, &b.sheet.validations, &o.sheet.validations),
+        (Kind::ConditionalFormat, &b.sheet.conditional_formats, &o.sheet.conditional_formats),
+        (Kind::Hyperlink, &b.sheet.hyperlinks, &o.sheet.hyperlinks),
+    ] {
+        out.extend(rule_changes(id, kind, base, other, carry));
+    }
     if b.sheet.visibility != o.sheet.visibility {
         let mut c = change(format!("{id}:sheet:visibility"), Kind::Sheet, Status::Changed, None, None);
         c.properties = vec![prop(

@@ -9,8 +9,7 @@
 //! and reported as one `not_compared` warning, so "no changes" never
 //! silently covers it.
 
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, btree_map, hash_map};
 use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
@@ -21,9 +20,10 @@ use dif_core::xml::{Event, Parser};
 use crate::cellref::{MAX_COL, MAX_ROW, cell_name, parse_cell};
 use crate::limits::{Budget, Limits, short};
 use crate::model::{
-    BookFormat, CalcMode, Calculation, Cell, Comment, DefinedName, Formula, FormulaKind, LineProps, Row, Sheet,
-    SheetKind, Value, Visibility, Warning, Workbook,
+    BookFormat, CalcMode, Calculation, Cell, Comment, DefinedName, Formula, FormulaKind, LineProps, RangeRule, Row,
+    Sheet, SheetKind, Value, Visibility, Warning, Workbook,
 };
+use crate::sheet_objects::People;
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
@@ -206,7 +206,9 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     })?;
     let theme =
         related_part(pkg, &rels, "theme", "theme", &mut notes, |text, part| theme_colors(text, part).map(Some))?;
-    let people = related_part(pkg, &rels, "person", "comment authors", &mut notes, crate::sheet_objects::persons)?;
+    let people = related_part(pkg, &rels, "person", "comment authors", &mut notes, |text, part| {
+        crate::sheet_objects::persons(text, part, &mut budget)
+    })?;
 
     if wb.protected {
         notes.kind(NOT_COMPARED, "workbook protection");
@@ -214,10 +216,19 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     for _ in rels.iter().filter(|r| r.kind == "vbaProject") {
         notes.kind(NOT_COMPARED, "VBA macros");
     }
-    // Formulas keep `[1]Sheet!A1`; which file `[1]` names is here.
+    // Formulas keep `[1]Sheet!A1`; which file `[1]` names is here. A link part
+    // is read once, however often it is listed, and each listing is charged
+    // for the address it holds.
     let mut external_links = Vec::with_capacity(wb.external.len());
+    let mut targets = HashMap::new();
     for rel_id in &wb.external {
-        external_links.push(external_target(pkg, &rels, rel_id, &mut notes)?.unwrap_or_default());
+        let part = rels.get(rel_id).filter(|r| !r.external).map(|r| r.target.as_str());
+        let target = match targets.entry(part) {
+            hash_map::Entry::Occupied(known) => String::clone(known.get()),
+            hash_map::Entry::Vacant(new) => new.insert(external_target(pkg, part, &mut notes)?).clone(),
+        };
+        budget.take_n(target.len() / 8)?;
+        external_links.push(target);
     }
     let mut sheets = Vec::with_capacity(wb.sheets.len());
     for entry in &wb.sheets {
@@ -251,7 +262,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                 let context =
                     SheetContext { shared: &shared, rels: &sheet_rels, styles: &styles, date1904: wb.date1904 };
                 parse_sheet(&text, &rel.target, &context, &mut sheet, &mut budget, &mut notes)?;
-                sheet.comments = read_comments(pkg, &sheet_rels, &people, &mut notes)?;
+                sheet.comments = read_comments(pkg, &sheet_rels, &people, &mut budget, &mut notes)?;
                 sheet_rels
                     .iter()
                     .filter_map(|r| unread_sheet_part(&r.kind))
@@ -326,10 +337,10 @@ fn related_part<R: Read + Seek, T: Default>(
     part_text(pkg, &rel.target, what, notes)?.map_or_else(|| Ok(T::default()), |text| parse(&text, &rel.target))
 }
 
-/// The file an external link names, by the id `workbook.xml` lists it under:
-/// the target of the relationship that the link part's `<externalBook r:id>`
-/// points at, as written but with percent-escapes decoded. `None`, with a
-/// note, for a link that is not a workbook or lacks one of its parts.
+/// The file an external link part names: the target of the relationship its
+/// `<externalBook r:id>` points at, as written but with percent-escapes
+/// decoded. Empty, with a note, for a link that is not a workbook or lacks one
+/// of its parts.
 ///
 /// Observed in workbooks Excel saved (2026-11-11): `workbook.xml` lists the
 /// links as `<externalReferences><externalReference r:id>`, and `[1]` in a
@@ -343,16 +354,15 @@ fn related_part<R: Read + Seek, T: Default>(
 /// unverified.
 fn external_target<R: Read + Seek>(
     pkg: &mut Package<R>,
-    rels: &Relationships,
-    id: &str,
+    part: Option<&str>,
     notes: &mut Notes,
-) -> Result<Option<String>, Error> {
+) -> Result<String, Error> {
     const LINKS: &str = "external links";
-    let Some(part) = rels.get(id).filter(|r| !r.external).map(|r| r.target.as_str()) else {
+    let Some(part) = part else {
         notes.kind(PART_MISSING, LINKS);
-        return Ok(None);
+        return Ok(String::new());
     };
-    let Some(text) = part_text(pkg, part, LINKS, notes)? else { return Ok(None) };
+    let Some(text) = part_text(pkg, part, LINKS, notes)? else { return Ok(String::new()) };
     let mut p = Parser::new(&text, part);
     p.root(&["externalLink"])?;
     let rel_id = loop {
@@ -365,13 +375,13 @@ fn external_target<R: Read + Seek>(
     };
     let Some(rel_id) = rel_id else {
         notes.kind(NOT_COMPARED, "external links that name no workbook file");
-        return Ok(None);
+        return Ok(String::new());
     };
     let target = pkg.relationships(part)?.get(&rel_id).map(|r| percent_decode(&r.target));
     if target.is_none() {
         notes.kind(PART_MISSING, LINKS);
     }
-    Ok(target)
+    Ok(target.unwrap_or_default())
 }
 
 /// A relationship target with its `%XX` escapes decoded, so a file name
@@ -509,7 +519,8 @@ struct RawCell {
 fn read_comments<R: Read + Seek>(
     pkg: &mut Package<R>,
     rels: &Relationships,
-    people: &HashMap<String, String>,
+    people: &People,
+    budget: &mut Budget,
     notes: &mut Notes,
 ) -> Result<Vec<Comment>, Error> {
     // A part is read once, however many relationships name it.
@@ -521,20 +532,20 @@ fn read_comments<R: Read + Seek>(
     let mut threads = BTreeMap::new();
     for part in parts("threadedComment") {
         if let Some(text) = part_text(pkg, part, "threaded comments", notes)? {
-            crate::sheet_objects::threaded_comments(&text, part, people, &mut threads)?;
+            crate::sheet_objects::threaded_comments(&text, part, people, &mut threads, budget)?;
         }
     }
     let mut comments = BTreeMap::new();
     for part in parts("comments") {
         let Some(text) = part_text(pkg, part, "comments", notes)? else { continue };
-        for note in crate::sheet_objects::legacy_comments(&text, part)? {
+        for note in crate::sheet_objects::legacy_comments(&text, part, budget)? {
             let cell = (note.row, note.col);
             if threads.contains_key(&cell) {
                 continue;
             }
             match comments.entry(cell) {
-                Entry::Vacant(entry) => _ = entry.insert(note),
-                Entry::Occupied(_) => notes.kind(DUPLICATE_ENTRY, "notes"),
+                btree_map::Entry::Vacant(entry) => _ = entry.insert(note),
+                btree_map::Entry::Occupied(_) => notes.kind(DUPLICATE_ENTRY, "notes"),
             }
         }
     }
@@ -580,6 +591,8 @@ fn parse_sheet(
     // Macro and dialog sheets share the worksheet's cell layout (their roots
     // are unverified against an Excel-saved file).
     p.root(&["worksheet", "macrosheet", "dialogsheet"])?;
+    // Addresses by relationship id, which many links may name.
+    let mut addresses: HashMap<&str, [Arc<str>; 2]> = HashMap::new();
     let mut row: Option<Row> = None;
     let mut next_row = 1u32;
     let mut next_col = 1u32;
@@ -658,12 +671,16 @@ fn parse_sheet(
                 }
                 "hyperlink" => {
                     budget.take()?;
-                    if e.attr("id").is_some_and(|id| context.rels.get(id).is_none()) {
+                    let rel = e.attr("id").map(|id| context.rels.get(id));
+                    if rel.is_some_and(|rel| rel.is_none()) {
                         notes.kind(PART_MISSING, "hyperlink addresses");
                     }
+                    let address = rel.flatten().map(|rel| {
+                        &*addresses.entry(rel.id.as_str()).or_insert_with(|| crate::sheet_objects::address(&rel.target))
+                    });
                     if let Some(range) = e.attr("ref").and_then(crate::cellref::Range::parse) {
-                        let target = crate::sheet_objects::hyperlink_target(&e, context.rels);
-                        sheet.hyperlinks.push(crate::model::Hyperlink { range, target });
+                        let rule = crate::sheet_objects::hyperlink(&e, address, budget)?;
+                        sheet.hyperlinks.push(RangeRule { ranges: [range].into(), rule, formulas: Vec::new() });
                     }
                 }
                 "dataValidation" => {
@@ -672,8 +689,8 @@ fn parse_sheet(
                     sheet.validations.push(rule);
                 }
                 "conditionalFormatting" => {
-                    let rules = crate::sheet_objects::conditional_formatting(&e, &mut p, context.styles)?;
-                    budget.take_n(1 + rules.len() + rules.first().map_or(0, |r| r.ranges.len()))?;
+                    budget.take()?;
+                    let rules = crate::sheet_objects::conditional_formatting(&e, &mut p, context.styles, budget)?;
                     sheet.conditional_formats.extend(rules);
                 }
                 other => {
