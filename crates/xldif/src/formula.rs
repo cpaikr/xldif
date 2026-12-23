@@ -553,6 +553,10 @@ pub struct AxisMap {
     pairs: Vec<(u32, u32)>,
     /// Moved items: their own destination, outside the ordered pairs.
     moves: Vec<(u32, u32)>,
+    /// For each move, which of the blocks that moved it belongs to: moves in
+    /// a row that kept their order, with nothing that has a counterpart
+    /// between them where they went.
+    blocks: Vec<u32>,
     /// Base numbers whose item was deleted, sorted.
     deleted: Vec<u32>,
     /// Base numbers that are not blank but unpaired: deleted or moved away.
@@ -577,7 +581,17 @@ impl AxisMap {
         let mut other_taken: Vec<u32> = inserted.into_iter().chain(moves.iter().map(|m| m.1)).collect();
         base_taken.sort_unstable();
         other_taken.sort_unstable();
-        Self { pairs, moves, deleted, base_taken, other_taken, max }
+        let mut matched: Vec<u32> = pairs.iter().chain(&moves).map(|p| p.1).collect();
+        matched.sort_unstable();
+        let mut blocks: Vec<u32> = Vec::with_capacity(moves.len());
+        for (i, &(_, to)) in moves.iter().enumerate() {
+            let next = |&block: &u32| {
+                let before = moves[i - 1].1;
+                block + u32::from(to < before || Self::between(&matched, before, to) > 0)
+            };
+            blocks.push(blocks.last().map_or(0, next));
+        }
+        Self { pairs, moves, blocks, deleted, base_taken, other_taken, max }
     }
 
     /// The identity: every number maps to itself.
@@ -661,6 +675,22 @@ impl AxisMap {
         if self.moves.binary_search_by_key(&n, |m| m.0).is_ok() { None } else { self.map(n) }
     }
 
+    /// The first and last of the numbers `lo..=hi` that a range over them
+    /// still has. When none of its rows stayed and those left moved as one
+    /// block, the range went with them, and otherwise a row that moved has
+    /// left it. A blank row that stays keeps no range: which one it is, only
+    /// the rows around it say.
+    fn left(&self, lo: u32, hi: u32) -> Option<(u32, u32)> {
+        let within =
+            |sorted: &[(u32, u32)]| sorted.partition_point(|p| p.0 < lo)..sorted.partition_point(|p| p.0 <= hi);
+        let moved = within(&self.moves);
+        if !moved.is_empty() && within(&self.pairs).is_empty() && self.blocks[moved.start] == self.blocks[moved.end - 1]
+        {
+            return Some((self.moves[moved.start].0, self.moves[moved.end - 1].0));
+        }
+        Some((self.first_kept(lo, hi)?, self.last_kept(hi, lo)?))
+    }
+
     /// The first number from `n` up to `limit` that survives as a corner.
     fn first_kept(&self, n: u32, limit: u32) -> Option<u32> {
         let mut k = n;
@@ -720,13 +750,13 @@ impl SheetMap {
     /// The top left cell of what is left of a range, by its base numbers;
     /// `None` when nothing is.
     pub fn first_kept(&self, r: Range) -> Option<(u32, u32)> {
-        Some((self.rows.first_kept(r.first_row, r.last_row)?, self.cols.first_kept(r.first_col, r.last_col)?))
+        Some((self.rows.left(r.first_row, r.last_row)?.0, self.cols.left(r.first_col, r.last_col)?.0))
     }
 }
 
 /// A cell range carried through an alignment the way Excel moves a range:
 /// its corners follow their rows and columns, a deleted corner moves inward,
-/// and a range with nothing left is `None`.
+/// a range that moved whole goes along, and one with nothing left is `None`.
 pub fn map_range(r: Range, map: &SheetMap) -> Option<Range> {
     let (first_row, last_row) = remap_span(r.first_row, r.last_row, &map.rows)?;
     let (first_col, last_col) = remap_span(r.first_col, r.last_col, &map.cols)?;
@@ -745,14 +775,16 @@ fn remap_point(p: &Point, rows: &AxisMap, cols: &AxisMap) -> Option<Point> {
 
 /// The ends of a range's rows or columns after the alignment, the lower
 /// first: a deleted end moves inward to the nearest surviving row or column,
-/// as Excel shrinks a range when rows at its edge are deleted, and every row
-/// is still every row. `None` when nothing is left.
+/// as Excel shrinks a range when rows at its edge are deleted, a range whose
+/// rows moved together goes with them, and every row is still every row.
+/// `None` when nothing is left.
 fn remap_span(a: u32, b: u32, axis: &AxisMap) -> Option<(u32, u32)> {
     let (lo, hi) = (a.min(b), a.max(b));
     if (lo, hi) == (1, axis.max) {
         return Some((lo, hi));
     }
-    Some((axis.map(axis.first_kept(lo, hi)?)?, axis.map(axis.last_kept(hi, lo)?)?))
+    let (first, last) = axis.left(lo, hi)?;
+    Some((axis.map(first)?, axis.map(last)?))
 }
 
 /// A range's corners after the alignment.
@@ -1032,6 +1064,34 @@ mod tests {
         assert_eq!(render(&remap(&tokenize("SUM(B2:B6)"), &map, |_| None)), "SUM(B2:B5)");
         // A single reference to the moved row follows it.
         assert_eq!(render(&remap(&tokenize("B2"), &map, |_| None)), "B9");
+    }
+
+    #[test]
+    fn a_range_on_rows_that_moved_together_follows_them() {
+        // Base rows 2..=5 moved below row 9 but for row 4, which was deleted;
+        // a row was inserted among them there, and row 6 moved to the top.
+        let pairs = vec![(1, 2), (7, 3), (8, 4), (9, 5), (10, 10)];
+        let map = |inserted| SheetMap {
+            rows: AxisMap::new(pairs.clone(), vec![(2, 6), (3, 7), (5, 9), (6, 1)], vec![4], inserted, 1_048_576),
+            cols: AxisMap::identity(16_384),
+        };
+        let adjust = |f: &str| render(&remap(&tokenize(f), &map(vec![8]), |_| None));
+        assert_eq!(adjust("SUM($B2:C2)"), "SUM($B6:C6)");
+        assert_eq!(adjust("SUM(B2:B5)"), "SUM(B6:B9)");
+        assert_eq!(adjust("SUM(4:5)"), "SUM(9:9)");
+        assert_eq!(adjust("SUM(B4:B4)"), "SUM(#REF!)");
+        // Not all of it went to one place, or not all of it left.
+        assert_eq!(adjust("SUM(B5:B6)"), "SUM(#REF!)");
+        assert_eq!(adjust("SUM(B1:B5)"), "SUM(B2:B2)");
+        assert_eq!(adjust("SUM(B5:B7)"), "SUM(B3:B3)");
+        // A row that was there already now lies between them.
+        let mut split = map(vec![]);
+        split.rows = AxisMap::new(vec![(1, 1), (6, 2), (7, 4)], vec![(2, 3), (3, 5)], vec![4, 5], vec![], 1_048_576);
+        assert_eq!(render(&remap(&tokenize("SUM(B2:B3)+SUM(B2:C2)"), &split, |_| None)), "SUM(#REF!)+SUM(B3:C3)");
+        assert_eq!(
+            split.first_kept(crate::cellref::Range { first_row: 2, first_col: 2, last_row: 2, last_col: 3 }),
+            Some((2, 2))
+        );
     }
 
     #[test]

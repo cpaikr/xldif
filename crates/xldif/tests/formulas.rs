@@ -317,6 +317,40 @@ fn unchanged_range_over_rows_reordered_inside_it_is_not_a_change() {
     assert_eq!(f.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["s0:formula:E1:E1"], "{f:?}");
 }
 
+#[test]
+fn a_range_on_rows_that_moved_together_goes_with_them() {
+    // Loans, with a line of its own total, moved above the assets, and one
+    // loan was repaid. What reads only those rows reads them there.
+    let base: Grid = &[
+        &["Item", "Opening", "Change", "Closing"],
+        &["Cash", "1", "2", "=SUM(B2:C2)|3"],
+        &["Land", "3", "4", "=SUM(B3:C3)|7"],
+        &["Stock", "5", "6", "=SUM(B4:C4)|11"],
+        &["Assets", "9", "12", "=SUM(D2:D4)|21"],
+        &["Bank loan", "7", "8", "=SUM(B6:C6)|15"],
+        &["Bridge loan", "9", "1", "=SUM(B7:C7)|10"],
+        &["Bond", "2", "2", "=SUM(B8:C8)|4"],
+        &["Loans", "18", "11", "=SUM(D6:D8)|29"],
+        &["Net", "", "", "=D5-SUM(D6:D8)|-8"],
+    ];
+    let other: Grid = &[
+        base[0],
+        &["Bank loan", "7", "8", "=SUM(B2:C2)|15"],
+        &["Bond", "2", "2", "=SUM(B3:C3)|4"],
+        &["Loans", "9", "10", "=SUM(D2:D3)|19"],
+        &["Cash", "1", "2", "=SUM(B5:C5)|3"],
+        &["Land", "3", "4", "=SUM(B6:C6)|7"],
+        &["Stock", "5", "6", "=SUM(B7:C7)|11"],
+        &["Assets", "9", "12", "=SUM(D5:D7)|21"],
+        &["Net", "", "", "=D8-SUM(D2:D3)|2"],
+    ];
+    for (base, other) in [(base, other), (other, base)] {
+        let c = run(&[("S", base)], &[("S", other)]);
+        assert_eq!(c.summary.rows_moved, 3);
+        assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    }
+}
+
 /// A sheet of labelled formulas (`label`, `formula`, cached result) in a
 /// workbook that links to `links`, in that order, with one defined name.
 fn linked_book(links: &[&str], rows: &[(&str, &str, f64)], rate: &str) -> xldif::model::Workbook {

@@ -604,6 +604,21 @@ fn a_rule_is_read_at_the_first_column_left_of_its_range() {
 }
 
 #[test]
+fn a_rule_on_rows_that_moved_together_goes_with_them() {
+    // "Stock" and "land", rows 3 and 4, moved below "tax".
+    let mut lines = LINES;
+    lines[2..7].rotate_left(2);
+    for kind in RULE_KINDS {
+        let base: &[(&str, &str)] = &[("B3:C4", "B3&gt;$C$4"), ("A2:A10", "A2&lt;&gt;\"\"")];
+        let other: &[(&str, &str)] = &[("B6:C7", "B6&gt;$C$7"), base[1]];
+        let found = rule_changes(kind, (&LINES, base), (&lines, other));
+        assert!(found.is_empty(), "{found:?}");
+        let found = rule_changes(kind, (&LINES, base), (&lines, &other[1..]));
+        assert_eq!(found, ["OnlyBase B3:C4"]);
+    }
+}
+
+#[test]
 fn a_rule_moved_or_extended_is_one_change_of_its_ranges() {
     for kind in RULE_KINDS {
         for (range, formula) in [("C2:C10", "C2&gt;0"), ("B3:B10", "B3&gt;0"), ("B2:C10", "B2&gt;0")] {

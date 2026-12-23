@@ -73,11 +73,9 @@ Numbers are never reused; a missing one has landed.
     sides when the first row they cover is deleted (`B3<>B2` on `B3:B10`),
     and when any row is, for a whole column (`B1<>B1048576`: Excel wraps
     round). Reading the rule at another of its cells would settle both.
-29. **A range or an object wholly on rows that moved together** does not
-    follow them: `SUM(B3:C3)` on a row moved to row 8 is expected to be
-    `SUM(#REF!)`, and the row's merge, rules, link, and note are listed as
-    added. Decided: it goes where they went. A row that leaves a range that
-    stays still leaves it.
+29. **An object on a row that moved** follows it when all its rows moved as
+    one block. When only some of them did, its ranges are judged as if they
+    had been deleted. Goes with 32, which numbers the rows both workbooks have.
 30. **A reference lost to a deletion says nothing.** `B2+B3+B2` that became
     `#REF!+B2+#REF!` because row 3 was deleted counts as adjusted, and its
     new `#REF!` value as computed, so neither the default listing nor the
