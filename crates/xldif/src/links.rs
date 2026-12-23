@@ -11,7 +11,12 @@
 //! this year's) is one change to the link. The formulas through it are not
 //! listed one by one: their text did not change, and the link's change says
 //! what they all read now.
+//!
+//! A renamed sheet is read under its new name the same way ([`Naming`]):
+//! what a formula calls a thing is settled first, and only then are its
+//! cells carried through that sheet's alignment.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
 use crate::diff::{Change, Kind, Location, Property, Status};
@@ -94,20 +99,23 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
     out
 }
 
-/// What each base link index becomes in the other workbook's formulas.
+/// How the base workbook's formulas name the same things in the other
+/// workbook: an external link by its number there, and a renamed sheet by
+/// its new name.
 #[derive(Debug, Clone)]
-pub struct LinkMap {
+pub struct Naming {
     /// By base position: the text between the brackets on the other side.
-    names: Vec<String>,
-    /// No index changes, so formulas compare as written.
-    identity: bool,
+    links: Vec<String>,
+    /// Each renamed sheet's new name, by its old one in lower case.
+    sheets: HashMap<String, String>,
 }
 
-impl LinkMap {
-    pub fn new(base: &[String], other: &[String]) -> Self {
+impl Naming {
+    /// `renamed` holds each renamed sheet's old and new name.
+    pub fn new(base: &[String], other: &[String], renamed: impl IntoIterator<Item = (String, String)>) -> Self {
         let paired = pair(base, other);
         let repointed = repointed(base, other, &paired);
-        let names: Vec<String> = paired
+        let links = paired
             .iter()
             .zip(&repointed)
             .zip(base)
@@ -125,52 +133,64 @@ impl LinkMap {
                 None => target.clone(),
             })
             .collect();
-        let identity = names.iter().enumerate().all(|(i, n)| *n == (i + 1).to_string());
-        Self { names, identity }
+        Self { links, sheets: renamed.into_iter().map(|(old, new)| (old.to_lowercase(), new)).collect() }
     }
 
-    /// `[2]Prices` as the other workbook writes it; `None` when `sheet` has
-    /// no link index or the index names no link (`[0]` is the workbook
-    /// itself).
-    fn renumber(&self, sheet: &str) -> Option<String> {
+    /// A base formula's tokens in the other workbook's link numbering, with
+    /// its sheets as the base names them.
+    pub fn relink<'a>(&self, tokens: &'a [Token]) -> Cow<'a, [Token]> {
+        replace_sheets(tokens, |sheet| self.renumbered(sheet))
+    }
+
+    /// A base formula's tokens under the names the other workbook uses, for
+    /// links and sheets both.
+    pub fn read<'a>(&self, tokens: &'a [Token]) -> Cow<'a, [Token]> {
+        replace_sheets(tokens, |sheet| self.renumbered(sheet).or_else(|| self.renamed(sheet)))
+    }
+
+    /// `[1]Prices` as `[2]Prices`; `None` when `sheet` has no link index or
+    /// the index names no link (`[0]` is the workbook itself).
+    fn renumbered(&self, sheet: &str) -> Option<String> {
         let (index, rest) = sheet.strip_prefix('[')?.split_once(']')?;
         if index.is_empty() || !index.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        let name = self.names.get(index.parse::<usize>().ok()?.checked_sub(1)?)?;
+        let name = self.links.get(index.parse::<usize>().ok()?.checked_sub(1)?)?;
         Some(format!("[{name}]{rest}"))
     }
 
-    /// A base formula's tokens in the other workbook's link numbering, or
-    /// `None` when they read the same there.
-    ///
-    /// Besides references (`[1]Prices!A1`), this covers what the tokenizer
-    /// keeps as text with a `!` after the index: an external defined name
-    /// (`[1]!Rate`) and a 3-D span (`[1]Jan:Dec!B5`). A bare `[1]` is a
-    /// table column, not a link.
-    pub fn relink(&self, tokens: &[Token]) -> Option<Vec<Token>> {
-        if self.identity {
+    /// `Calc` under its new name, or a span with either end renamed
+    /// (`Calc:End`); `None` when neither was, or for a sheet of another
+    /// workbook, which only shares the name.
+    pub fn renamed(&self, sheet: &str) -> Option<String> {
+        if sheet.starts_with('[') {
             return None;
         }
-        let mut changed = false;
-        let mut renumber = |sheet: &str| {
-            let new = self.renumber(sheet).filter(|n| n != sheet);
-            changed |= new.is_some();
-            new.unwrap_or_else(|| sheet.to_owned())
-        };
-        let out = tokens
-            .iter()
-            .map(|t| match t {
-                Token::Ref(Reference { sheet: Some(s), start, end }) => {
-                    Token::Ref(Reference { sheet: Some(renumber(s)), start: *start, end: *end })
-                }
-                Token::RefError(Some(s)) => Token::RefError(Some(renumber(s))),
-                Token::Text(s) if s.contains('!') => Token::Text(renumber(s)),
-                other => other.clone(),
-            })
-            .collect();
-        changed.then_some(out)
+        let new = |name: &str| self.sheets.get(&name.to_lowercase());
+        match sheet.split_once(':') {
+            None => new(sheet).cloned(),
+            Some((first, last)) => {
+                let (a, b) = (new(first), new(last));
+                a.or(b)?;
+                Some(format!("{}:{}", a.map_or(first, String::as_str), b.map_or(last, String::as_str)))
+            }
+        }
     }
+}
+
+/// The tokens with every sheet that `new` has another name for under that
+/// name; borrowed when there is none.
+fn replace_sheets(tokens: &[Token], new: impl Fn(&str) -> Option<String>) -> Cow<'_, [Token]> {
+    let mut out = Cow::Borrowed(tokens);
+    for (i, token) in tokens.iter().enumerate() {
+        if let Token::Ref(r) = token
+            && let Some(old) = &r.sheet
+            && let Some(sheet) = new(old).filter(|new| new != old)
+        {
+            out.to_mut()[i] = Token::Ref(Reference { sheet: Some(sheet), target: r.target.clone() });
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -182,8 +202,13 @@ mod tests {
         names.iter().map(|n| (*n).to_owned()).collect()
     }
 
-    fn relinked(map: &LinkMap, formula: &str) -> String {
-        map.relink(&tokenize(formula)).map_or_else(|| formula.to_owned(), |t| render(&t))
+    fn naming(base: &[&str], other: &[&str], renamed: &[(&str, &str)]) -> Naming {
+        let renamed = renamed.iter().map(|(old, new)| ((*old).to_owned(), (*new).to_owned()));
+        Naming::new(&links(base), &links(other), renamed)
+    }
+
+    fn read(naming: &Naming, formula: &str) -> String {
+        render(&naming.read(&tokenize(formula)))
     }
 
     #[test]
@@ -198,21 +223,21 @@ mod tests {
 
     #[test]
     fn a_formula_is_read_in_the_other_workbooks_numbering() {
-        let map =
-            LinkMap::new(&links(&["Prices.xlsx", "Rates.xlsx", "Old.xlsx"]), &links(&["Rates.xlsx", "Prices.xlsx"]));
+        let map = naming(&["Prices.xlsx", "Rates.xlsx", "Old.xlsx"], &["Rates.xlsx", "Prices.xlsx"], &[]);
         // A link pointed at another file keeps its number.
-        let moved = LinkMap::new(&links(&["FY2024.xlsx"]), &links(&["FY2025.xlsx"]));
-        assert!(moved.relink(&tokenize("[1]Sheet1!A1")).is_none());
-        assert_eq!(relinked(&map, "[1]Prices!A1*[2]Rates!$B$2"), "[2]Prices!A1*[1]Rates!$B$2");
-        assert_eq!(relinked(&map, "'[1]Price list'!A1"), "'[2]Price list'!A1");
-        assert_eq!(relinked(&map, "[2]!Rate+[1]Jan:Dec!B5"), "[1]!Rate+[2]Jan:Dec!B5");
-        assert_eq!(relinked(&map, "[1]Prices!#REF!"), "[2]Prices!#REF!");
+        let moved = naming(&["FY2024.xlsx"], &["FY2025.xlsx"], &[]);
+        assert_eq!(read(&moved, "[1]Sheet1!A1"), "[1]Sheet1!A1");
+        assert_eq!(read(&map, "[1]Prices!A1*[2]Rates!$B$2"), "[2]Prices!A1*[1]Rates!$B$2");
+        assert_eq!(read(&map, "'[1]Price list'!A1"), "'[2]Price list'!A1");
+        assert_eq!(read(&map, "[2]!Rate+[1]Jan:Dec!B5"), "[1]!Rate+[2]Jan:Dec!B5");
+        assert_eq!(read(&map, "[1]Sheet1!Rate*'[1]Price list'!Rate"), "[2]Sheet1!Rate*'[2]Price list'!Rate");
+        assert_eq!(read(&map, "[1]Prices!#REF!"), "[2]Prices!#REF!");
         // A file the other workbook does not link to keeps its name.
-        assert_eq!(relinked(&map, "SUM([3]Data!A1:A9)"), "SUM([Old.xlsx]Data!A1:A9)");
+        assert_eq!(read(&map, "SUM([3]Data!A1:A9)"), "SUM([Old.xlsx]Data!A1:A9)");
         // Not links: the workbook itself, an index past the list, a table
         // column, and this workbook's own sheets.
         for same in ["[0]!Rate", "[9]Prices!A1", "Table1[1]", "SUM([1])", "Prices!A1+B2"] {
-            assert!(map.relink(&tokenize(same)).is_none(), "{same}");
+            assert!(matches!(map.read(&tokenize(same)), Cow::Borrowed(_)), "{same}");
         }
     }
 
@@ -240,13 +265,32 @@ mod tests {
 
     #[test]
     fn the_same_links_in_the_same_order_change_nothing() {
-        let both = links(&["Prices.xlsx", "Rates.xlsx"]);
-        assert!(LinkMap::new(&both, &both).relink(&tokenize("[1]Prices!A1+[2]Rates!A1")).is_none());
+        let both = ["Prices.xlsx", "Rates.xlsx"];
+        let tokens = tokenize("[1]Prices!A1+[2]Rates!A1");
+        assert!(matches!(naming(&both, &both, &[]).read(&tokens), Cow::Borrowed(_)));
     }
 
     #[test]
     fn a_file_named_like_an_index_cannot_pass_for_one() {
-        let map = LinkMap::new(&links(&["A.xlsx", "2", ""]), &links(&["A.xlsx"]));
-        assert_eq!(relinked(&map, "[2]S!A1+[3]S!A1"), "[./2]S!A1+[?3]S!A1");
+        let map = naming(&["A.xlsx", "2", ""], &["A.xlsx"], &[]);
+        assert_eq!(read(&map, "[2]S!A1+[3]S!A1"), "[./2]S!A1+[?3]S!A1");
+    }
+
+    #[test]
+    fn a_renamed_sheet_is_read_under_its_new_name() {
+        let map = naming(&["A.xlsx"], &["B.xlsx", "A.xlsx"], &[("Calc", "Model"), ("End", "Last page")]);
+        for (base, other) in [
+            ("Calc!B2+calc!Rate+Calc!#REF!", "Model!B2+Model!Rate+Model!#REF!"),
+            ("SUM(Calc:Mid!B9)", "SUM(Model:Mid!B9)"),
+            ("SUM(Calc:End!B9)", "SUM('Model:Last page'!B9)"),
+            // Another workbook's sheets keep their names, whatever its number.
+            ("[1]Calc!B2+SUM([1]Calc:End!B9)", "[2]Calc!B2+SUM([2]Calc:End!B9)"),
+            // A sheet that was not renamed, a deleted one, and plain names.
+            ("Mid!B2+#REF!B2+Calc+\"Calc!B2\"", "Mid!B2+#REF!B2+Calc+\"Calc!B2\""),
+        ] {
+            assert_eq!(read(&map, base), other);
+        }
+        // Link numbers alone leave the sheets as the base names them.
+        assert_eq!(render(&map.relink(&tokenize("[1]Calc!B2+Calc!B2"))), "[2]Calc!B2+Calc!B2");
     }
 }

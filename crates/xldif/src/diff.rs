@@ -41,7 +41,7 @@ use serde::Serialize;
 use crate::align::{self, Item};
 use crate::cellref::{MAX_COL, MAX_ROW, Range, cell_name, col_name};
 use crate::formula::{self, AxisMap, SheetMap};
-use crate::links::LinkMap;
+use crate::links::Naming;
 use crate::model::{Sheet, Warning, Workbook};
 use crate::numfmt::Formats;
 use crate::views::{JsonValue, stale_value_warnings};
@@ -548,40 +548,39 @@ pub fn compare(
     let moved = moved_sheets(&pairs);
     let formats = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
     let date_offsets = (base.date1904 != other.date1904).then(|| (date_offset(base), date_offset(other)));
-    let links = LinkMap::new(&base.external_links, &other.external_links);
+    let renames = pairs.iter().filter(|p| p.2).map(|p| (base.sheets[p.0].name.clone(), other.sheets[p.1].name.clone()));
+    let naming = Naming::new(&base.external_links, &other.external_links, renames);
     // Align every sheet pair first: formulas refer across sheets, so each
     // sheet's comparison needs every other sheet's row and column maps.
     let aligned: Vec<(usize, usize, bool, Grid, Grid, Aligned)> = pairs
         .iter()
         .map(|&(bi, oi, renamed)| {
-            let reading = |offset: f64, links| Reading {
+            let reading = |offset: f64, naming| Reading {
                 tolerance: options.tolerance,
                 date_offset: date_offsets.map(|_| offset),
-                links,
+                naming,
             };
-            let gb = Grid::new(&base.sheets[bi], &formats.0, reading(date_offset(base), Some(&links)));
+            let gb = Grid::new(&base.sheets[bi], &formats.0, reading(date_offset(base), Some(&naming)));
             let go = Grid::new(&other.sheets[oi], &formats.1, reading(date_offset(other), None));
             let al = align_grids(&gb, &go, options);
             (bi, oi, renamed, gb, go, al)
         })
         .collect();
-    let maps: HashMap<String, SheetMap> = aligned
-        .iter()
-        .map(|(bi, oi, renamed, _, _, al)| {
-            let renamed_to = renamed.then(|| other.sheets[*oi].name.clone());
-            (base.sheets[*bi].name.to_lowercase(), al.sheet_map(renamed_to))
-        })
-        .collect();
-    // The same maps read from the other side, keyed by the other workbook's
-    // sheet names: what an address there held on the base side.
-    let inverse: HashMap<String, SheetMap> =
-        aligned.iter().map(|(_, oi, _, _, _, al)| (other.sheets[*oi].name.to_lowercase(), al.inverse_map())).collect();
+    // By the other workbook's sheet names, which a base formula is read
+    // under before its cells are carried over.
+    let by_name = |map: fn(&Aligned) -> SheetMap| -> HashMap<String, SheetMap> {
+        aligned.iter().map(|(_, oi, _, _, _, al)| (other.sheets[*oi].name.to_lowercase(), map(al))).collect()
+    };
+    let maps = by_name(Aligned::sheet_map);
+    // The same maps read from the other side: what an address there held on
+    // the base side.
+    let inverse = by_name(Aligned::inverse_map);
 
     let mut sheets = Vec::new();
     let mut adjusted = 0;
     let mut computed = 0;
     let mut paired_other = vec![false; other.sheets.len()];
-    let shared = Shared { maps: &maps, inverse: &inverse, options, formats, date_offsets, links: &links };
+    let shared = Shared { maps: &maps, inverse: &inverse, options, formats, date_offsets, naming: &naming };
     for (bi, b) in base.sheets.iter().enumerate() {
         let id = format!("s{}", sheets.len());
         let Some((_, oi, renamed, gb, go, al)) = aligned.iter().find(|a| a.0 == bi) else {
@@ -590,8 +589,8 @@ pub fn compare(
         };
         paired_other[*oi] = true;
         let o = &other.sheets[*oi];
-        let this = &maps[&b.name.to_lowercase()];
-        let back = &inverse[&o.name.to_lowercase()];
+        let name = o.name.to_lowercase();
+        let (this, back) = (&maps[&name], &inverse[&name]);
         let (mut changes, n_adjusted, n_computed) = sheet_changes(&id, gb, go, al, (this, back), &shared);
         adjusted += n_adjusted;
         computed += n_computed;
@@ -599,7 +598,7 @@ pub fn compare(
             crate::diff_objects::Side { sheet: b, styles: &base.styles },
             crate::diff_objects::Side { sheet: o, styles: &other.styles },
         );
-        changes.extend(crate::diff_objects::sheet_object_changes(&id, bs, os, this, back, &links));
+        changes.extend(crate::diff_objects::sheet_object_changes(&id, bs, os, this, back, &naming));
         changes.sort_by_key(order_key);
         if al.fell_back {
             pair_warnings.push(Warning {
@@ -632,7 +631,7 @@ pub fn compare(
             sheets.push(lone_sheet(id, Status::OnlyOther, &o.name));
         }
     }
-    let mut objects = workbook_objects(base, other, &maps, &links);
+    let mut objects = workbook_objects(base, other, &maps, &naming);
     objects.extend(crate::links::changes(&base.external_links, &other.external_links));
     let mut summary = summarize(&sheets);
     summary.formulas_adjusted = adjusted;
@@ -656,7 +655,7 @@ fn workbook_objects(
     base: &Workbook,
     other: &Workbook,
     maps: &HashMap<String, SheetMap>,
-    links: &LinkMap,
+    naming: &Naming,
 ) -> Vec<Change> {
     let blank = || Change {
         id: String::new(),
@@ -670,8 +669,9 @@ fn workbook_objects(
         properties: Vec::new(),
     };
     let scope_key = |scope: &Option<String>, renames: bool| -> String {
-        let s = scope.clone().unwrap_or_default().to_lowercase();
-        if renames { maps.get(&s).and_then(|m| m.renamed_to.clone()).map_or(s, |r| r.to_lowercase()) } else { s }
+        let scope = scope.as_deref().unwrap_or_default();
+        let renamed = if renames { naming.renamed(scope) } else { None };
+        renamed.as_deref().unwrap_or(scope).to_lowercase()
     };
     let key = |n: &crate::model::DefinedName, renames: bool| (n.name.to_lowercase(), scope_key(&n.scope, renames));
     let label = |n: &crate::model::DefinedName| match &n.scope {
@@ -680,8 +680,7 @@ fn workbook_objects(
     };
     let other_names: HashMap<(String, String), &crate::model::DefinedName> =
         other.defined_names.iter().map(|n| (key(n, false), n)).collect();
-    let workbook_scope =
-        SheetMap { renamed_to: None, rows: AxisMap::identity(MAX_ROW), cols: AxisMap::identity(MAX_COL) };
+    let workbook_scope = SheetMap { rows: AxisMap::identity(MAX_ROW), cols: AxisMap::identity(MAX_COL) };
     let mut out = Vec::new();
     let mut matched = HashSet::new();
     for n in &base.defined_names {
@@ -691,9 +690,7 @@ fn workbook_objects(
             Some(o) => {
                 matched.insert(k.clone());
                 let (stored, to) = (formula::tokenize(&n.refers_to), formula::tokenize(&o.refers_to));
-                let relinked = links.relink(&stored);
-                let tb = relinked.as_deref().unwrap_or(&stored);
-                let moved = formula::remap(tb, &workbook_scope, |s| maps.get(&s.to_lowercase()));
+                let moved = formula::remap(&naming.read(&stored), &workbook_scope, |s| maps.get(&s.to_lowercase()));
                 if !formula::same(&moved, &to) {
                     out.push(Change {
                         id: format!("name:{}", label(n)),

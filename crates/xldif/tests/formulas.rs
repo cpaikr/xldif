@@ -467,3 +467,202 @@ fn rows_of_linked_formulas_pair_through_a_renumbered_link() {
     assert_eq!((c.summary.rows_only_other, c.summary.rows_only_base, c.summary.value), (1, 0, 0), "{:?}", c.summary);
     assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
 }
+
+const CALC: Grid = &[&["Rate table", "2025"], &["Base", "3"], &["Extra", "4"], &["Low", "5"], &["High", "6"]];
+
+/// `formulas` in column B of a sheet called Notes, each beside a label.
+fn notes<'a>(formulas: &[&'a str]) -> Vec<[&'a str; 2]> {
+    const LABELS: [&str; 9] = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"];
+    LABELS.iter().zip(formulas).map(|(label, f)| [*label, *f]).collect()
+}
+
+/// Compares a workbook of First, a sheet of figures, End, and Notes, with
+/// the figures on `sheet` and the formulas on Notes given for each side.
+fn renamed(base: (&str, Grid, &[&str]), other: (&str, Grid, &[&str])) -> Comparison {
+    let first: Grid = &[&["Cover", "11"]];
+    let end: Grid = &[&["Back page", "22"]];
+    let (nb, no) = (notes(base.2), notes(other.2));
+    let (nb, no): (Vec<&[&str]>, Vec<&[&str]>) =
+        (nb.iter().map(|r| &r[..]).collect(), no.iter().map(|r| &r[..]).collect());
+    run(
+        &[("First", first), (base.0, base.1), ("End", end), ("Notes", &nb)],
+        &[("First", first), (other.0, other.1), ("End", end), ("Notes", &no)],
+    )
+}
+
+#[test]
+fn a_renamed_sheet_is_followed_wherever_a_formula_names_it() {
+    let c = renamed(
+        (
+            "Calc",
+            CALC,
+            &[
+                "=Calc!Rate*2|6",
+                "=Calc!#REF!+1|0",
+                "=SUM(Calc:End!B9)|0",
+                "=SUM(First:Calc!B9)|0",
+                "=SUM([1]Calc:End!B9)|0",
+                "=[1]Calc!Rate|0",
+            ],
+        ),
+        (
+            "Model",
+            CALC,
+            &[
+                "=Model!Rate*2|6",
+                "=Model!#REF!+1|0",
+                "=SUM(Model:End!B9)|0",
+                "=SUM(First:Model!B9)|0",
+                // Another workbook's sheet of that name was not renamed.
+                "=SUM([1]Calc:End!B9)|0",
+                "=[1]Calc!Rate|0",
+            ],
+        ),
+    );
+    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    assert_eq!((c.summary.sheets_renamed, c.summary.formulas_adjusted), (1, 4));
+
+    // Names that need quotes, on either side.
+    let c = renamed(
+        ("Old name", CALC, &["='Old name'!Rate|3", "=SUM('Old name:End'!B9)|0"]),
+        ("New name", CALC, &["='New name'!Rate|3", "=SUM('New name:End'!B9)|0"]),
+    );
+    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    assert_eq!(c.summary.formulas_adjusted, 2);
+
+    // Another name of the same sheet is a rewrite, and what was expected is
+    // the old one under the new sheet name.
+    let c = renamed(("Calc", CALC, &["=Calc!Rate|3"]), ("New name", CALC, &["='New name'!Extra|4"]));
+    let f = formulas(&c);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].expected.as_deref(), Some("'New name'!Rate"));
+}
+
+#[test]
+fn a_three_d_reference_keeps_its_cells_when_an_end_is_renamed() {
+    // A row inserted in the renamed sheet moves its own cells, but the span
+    // reads B2 of every sheet in it.
+    let later: Grid = &[CALC[0], &["New", "9"], CALC[1], CALC[2], CALC[3], CALC[4]];
+    let c = renamed(
+        ("Calc", CALC, &["=SUM(Calc:End!B2)|3", "=Calc!B2|3"]),
+        ("Model", later, &["=SUM(Model:End!B2)|9", "=Model!B3|3"]),
+    );
+    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    assert_eq!(c.summary.formulas_adjusted, 2);
+}
+
+#[test]
+fn a_rename_alone_does_not_list_a_total_over_a_row_replaced_in_place() {
+    // The last line of the total was replaced by another. Its formula was not
+    // touched, whether or not its sheet was renamed.
+    let later: Grid = &[CALC[0], CALC[1], CALC[2], CALC[3], &["Unrelated", "77"]];
+    for name in ["Calc", "Model"] {
+        let formula = format!("=SUM({name}!B2:B5)|89");
+        let c = renamed(("Calc", CALC, &["=SUM(Calc!B2:B5)|18"]), (name, later, &[&formula]));
+        assert!(formulas(&c).is_empty(), "{name}: {:?}", formulas(&c));
+    }
+}
+
+#[test]
+fn a_formula_left_on_a_renamed_sheets_old_name_is_a_change() {
+    // Excel renames the sheet in every formula. A formula that still names
+    // the old one, written by another tool, no longer reads its cell.
+    let c = renamed(("Calc", CALC, &["=Calc!B2|3"]), ("Model", CALC, &["=Calc!B2|3"]));
+    let f = formulas(&c);
+    assert_eq!(f.len(), 1, "{f:?}");
+    assert_eq!(f[0].expected.as_deref(), Some("Model!B2"));
+}
+
+#[test]
+fn a_reference_to_a_deleted_sheet_names_no_cell_here() {
+    let base: Grid = &[&["k", "1"], &["l", "2"], &["m", "=#REF!A1+B2|0"], &["n", "=SUM(#REF!A1:A2)+B2|0"]];
+    let other: Grid =
+        &[&["new", "9"], &["k", "1"], &["l", "2"], &["m", "=#REF!A1+B3|0"], &["n", "=SUM(#REF!A1:A2)+B3|0"]];
+    let c = run(&[("S", base)], &[("S", other)]);
+    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    assert_eq!(c.summary.formulas_adjusted, 2);
+}
+
+#[test]
+fn an_escaped_bracket_in_a_column_name_does_not_hide_the_reference_after_it() {
+    // The columns are called `Weight[kg]`, `Weight[kg`, and `kg]`.
+    for column in ["Table1[Weight'[kg']]", "Table1[Weight'[kg]", "Table1[kg']]"] {
+        let (before, after) = (format!("={column}+B2|2"), format!("={column}+B3|2"));
+        let base: Grid = &[&["k", "1"], &["l", "2"], &["m", &before]];
+        let other: Grid = &[&["new", "9"], &["k", "1"], &["l", "2"], &["m", &after]];
+        let c = run(&[("S", base)], &[("S", other)]);
+        assert!(formulas(&c).is_empty(), "{column}: {:?}", formulas(&c));
+        assert_eq!(c.summary.formulas_adjusted, 1, "{column}");
+    }
+}
+
+#[test]
+fn external_names_and_spans_follow_a_renumbered_link() {
+    let rows = |a: u8, b: u8| -> Vec<(&'static str, String, f64)> {
+        vec![
+            ("Widgets", format!("[{a}]!Rate"), 1.0),
+            ("Gadgets", format!("[{a}]Sheet1!Rate"), 2.0),
+            ("Sprockets", format!("'[{a}]Price list'!Rate"), 3.0),
+            ("Flanges", format!("SUM([{b}]Jan:Dec!B5)"), 4.0),
+            ("Gaskets", format!("'[{b}]Price list'!A1"), 5.0),
+            ("Bearings", format!("SUM([{b}]!Rates[Amount])"), 6.0),
+        ]
+    };
+    let book = |links: &[&str], rows: &[(&str, String, f64)], rate: &str| {
+        let rows: Vec<(&str, &str, f64)> = rows.iter().map(|(l, f, v)| (*l, f.as_str(), *v)).collect();
+        linked_book(links, &rows, rate)
+    };
+    let base = book(&["Prices.xlsx", "Rates.xlsx"], &rows(1, 2), "'[1]Price list'!Rate");
+    let other = book(&["Rates.xlsx", "Prices.xlsx"], &rows(2, 1), "'[2]Price list'!Rate");
+    let c = compare_books(&base, &other);
+    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    assert!(c.objects.is_empty(), "{:?}", c.objects);
+    assert_eq!(c.summary.formulas_adjusted, 0);
+}
+
+/// A workbook of `sheets`, each given as cells for its rows, and one defined
+/// name `Fee`.
+fn named_book(sheets: &[(&str, &str)], refers_to: &str) -> xldif::model::Workbook {
+    let names = format!(r#"<definedNames><definedName name="Fee">{refers_to}</definedName></definedNames>"#);
+    let book = sheets.iter().fold(xldif_fixtures::raw::RawBook::new(), |book, (name, xml)| book.sheet(name, xml));
+    read_bytes(book.workbook_after(&names).build()).unwrap()
+}
+
+#[test]
+fn a_defined_name_follows_a_renamed_sheets_name() {
+    let rows = r#"<row r="1"><c r="A1"><v>41</v></c><c r="B1"><v>42</v></c></row>"#;
+    let base = named_book(&[("Calc", rows)], "Calc!Rate*Calc!$A$1");
+    let other = named_book(&[("Model", rows)], "Model!Rate*Model!$A$1");
+    let c = compare_books(&base, &other);
+    assert_eq!(c.summary.sheets_renamed, 1);
+    assert!(c.objects.is_empty(), "{:?}", c.objects);
+    let edited = named_book(&[("Model", rows)], "Model!Extra*Model!$A$1");
+    let c = compare_books(&base, &edited);
+    assert_eq!(objects(&c), ["name:Fee Changed Calc!Rate*Calc!$A$1→Model!Extra*Model!$A$1"]);
+    assert_eq!(c.objects[0].expected.as_deref(), Some("Model!Rate*Model!$A$1"));
+}
+
+#[test]
+fn rows_of_formulas_into_a_renamed_sheet_pair() {
+    use std::fmt::Write as _;
+    // Rows with no labels, each two formulas into Calc, whose name and every
+    // figure read from it changed: the formulas are all that says which row
+    // is which.
+    let book = |sheet: &str, bump: u32| {
+        let (mut figures, mut pull) = (String::new(), String::new());
+        for r in 1..=12u32 {
+            let _ = write!(figures, r#"<row r="{r}"><c r="A{r}"><v>{}</v></c></row>"#, r * 7);
+            let _ = write!(
+                pull,
+                r#"<row r="{r}"><c r="A{r}"><f>{sheet}!$A${r}</f><v>{}</v></c><c r="B{r}"><f>{sheet}!Rate*{r}</f><v>{}</v></c></row>"#,
+                r * 10 + bump,
+                r * 1000 + bump,
+            );
+        }
+        named_book(&[(sheet, &figures), ("Pull", &pull)], "1")
+    };
+    let c = compare_books(&book("Calc", 0), &book("Model", 1));
+    assert_eq!(c.summary.sheets_renamed, 1);
+    assert_eq!((c.summary.rows_only_base, c.summary.rows_only_other), (0, 0), "{:?}", c.summary);
+    assert_eq!((c.summary.value, c.summary.formula, c.summary.formulas_adjusted), (24, 0, 24));
+}

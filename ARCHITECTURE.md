@@ -30,7 +30,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     forms for folding;
   - [links.rs](crates/xldif/src/links.rs): external workbook links paired
     by the file they name, so a formula's `[1]` is read in the other
-    workbook's numbering before it is compared;
+    workbook's numbering, and a renamed sheet under its new name, before it
+    is compared;
   - [styles.rs](crates/xldif/src/styles.rs): cell formats from `styles.xml`,
     resolved into comparable properties with symbolic colors;
   - [numfmt.rs](crates/xldif/src/numfmt.rs): number format codes rendered
@@ -234,7 +235,7 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   intended differences it skips.
 - [`crates/xldif/tests/formulas.rs`](crates/xldif/tests/formulas.rs) covers
   formulas adjusted by inserted rows and by other sheets' rows, renamed
-  sheets, rewrites with `expected`, formulas replaced by values, unchanged
+  and deleted sheets, rewrites with `expected`, formulas replaced by values, unchanged
   text that reads a different cell after rows moved, malformed formulas,
   folding, and external links renumbered or pointed at another file.
 - [`crates/xldif/tests/objects.rs`](crates/xldif/tests/objects.rs) covers

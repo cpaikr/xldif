@@ -181,16 +181,18 @@ them, including what the first plan named and the code does not do.
     index.
 - **`formula`:**
   - A tokenizer for A1 references: sheet-qualified, absolute and relative,
-    ranges, whole rows and columns, 3-D spans, and external workbooks'
-    sheets. Structured table references and anything it doesn't know pass
-    through verbatim.
+    ranges, whole rows and columns, 3-D spans, external workbooks' sheets,
+    and the names a sheet or workbook qualifies (`Calc!Rate`, `[1]!Rate`).
+    Structured table references and anything it doesn't know pass through
+    verbatim.
   - It shifts a shared formula to each of its cells, rewrites references
     through a row and column map, and produces a position-free form
     (relative parts as offsets) for folding and for alignment tokens.
 - **`align`:** row and column sequence alignment and move detection (see
   Alignment).
 - **`links`:** external workbook links paired by the file they name, and
-  a base formula's link numbers rewritten to the other workbook's.
+  a base formula read under the other workbook's names: its link numbers
+  and its renamed sheets.
 - **`diff`, `diff_objects`:** sheet pairing, column-then-row alignment of
   each pair, value and formula changes, formats, layout, and objects over
   the alignment, plus change folding and the summary.
@@ -471,8 +473,11 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     `summary.formulasAdjusted` and never listed. A deleted range corner
     moves inward to the nearest surviving row, as Excel shrinks a range; a
     deleted single reference becomes `#REF!`. References to other sheets
-    follow those sheets' alignments, and a renamed sheet's references are
-    renamed.
+    follow those sheets' alignments, and a renamed sheet is renamed
+    wherever a formula names it: before cells, a sheet-scoped name
+    (`Calc!Rate`), or `#REF!`, and at either end of a 3-D span. Row
+    alignment reads formulas the same way. A formula that still names the
+    old sheet is a change: Excel would have renamed it.
   - Array formulas compare by their anchor text; the spill range itself is
     not compared yet, and dynamic-array metadata is not read.
   - Unchanged text is a change when Excel would have widened one of its
@@ -485,8 +490,9 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     unchanged text wins: a row edited in place can align as deleted plus
     inserted, and the formula was not touched.
   - `#REF!` (and `Sheet!#REF!`) from a deleted reference is an adjustment.
-    3-D references (`Jan:Dec!B5`) and external ones (`[1]Prices!A1`) shift
-    in shared formulas but never follow this workbook's alignment.
+    3-D references (`Jan:Dec!B5`), external ones (`[1]Prices!A1`), and those
+    to a deleted sheet (`#REF!A1`) shift in shared formulas but never follow
+    this workbook's alignment.
   - An external reference is compared by the file its number names, not by
     the number, which is only a position in each workbook's list of links.
     Links pair by target (without case); the base formula is read in the

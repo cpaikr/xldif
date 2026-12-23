@@ -109,11 +109,11 @@ impl Aligned {
         AlignmentView { method: self.method, fell_back: self.fell_back, rows, row_moves, cols, col_moves }
     }
 
-    pub(super) fn sheet_map(&self, renamed_to: Option<String>) -> SheetMap {
+    pub(super) fn sheet_map(&self) -> SheetMap {
         let axis = |a: &Axis, max: u32| {
             AxisMap::new(a.pairs.clone(), a.moves.clone(), a.lone_base.clone(), a.lone_other.clone(), max)
         };
-        SheetMap { renamed_to, rows: axis(&self.rows, MAX_ROW), cols: axis(&self.cols, MAX_COL) }
+        SheetMap { rows: axis(&self.rows, MAX_ROW), cols: axis(&self.cols, MAX_COL) }
     }
 
     /// The map from the other side back to the base side.
@@ -122,7 +122,7 @@ impl Aligned {
         let axis = |a: &Axis, max: u32| {
             AxisMap::new(flip(&a.pairs), flip(&a.moves), a.lone_other.clone(), a.lone_base.clone(), max)
         };
-        SheetMap { renamed_to: None, rows: axis(&self.rows, MAX_ROW), cols: axis(&self.cols, MAX_COL) }
+        SheetMap { rows: axis(&self.rows, MAX_ROW), cols: axis(&self.cols, MAX_COL) }
     }
 }
 

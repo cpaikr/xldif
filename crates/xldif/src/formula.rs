@@ -7,10 +7,14 @@
 //! rows or columns are inserted or deleted. Two formulas are the same when
 //! their tokens agree, ignoring spacing and the case of names.
 //!
+//! Whatever a sheet name qualifies (cells, a defined name, `#REF!`) is one
+//! [`Reference`], so a renamed sheet or a renumbered external link is read
+//! under its other name in one place, before the cells are carried over.
+//!
 //! The tokenizer is deliberately forgiving: anything it does not recognize
-//! (structured table references, external workbook references, 3-D sheet
-//! ranges) passes through as opaque text, which compares as written but is
-//! never adjusted. One odd formula never fails a comparison.
+//! (structured table references, malformed text) passes through as opaque
+//! text, which compares as written but is never adjusted. One odd formula
+//! never fails a comparison.
 
 // Short names (a, b for two formulas; r, c for row and column) read best here.
 #![allow(clippy::many_single_char_names)]
@@ -39,13 +43,32 @@ pub enum Point {
     },
 }
 
+/// The sheet of a reference whose sheet was deleted, which Excel writes as
+/// `#REF!A1`. No sheet can have this name: brackets are not allowed in one.
+const DELETED_SHEET: &str = "[#REF]";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reference {
-    /// The sheet as written before `!`, unquoted; `None` for this sheet.
+    /// What stands before the `!`, unquoted: a sheet, a 3-D span
+    /// (`Jan:Dec`), either in another workbook (`[1]Prices`), or that
+    /// workbook alone (`[1]`). `None` for this sheet.
     pub sheet: Option<String>,
-    pub start: Point,
-    /// The far corner of a range; both points have the same kind.
-    pub end: Option<Point>,
+    pub target: Target,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Cells {
+        start: Point,
+        /// The far corner of a range; both points have the same kind.
+        end: Option<Point>,
+    },
+    /// A defined name, table, or function of the sheet or workbook before
+    /// it (`Sheet1!Rate`). Compared without case; one with nothing before
+    /// it is [`Token::Text`].
+    Name(String),
+    /// `#REF!`: the cells were deleted or shifted off the grid.
+    Gone,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,9 +79,6 @@ pub enum Token {
     /// Anything else: functions, names, numbers, operators. Compared without
     /// case; whitespace tokens are ignored.
     Text(String),
-    /// A reference that no longer exists (`#REF!`, or `Sheet!#REF!` with its
-    /// sheet): its target was deleted or shifted off the grid.
-    RefError(Option<String>),
 }
 
 fn is_word_char(c: char) -> bool {
@@ -97,35 +117,65 @@ fn same_kind(a: &Point, b: &Point) -> bool {
 }
 
 /// Parses `A1`, `A1:B2`, `A:C`, or `1:3` from the start of `s`, returning
-/// the reference's points and the bytes it used.
-fn parse_reference(s: &str) -> Option<(Point, Option<Point>, usize)> {
-    let first_len: usize = s.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '$').map(char::len_utf8).sum();
-    let first = parse_point(&s[..first_len])?;
-    // A reference cannot run into more word characters (`A1B`, `A1.x`).
-    if s[first_len..].chars().next().is_some_and(is_word_char) {
-        return None;
-    }
-    if let Some(rest) = s[first_len..].strip_prefix(':') {
-        let second_len: usize =
-            rest.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '$').map(char::len_utf8).sum();
-        if let Some(second) = parse_point(&rest[..second_len])
-            && same_kind(&first, &second)
-            && !rest[second_len..].chars().next().is_some_and(is_word_char)
-        {
-            return Some((first, Some(second), first_len + 1 + second_len));
-        }
+/// the cells and the bytes used.
+fn parse_cells(s: &str) -> Option<(Target, usize)> {
+    let point = |s: &str| {
+        let len = s.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'$').count();
+        // Cells cannot run on into a longer word (`A1B`, `A1.x`), and before
+        // a bracket the word is a function or a table (`LOG10(`, `Tax1[`).
+        let ends = !s[len..].chars().next().is_some_and(|c| is_word_char(c) || matches!(c, '(' | '['));
+        ends.then(|| parse_point(&s[..len])).flatten().map(|p| (p, len))
+    };
+    let (start, len) = point(s)?;
+    if let Some((end, more)) = s[len..].strip_prefix(':').and_then(point)
+        && same_kind(&start, &end)
+    {
+        return Some((Target::Cells { start, end: Some(end) }, len + 1 + more));
     }
     // Whole rows and columns only exist as ranges.
-    matches!(first, Point::Cell { .. }).then_some((first, None, first_len))
+    matches!(start, Point::Cell { .. }).then_some((Target::Cells { start, end: None }, len))
 }
 
-/// What follows a sheet prefix and `!`: a reference, or `#REF!`.
-fn qualified(sheet: String, target: &str) -> Option<(Token, usize)> {
-    if target.get(..5).is_some_and(|t| t.eq_ignore_ascii_case("#REF!")) {
-        return Some((Token::RefError(Some(sheet)), 5));
+fn starts_with_ref_error(s: &str) -> bool {
+    s.get(..5).is_some_and(|t| t.eq_ignore_ascii_case("#REF!"))
+}
+
+/// The sheet prefix `s` starts with (`Sheet!`, `'My sheet'!`, `Jan:Dec!`,
+/// `[1]Prices!`, `[1]!`), as [`Reference::sheet`] holds it, and the bytes
+/// used with the `!`.
+fn parse_sheet(s: &str) -> Option<(String, usize)> {
+    if starts_with_ref_error(s) {
+        return Some((DELETED_SHEET.to_owned(), 5));
     }
-    let (start, end, used) = parse_reference(target)?;
-    Some((Token::Ref(Reference { sheet: Some(sheet), start, end }), used))
+    let (sheet, len) = if s.starts_with('\'') {
+        quoted(s, '\'')
+    } else {
+        let book = if s.starts_with('[') { bracketed_len(s) } else { 0 };
+        let first = word_len(&s[book..]);
+        let mut len = book + first;
+        if first > 0
+            && let Some(last) = s[len..].strip_prefix(':').map(word_len).filter(|n| *n > 0)
+            && s[len + 1 + last..].starts_with('!')
+        {
+            len += 1 + last;
+        }
+        (s[..len].to_owned(), len)
+    };
+    (len > 0 && s[len..].starts_with('!')).then_some((sheet, len + 1))
+}
+
+/// Parses a reference from the start of `s`, returning the bytes used.
+fn parse_reference(s: &str) -> Option<(Reference, usize)> {
+    let gone = |s: &str| starts_with_ref_error(s).then_some((Target::Gone, 5));
+    if let Some((sheet, used)) = parse_sheet(s) {
+        let rest = &s[used..];
+        let name = || Some(name_len(rest)).filter(|n| *n > 0).map(|n| (Target::Name(rest[..n].to_owned()), n));
+        if let Some((target, len)) = gone(rest).or_else(|| parse_cells(rest)).or_else(name) {
+            return Some((Reference { sheet: Some(sheet), target }, used + len));
+        }
+    }
+    let (target, len) = gone(s).or_else(|| parse_cells(s))?;
+    Some((Reference { sheet: None, target }, len))
 }
 
 /// The length of the word starting `s` (sheet names, names, references).
@@ -133,94 +183,34 @@ fn word_len(s: &str) -> usize {
     s.chars().take_while(|c| is_word_char(*c)).map(char::len_utf8).sum()
 }
 
+/// The length of the name starting `s`, with the columns a table's name
+/// takes: `Table1[Column]`, `Table1[[#This Row],[A]]`.
+fn name_len(s: &str) -> usize {
+    let word = word_len(s);
+    if word > 0 && s[word..].starts_with('[') { word + bracketed_len(&s[word..]) } else { word }
+}
+
 /// Tokenizes a formula as stored (without the leading `=`).
 pub fn tokenize(formula: &str) -> Vec<Token> {
     let mut out = Vec::new();
     let mut rest = formula;
     while let Some(c) = rest.chars().next() {
-        if c == '"' {
-            let (lit, used) = quoted(rest, '"');
-            out.push(Token::Str(lit));
-            rest = &rest[used..];
-        } else if c == '\'' {
-            let (sheet, used) = quoted(rest, '\'');
-            if let Some((token, len)) = rest[used..].strip_prefix('!').and_then(|t| qualified(sheet, t)) {
-                out.push(token);
-                rest = &rest[used + 1 + len..];
-            } else {
-                out.push(Token::Text(rest[..used].to_owned()));
-                rest = &rest[used..];
-            }
-        } else if c == '#' && rest.get(..5).is_some_and(|t| t.eq_ignore_ascii_case("#REF!")) {
-            out.push(Token::RefError(None));
-            rest = &rest[5..];
-        } else if c == '[' || c == '#' {
-            // An external workbook's sheet ([1]Prices!A1) is a reference that
-            // shifts with a shared formula but never follows this workbook's
-            // alignment; anything else (error literals, unusual brackets)
-            // stays opaque.
-            // Only a `[` opens brackets: looked for at every `#`, they would
-            // have a run of those read to the formula's end once for each.
-            let book = if c == '[' { bracketed_len(rest) } else { 0 };
-            let name = word_len(&rest[book..]);
-            // An unterminated `[` has no index to read.
-            let index = rest[..book].strip_prefix('[').and_then(|r| r.strip_suffix(']'));
-            let external = index.is_some_and(|i| i.bytes().all(|b| b.is_ascii_digit()))
-                && name > 0
-                && rest[book + name..].starts_with('!');
-            if let Some((token, len)) =
-                external.then(|| qualified(rest[..book + name].to_owned(), &rest[book + name + 1..])).flatten()
-            {
-                out.push(token);
-                rest = &rest[book + name + 1 + len..];
-            } else {
-                let len = opaque_len(rest);
-                out.push(Token::Text(rest[..len].to_owned()));
-                rest = &rest[len..];
-            }
-        } else if c.is_whitespace() {
-            let len: usize = rest.chars().take_while(|c| c.is_whitespace()).map(char::len_utf8).sum();
-            out.push(Token::Text(rest[..len].to_owned()));
-            rest = &rest[len..];
-        } else if is_word_char(c) {
-            let len: usize = rest.chars().take_while(|c| is_word_char(*c)).map(char::len_utf8).sum();
-            let word = &rest[..len];
-            let after = &rest[len..];
-            if after.starts_with('[') {
-                // A structured reference: Table1[Column], Table1[[#This Row],[A]].
-                let total = len + bracketed_len(after);
-                out.push(Token::Text(rest[..total].to_owned()));
-                rest = &rest[total..];
-            } else if let Some(target) = after.strip_prefix('!')
-                && let Some((token, used)) = qualified(word.to_owned(), target)
-            {
-                out.push(token);
-                rest = &target[used..];
-            } else if let Some(second) = after.strip_prefix(':')
-                && let n = word_len(second)
-                && n > 0
-                && let Some(target) = second[n..].strip_prefix('!')
-                && let Some((token, used)) = qualified(format!("{word}:{}", &second[..n]), target)
-            {
-                // A 3-D reference across sheets (Jan:Dec!B5): one reference
-                // whose "sheet" names the span. It shifts in shared formulas
-                // and is otherwise left as written.
-                out.push(token);
-                rest = &target[used..];
-            } else if after.starts_with('(') {
-                out.push(Token::Text(word.to_owned()));
-                rest = after;
-            } else if let Some((start, end, used)) = parse_reference(rest) {
-                out.push(Token::Ref(Reference { sheet: None, start, end }));
-                rest = &rest[used..];
-            } else {
-                out.push(Token::Text(word.to_owned()));
-                rest = after;
-            }
+        let (token, len) = if c == '"' {
+            let (literal, len) = quoted(rest, '"');
+            (Token::Str(literal), len)
+        } else if let Some((reference, len)) = parse_reference(rest) {
+            (Token::Ref(reference), len)
         } else {
-            out.push(Token::Text(c.to_string()));
-            rest = &rest[c.len_utf8()..];
-        }
+            let len = match c {
+                '\'' => quoted(rest, '\'').1,
+                '[' | '#' => opaque_len(rest),
+                _ if c.is_whitespace() => rest.chars().take_while(|c| c.is_whitespace()).map(char::len_utf8).sum(),
+                _ => name_len(rest).max(c.len_utf8()),
+            };
+            (Token::Text(rest[..len].to_owned()), len)
+        };
+        out.push(token);
+        rest = &rest[len..];
     }
     out
 }
@@ -245,11 +235,17 @@ fn quoted(s: &str, q: char) -> (String, usize) {
     (content, s.len())
 }
 
-/// The length of a balanced `[...]` group at the start of `s`.
+/// The length of a balanced `[...]` group at the start of `s`. Inside one,
+/// `'` marks the character after it as part of a column's name:
+/// `[Weight'[kg']]` is the column `Weight[kg]`.
 fn bracketed_len(s: &str) -> usize {
     let mut depth = 0usize;
-    for (i, c) in s.char_indices() {
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
         match c {
+            '\'' => {
+                chars.next();
+            }
             '[' => depth += 1,
             ']' => {
                 depth = depth.saturating_sub(1);
@@ -312,19 +308,21 @@ fn needs_quotes(sheet: &str) -> bool {
         || upper == "FALSE"
 }
 
-/// `Sheet!`, `'My sheet'!`, `Jan:Dec!`, or `[1]Prices!` as Excel writes it.
+/// `Sheet!`, `'My sheet'!`, `Jan:Dec!`, `[1]Prices!`, or `[1]!` as Excel
+/// writes it.
 fn write_sheet(out: &mut String, sheet: &str) {
+    if sheet == DELETED_SHEET {
+        out.push_str("#REF!");
+        return;
+    }
     // An external workbook index or a 3-D span is quoted as a whole only
     // when one of its names needs it.
-    let (book, names) = match sheet.strip_prefix('[').and_then(|r| r.split_once(']')) {
-        Some((n, rest)) => (format!("[{n}]"), rest),
-        None => (String::new(), sheet),
+    let names = sheet.strip_prefix('[').and_then(|r| r.split_once(']')).map(|(_, names)| names);
+    let bare = match names {
+        Some("") => true,
+        names => !names.unwrap_or(sheet).split(':').any(needs_quotes),
     };
-    if names.split(':').any(needs_quotes) {
-        let _ = write!(out, "'{}'!", sheet.replace('\'', "''"));
-    } else {
-        let _ = write!(out, "{book}{names}!");
-    }
+    let _ = if bare { write!(out, "{sheet}!") } else { write!(out, "'{}'!", sheet.replace('\'', "''")) };
 }
 
 /// Formula text from tokens, as Excel would store it.
@@ -336,54 +334,52 @@ pub fn render(tokens: &[Token]) -> String {
                 if let Some(sheet) = &r.sheet {
                     write_sheet(&mut out, sheet);
                 }
-                render_point(&mut out, &r.start);
-                if let Some(end) = &r.end {
-                    out.push(':');
-                    render_point(&mut out, end);
+                match &r.target {
+                    Target::Cells { start, end } => {
+                        render_point(&mut out, start);
+                        if let Some(end) = end {
+                            out.push(':');
+                            render_point(&mut out, end);
+                        }
+                    }
+                    Target::Name(name) => out.push_str(name),
+                    Target::Gone => out.push_str("#REF!"),
                 }
             }
             Token::Str(s) => {
                 let _ = write!(out, "\"{}\"", s.replace('"', "\"\""));
             }
             Token::Text(t) => out.push_str(t),
-            Token::RefError(sheet) => {
-                if let Some(sheet) = sheet {
-                    write_sheet(&mut out, sheet);
-                }
-                out.push_str("#REF!");
-            }
         }
     }
     out
 }
 
 /// Whether two token streams are the same formula: spacing ignored, names
-/// compared without case, string literals and references exactly.
+/// compared without case, string literals and cells exactly.
 pub fn same(a: &[Token], b: &[Token]) -> bool {
+    let same_name = |p: &str, q: &str| p.eq_ignore_ascii_case(q) || p.to_lowercase() == q.to_lowercase();
+    let same_token = |p: &Token, q: &Token| match (p, q) {
+        (Token::Text(p), Token::Text(q)) => same_name(p, q),
+        (Token::Ref(p), Token::Ref(q)) => {
+            let sheets = match (&p.sheet, &q.sheet) {
+                (Some(s), Some(t)) => same_name(s, t),
+                (s, t) => s == t,
+            };
+            sheets
+                && match (&p.target, &q.target) {
+                    (Target::Name(m), Target::Name(n)) => same_name(m, n),
+                    (s, t) => s == t,
+                }
+        }
+        _ => p == q,
+    };
     let significant = |t: &&Token| !matches!(t, Token::Text(s) if s.trim().is_empty());
-    let mut x = a.iter().filter(significant);
-    let mut y = b.iter().filter(significant);
+    let (mut x, mut y) = (a.iter().filter(significant), b.iter().filter(significant));
     loop {
         match (x.next(), y.next()) {
             (None, None) => return true,
-            (Some(Token::Text(p)), Some(Token::Text(q)))
-                if p.eq_ignore_ascii_case(q) || p.to_lowercase() == q.to_lowercase() => {}
-            (Some(Token::Ref(p)), Some(Token::Ref(q))) => {
-                let sheets = match (&p.sheet, &q.sheet) {
-                    (Some(s), Some(t)) => s.to_lowercase() == t.to_lowercase(),
-                    (None, None) => true,
-                    _ => false,
-                };
-                if !(sheets && p.start == q.start && p.end == q.end) {
-                    return false;
-                }
-            }
-            (Some(Token::RefError(p)), Some(Token::RefError(q))) => {
-                if p.as_ref().map(|s| s.to_lowercase()) != q.as_ref().map(|s| s.to_lowercase()) {
-                    return false;
-                }
-            }
-            (Some(p), Some(q)) if p == q => {}
+            (Some(p), Some(q)) if same_token(p, q) => {}
             _ => return false,
         }
     }
@@ -398,7 +394,7 @@ pub fn same(a: &[Token], b: &[Token]) -> bool {
 /// A range is judged by its ends, and an end that stays inside the range
 /// does not count: rows reordered within a total leave it reading the same
 /// cells.
-pub fn retargets<'a>(tokens: &[Token], this: &SheetMap, sheet: impl Fn(&str) -> Option<&'a SheetMap>) -> bool {
+pub fn retargets<'a>(tokens: &[Token], this: &'a SheetMap, sheet: impl Fn(&str) -> Option<&'a SheetMap>) -> bool {
     let row = |p: &Point| match *p {
         Point::Cell { row, .. } | Point::Row { row, .. } => Some(row),
         Point::Col { .. } => None,
@@ -415,15 +411,10 @@ pub fn retargets<'a>(tokens: &[Token], this: &SheetMap, sheet: impl Fn(&str) -> 
         [a, b].iter().any(|&n| axis.exact(n).is_some_and(|m| !span.contains(&m)))
     };
     tokens.iter().any(|t| {
-        let Token::Ref(r) = t else { return false };
-        let Some(map) = (match &r.sheet {
-            None => Some(this),
-            Some(s) => sheet(s),
-        }) else {
-            return false;
-        };
-        let end = r.end.as_ref().unwrap_or(&r.start);
-        leaves(row(&r.start), row(end), &map.rows) || leaves(col(&r.start), col(end), &map.cols)
+        let Token::Ref(Reference { sheet: name, target: Target::Cells { start, end } }) = t else { return false };
+        let Some(map) = name.as_deref().map_or(Some(this), &sheet) else { return false };
+        let end = end.as_ref().unwrap_or(start);
+        leaves(row(start), row(end), &map.rows) || leaves(col(start), col(end), &map.cols)
     })
 }
 
@@ -441,16 +432,13 @@ pub fn widens(base: &[Token], moved: &[Token]) -> bool {
             _ => (0, 0),
         }
     };
-    base.iter().zip(moved).any(|(b, m)| match (b, m) {
-        (Token::Ref(rb), Token::Ref(rm)) => match (&rb.end, &rm.end) {
-            (Some(eb), Some(em)) => {
-                let (before, after) = (span(&rb.start, eb), span(&rm.start, em));
-                after.0 > before.0 || after.1 > before.1
-            }
-            _ => false,
-        },
-        _ => false,
-    })
+    let range = |t: &Token| match t {
+        Token::Ref(Reference { target: Target::Cells { start, end: Some(end) }, .. }) => Some(span(start, end)),
+        _ => None,
+    };
+    base.iter()
+        .zip(moved)
+        .any(|(b, m)| range(b).zip(range(m)).is_some_and(|(before, after)| after.0 > before.0 || after.1 > before.1))
 }
 
 /// The formula as written in the cell at `row`, `col`, in a position-free
@@ -479,10 +467,16 @@ pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
                 if let Some(sheet) = &r.sheet {
                     let _ = write!(out, "{:?}!", sheet.to_lowercase());
                 }
-                point(&mut out, &r.start);
-                if let Some(end) = &r.end {
-                    out.push(':');
-                    point(&mut out, end);
+                match &r.target {
+                    Target::Cells { start, end } => {
+                        point(&mut out, start);
+                        if let Some(end) = end {
+                            out.push(':');
+                            point(&mut out, end);
+                        }
+                    }
+                    Target::Name(name) => out.push_str(&name.to_lowercase()),
+                    Target::Gone => out.push_str("#ref!"),
                 }
             }
             // Debug quoting escapes quotes, so distinct literals stay distinct.
@@ -491,9 +485,6 @@ pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
             }
             Token::Text(s) if s.trim().is_empty() => {}
             Token::Text(s) => out.push_str(&s.to_lowercase()),
-            Token::RefError(sheet) => {
-                let _ = write!(out, "{:?}!#ref!", sheet.as_deref().map(str::to_lowercase));
-            }
         }
     }
     out
@@ -520,19 +511,25 @@ fn shift_point(p: &Point, rows: i64, cols: i64) -> Option<Point> {
 /// written: relative parts move, `$` parts stay. This is how a shared
 /// formula reads in each cell after its anchor.
 pub fn shift(tokens: &[Token], rows: i64, cols: i64) -> Vec<Token> {
+    map_cells(tokens, |_, start, end| {
+        let start = shift_point(start, rows, cols)?;
+        let end = end.map(|e| shift_point(e, rows, cols));
+        Some(match end {
+            None => Target::Cells { start, end: None },
+            Some(end) => Target::Cells { start, end: Some(end?) },
+        })
+    })
+}
+
+/// The tokens with the cells of every reference replaced by what `f` makes
+/// of its sheet, start, and end: `None` where nothing is left of them.
+fn map_cells(tokens: &[Token], f: impl Fn(Option<&str>, &Point, Option<&Point>) -> Option<Target>) -> Vec<Token> {
     tokens
         .iter()
         .map(|t| match t {
-            Token::Ref(r) => {
-                let start = shift_point(&r.start, rows, cols);
-                let end = r.end.as_ref().map(|e| shift_point(e, rows, cols));
-                match (start, end) {
-                    (Some(start), None) => Token::Ref(Reference { sheet: r.sheet.clone(), start, end: None }),
-                    (Some(start), Some(Some(end))) => {
-                        Token::Ref(Reference { sheet: r.sheet.clone(), start, end: Some(end) })
-                    }
-                    _ => Token::RefError(r.sheet.clone()),
-                }
+            Token::Ref(Reference { sheet, target: Target::Cells { start, end } }) => {
+                let target = f(sheet.as_deref(), start, end.as_ref()).unwrap_or(Target::Gone);
+                Token::Ref(Reference { sheet: sheet.clone(), target })
             }
             other => other.clone(),
         })
@@ -700,11 +697,10 @@ impl AxisMap {
     }
 }
 
-/// How references to one base sheet carry over to the other workbook.
+/// How references to one base sheet's cells carry over to the other
+/// workbook.
 #[derive(Debug, Clone)]
 pub struct SheetMap {
-    /// The sheet's name in the other workbook, when it was renamed.
-    pub renamed_to: Option<String>,
     pub rows: AxisMap,
     pub cols: AxisMap,
 }
@@ -768,39 +764,30 @@ fn remap_range(start: &Point, end: &Point, rows: &AxisMap, cols: &AxisMap) -> Op
     }
 }
 
-/// The formula as Excel would have adjusted it for the structural changes
-/// an alignment describes. `this` is how references without a sheet carry
-/// over; `sheet` looks up other sheets by their name in the base workbook
-/// (case-insensitive). References to sheets it does not know stay as they
-/// are.
-pub fn remap<'a>(tokens: &[Token], this: &SheetMap, sheet: impl Fn(&str) -> Option<&'a SheetMap>) -> Vec<Token> {
-    tokens
-        .iter()
-        .map(|t| {
-            let Token::Ref(r) = t else { return t.clone() };
-            let (map, name) = match &r.sheet {
-                None => (Some(this), None),
-                Some(s) => {
-                    let found = sheet(s);
-                    (found, Some(found.and_then(|m| m.renamed_to.clone()).unwrap_or_else(|| s.clone())))
-                }
-            };
-            let Some(map) = map else { return t.clone() };
-            let moved = match &r.end {
-                None => remap_point(&r.start, &map.rows, &map.cols).map(|p| (p, None)),
-                Some(end) => remap_range(&r.start, end, &map.rows, &map.cols).map(|(s, e)| (s, Some(e))),
-            };
-            match moved {
-                Some((start, end)) => Token::Ref(Reference { sheet: name, start, end }),
-                None => Token::RefError(name),
+/// The formula as Excel would have adjusted it for the inserted, deleted,
+/// and moved rows and columns an alignment describes. `this` is how
+/// references without a sheet carry over; `sheet` looks up other sheets by
+/// name. References to sheets it does not know stay as they are: those of
+/// other workbooks, deleted ones, and 3-D spans.
+pub fn remap<'a>(tokens: &[Token], this: &'a SheetMap, sheet: impl Fn(&str) -> Option<&'a SheetMap>) -> Vec<Token> {
+    map_cells(tokens, |name, start, end| {
+        let Some(map) = name.map_or(Some(this), &sheet) else {
+            return Some(Target::Cells { start: *start, end: end.copied() });
+        };
+        Some(match end {
+            None => Target::Cells { start: remap_point(start, &map.rows, &map.cols)?, end: None },
+            Some(end) => {
+                let (start, end) = remap_range(start, end, &map.rows, &map.cols)?;
+                Target::Cells { start, end: Some(end) }
             }
         })
-        .collect()
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AxisMap, Point, Reference, SheetMap, Token, remap, render, same, shift, tokenize};
+    use super::{AxisMap, Point, Reference, SheetMap, Target, Token, remap, render, same, shift, tokenize};
+    use crate::links::Naming;
 
     /// The characters the tokenizer branches on.
     const ALPHABET: [char; 13] = ['[', ']', '\'', '"', '!', '#', ':', '$', 'A', '1', '(', ' ', 'é'];
@@ -857,16 +844,22 @@ mod tests {
             texts.dedup();
         }
         let map = SheetMap {
-            renamed_to: None,
             rows: AxisMap::new(vec![(1, 2)], Vec::new(), Vec::new(), vec![1], 100),
             cols: AxisMap::identity(100),
         };
+        let naming = Naming::new(&["x".into()], &["y".into(), "x".into()], [("A".into(), "1".into())]);
         for text in &texts {
             let tokens = tokenize(text);
-            let _ = render(&tokens);
             let _ = super::relative_form(&tokens, 1, 1);
             let _ = render(&shift(&tokens, -1, -1));
-            let _ = render(&remap(&tokens, &map, |_| None));
+            let read = naming.read(&tokens);
+            let moved = remap(&read, &map, |_| Some(&map));
+            let _ = (super::widens(&read, &moved), super::retargets(&read, &map, |_| None));
+            // Every formula written back reads as the same one.
+            for tokens in [&tokens[..], &read, &moved] {
+                let written = render(tokens);
+                assert!(same(&tokenize(&written), tokens), "{text:?} written as {written:?}");
+            }
         }
     }
 
@@ -899,6 +892,16 @@ mod tests {
             "LOG10(A1)+ATAN2(B1,C1)",
             "_xlfn.XLOOKUP(A1,B:B,C:C)",
             "SUM(A1:A5 B2:B6)",
+            "Calc!Rate*'Old name'!Rate+Calc!#REF!",
+            "SUM(Calc:End!B9,'Old name:End'!B9,[1]Calc:End!B9,'[1]Old name:End'!B9)",
+            "[1]!Rate+[1]Sheet1!Rate+'[1]Price list'!Rate+'[1]Price list'!A1",
+            "SUM([1]!Rates[Amount],Calc!Rates[[#This Row],[Weight '[kg']]])",
+            "[1]!Convert(A1,Calc!$B:$B)+[0]!Rate",
+            "#REF!A1+SUM(#REF!$A$1:B2)+#REF!Rate+#REF!#REF!+#REF!",
+            "[FY2024.xlsx]Sheet1!A1+'[FY 2024.xlsx]Year end'!A1",
+            "Table1[Weight'[kg']]+B2",
+            "Table1[Weight'[kg]+B2",
+            "'It''s here'!Rate",
         ] {
             round_trip(f);
         }
@@ -911,8 +914,23 @@ mod tests {
             t.iter().filter_map(|t| if let Token::Ref(r) = t { Some(r) } else { None }).collect();
         assert_eq!(refs.len(), 2);
         assert_eq!(refs[0].sheet.as_deref(), Some("My Sheet"));
-        assert!(matches!(refs[0].end, Some(Point::Cell { row: 3, col: 3, .. })));
+        assert!(matches!(refs[0].target, Target::Cells { end: Some(Point::Cell { row: 3, col: 3, .. }), .. }));
         assert!(t.contains(&Token::Text("Rate".into())));
+        // What a sheet name qualifies is a reference too, and so is what is
+        // left of one whose sheet or cells were deleted.
+        for (f, sheet, target) in [
+            ("Calc!Rate", Some("Calc"), Target::Name("Rate".into())),
+            ("'[1]Price list'!Rate", Some("[1]Price list"), Target::Name("Rate".into())),
+            ("[1]!Rates[Amount]", Some("[1]"), Target::Name("Rates[Amount]".into())),
+            ("Calc:End!#REF!", Some("Calc:End"), Target::Gone),
+            ("#REF!A1", Some("[#REF]"), super::parse_cells("A1").unwrap().0),
+            ("#REF!", None, Target::Gone),
+        ] {
+            assert_eq!(tokenize(f), [Token::Ref(Reference { sheet: sheet.map(str::to_owned), target })], "{f}");
+        }
+        // A function's name is not a cell, though it may read as one.
+        assert_eq!(tokenize("[1]!LOG10(1)").len(), 4);
+        assert!(!tokenize("LOG10(1)+Tax1[Rate]").iter().any(|t| matches!(t, Token::Ref(_))));
         // Bare numbers and names that only look like references are not.
         assert!(!tokenize("2+3").iter().any(|t| matches!(t, Token::Ref(_))));
         assert!(!tokenize("A+B").iter().any(|t| matches!(t, Token::Ref(_))));
@@ -931,21 +949,21 @@ mod tests {
             round_trip(f);
         }
         assert_eq!(render(&shift(&tokenize("SUM(Jan:Dec!B5)+[1]Data!B1"), 1, 0)), "SUM(Jan:Dec!B6)+[1]Data!B2");
+        // The name of a file the other workbook does not link to, as shown.
+        assert_eq!(render(&shift(&tokenize("[FY2024.xlsx]Sheet1!A1"), 1, 0)), "[FY2024.xlsx]Sheet1!A2");
+        assert_eq!(render(&shift(&tokenize("Calc!Rate1+#REF!B5+#REF!"), 1, 0)), "Calc!Rate1+#REF!B6+#REF!");
         let map = rows_inserted_at(1, 1);
         assert_eq!(
-            render(&remap(&tokenize("SUM(Jan:Dec!B5)+[1]Data!B1+B1"), &map, |_| None)),
-            "SUM(Jan:Dec!B5)+[1]Data!B1+B2"
+            render(&remap(&tokenize("SUM(Jan:Dec!B5)+[1]Data!B1+#REF!B1+B1"), &map, |_| None)),
+            "SUM(Jan:Dec!B5)+[1]Data!B1+#REF!B1+B2"
         );
     }
 
     #[test]
     fn sheet_names_that_read_as_references_are_quoted() {
         let r = |sheet: &str| {
-            render(&[Token::Ref(Reference {
-                sheet: Some(sheet.into()),
-                start: Point::Cell { row: 1, col: 1, row_abs: false, col_abs: false },
-                end: None,
-            })])
+            let start = Point::Cell { row: 1, col: 1, row_abs: false, col_abs: false };
+            render(&[Token::Ref(Reference { sheet: Some(sheet.into()), target: Target::Cells { start, end: None } })])
         };
         assert_eq!(r("R2C3"), "'R2C3'!A1");
         assert_eq!(r("TRUE"), "'TRUE'!A1");
@@ -957,7 +975,6 @@ mod tests {
         // Base rows 2..=6 summed; row 2 moved below the total (to 9); rows 3..=6 move up one.
         let pairs = vec![(1, 1), (3, 2), (4, 3), (5, 4), (6, 5), (7, 6)];
         let map = SheetMap {
-            renamed_to: None,
             rows: AxisMap::new(pairs, vec![(2, 9)], vec![], vec![], 1_048_576),
             cols: AxisMap::identity(16_384),
         };
@@ -983,16 +1000,17 @@ mod tests {
         assert!(same(&tokenize("sum( a1 , B2 )"), &tokenize("SUM(A1,B2)")));
         assert!(!same(&tokenize("SUM(A1,B2)"), &tokenize("SUM(A1,B3)")));
         assert!(!same(&tokenize("\"a\""), &tokenize("\"A\"")));
+        assert!(same(&tokenize("calc!rate + [1]!Fee"), &tokenize("Calc!Rate+[1]!FEE")));
+        for (a, b) in [("Calc!Rate", "Calc!Fee"), ("Calc!Rate", "Model!Rate"), ("Calc!Rate", "Rate"), ("#REF!A1", "A1")]
+        {
+            assert!(!same(&tokenize(a), &tokenize(b)), "{a} and {b}");
+        }
     }
 
     fn rows_inserted_at(at: u32, count: u32) -> SheetMap {
         // Content rows 1..=50 on the base side; `count` rows inserted before `at`.
         let pairs = (1..=50).map(|r| (r, if r >= at { r + count } else { r })).collect();
-        SheetMap {
-            renamed_to: None,
-            rows: AxisMap::new(pairs, vec![], vec![], vec![], 1_048_576),
-            cols: AxisMap::identity(16_384),
-        }
+        SheetMap { rows: AxisMap::new(pairs, vec![], vec![], vec![], 1_048_576), cols: AxisMap::identity(16_384) }
     }
 
     #[test]
@@ -1009,7 +1027,6 @@ mod tests {
     fn remap_shrinks_or_breaks_on_deleted_rows() {
         let pairs = (1..=20).filter(|r| *r != 10).map(|r| (r, if r > 10 { r - 1 } else { r })).collect();
         let map = SheetMap {
-            renamed_to: None,
             rows: AxisMap::new(pairs, vec![], vec![10], vec![], 1_048_576),
             cols: AxisMap::identity(16_384),
         };
@@ -1021,10 +1038,18 @@ mod tests {
     }
 
     #[test]
-    fn remap_follows_other_sheets_and_renames() {
-        let notes = SheetMap { renamed_to: Some("Notes 2025".into()), ..rows_inserted_at(1, 2) };
-        let here = SheetMap { renamed_to: None, rows: AxisMap::identity(1_048_576), cols: AxisMap::identity(16_384) };
+    fn remap_follows_other_sheets() {
+        let notes = rows_inserted_at(1, 2);
+        let here = SheetMap { rows: AxisMap::identity(1_048_576), cols: AxisMap::identity(16_384) };
         let lookup = |s: &str| (s.eq_ignore_ascii_case("notes")).then_some(&notes);
-        assert_eq!(render(&remap(&tokenize("Notes!B2+A1+Other!A1"), &here, lookup)), "'Notes 2025'!B4+A1+Other!A1");
+        // A sheet's name keeps its place: names are read before cells are
+        // carried over. What names no cells of that sheet stays as it is.
+        for (base, moved) in [
+            ("Notes!B2+A1+Other!A1", "Notes!B4+A1+Other!A1"),
+            ("Notes!Rate+Notes!#REF!", "Notes!Rate+Notes!#REF!"),
+            ("SUM(Notes:End!B2)+[1]Notes!B2", "SUM(Notes:End!B2)+[1]Notes!B2"),
+        ] {
+            assert_eq!(render(&remap(&tokenize(base), &here, lookup)), moved);
+        }
     }
 }

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::cellref::{Range, cell_name, col_name};
 use crate::diff::{Change, Kind, Location, Place, Property, Status};
 use crate::formula::{SheetMap, map_range};
-use crate::links::LinkMap;
+use crate::links::Naming;
 use crate::model::{LineProps, RangeRule, Sheet, line_at};
 use crate::styles::Styles;
 
@@ -346,7 +346,7 @@ type RuleKey<'k> = &'k dyn Fn(&Placed<'_>, Option<Carry<'_>>) -> String;
 
 /// What carries a base rule's formulas to the other workbook: the sheet
 /// pair's alignment and the workbooks' external links.
-type Carry<'a> = (&'a SheetMap, &'a LinkMap);
+type Carry<'a> = (&'a SheetMap, &'a Naming);
 
 /// Rules over ranges (validation, conditional formatting, hyperlinks),
 /// matched in three passes: the same (mapped) ranges and rule is no change;
@@ -360,11 +360,8 @@ fn rule_text(rule: &RangeRule, carry: Option<Carry<'_>>) -> String {
     for f in &rule.formulas {
         let tokens = crate::formula::tokenize(f);
         let tokens = match carry {
-            // The other workbook's link numbers first, then its rows and columns.
-            Some((map, links)) => {
-                let relinked = links.relink(&tokens);
-                crate::formula::remap(relinked.as_deref().unwrap_or(&tokens), map, |_| None)
-            }
+            // The other workbook's names first, then its rows and columns.
+            Some((map, naming)) => crate::formula::remap(&naming.read(&tokens), map, |_| None),
             None => tokens,
         };
         text.push_str("; formula=");
@@ -373,7 +370,13 @@ fn rule_text(rule: &RangeRule, carry: Option<Carry<'_>>) -> String {
     text
 }
 
-fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], (fwd, links): Carry<'_>) -> Vec<Change> {
+fn rule_changes(
+    id: &str,
+    kind: Kind,
+    base: &[RangeRule],
+    other: &[RangeRule],
+    (fwd, naming): Carry<'_>,
+) -> Vec<Change> {
     let sorted = |ranges: &[Range]| {
         let mut m = ranges.to_vec();
         m.sort_unstable();
@@ -411,7 +414,7 @@ fn rule_changes(id: &str, kind: Kind, base: &[RangeRule], other: &[RangeRule], (
             if left_done[i] {
                 continue;
             }
-            let Some(queue) = available.get_mut(&key(l, Some((fwd, links)))) else { continue };
+            let Some(queue) = available.get_mut(&key(l, Some((fwd, naming)))) else { continue };
             let Some(j) = std::iter::from_fn(|| queue.pop_front()).find(|&j| !right_done[j]) else { continue };
             left_done[i] = true;
             right_done[j] = true;
@@ -473,22 +476,22 @@ pub fn sheet_object_changes(
     o: Side,
     fwd: &SheetMap,
     inv: &SheetMap,
-    links: &LinkMap,
+    naming: &Naming,
 ) -> Vec<Change> {
     let mut out = format_changes(id, b, o, fwd, inv);
     out.extend(layout_changes(id, Kind::Row, b, o, &fwd.rows, &inv.rows));
     out.extend(layout_changes(id, Kind::Column, b, o, &fwd.cols, &inv.cols));
     out.extend(merge_changes(id, b, o, fwd));
     out.extend(comment_changes(id, b, o, fwd));
-    out.extend(rule_changes(id, Kind::Validation, &b.sheet.validations, &o.sheet.validations, (fwd, links)));
+    out.extend(rule_changes(id, Kind::Validation, &b.sheet.validations, &o.sheet.validations, (fwd, naming)));
     out.extend(rule_changes(
         id,
         Kind::ConditionalFormat,
         &b.sheet.conditional_formats,
         &o.sheet.conditional_formats,
-        (fwd, links),
+        (fwd, naming),
     ));
-    out.extend(hyperlink_changes(id, b, o, (fwd, links)));
+    out.extend(hyperlink_changes(id, b, o, (fwd, naming)));
     if b.sheet.visibility != o.sheet.visibility {
         let mut c = change(format!("{id}:sheet:visibility"), Kind::Sheet, Status::Changed, None, None);
         c.properties = vec![prop(
