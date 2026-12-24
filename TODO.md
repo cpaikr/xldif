@@ -30,9 +30,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: wrong or missing results
 
-8. **Weekday codes `aaa` and `aaaa`** are shown as those letters
-   (`2025-12-19(aaa)`). They are common in Korean workbooks. Decided: `금`
-   and `금요일`; the text Excel shows needs a check on Windows.
 17. **With `--formats`**, a change to a gradient fill's colours, the reading
     order, or last-line justification (`justifyLastLine`) reports nothing,
     and no document says so.
@@ -43,9 +40,6 @@ Numbers are never reused; a missing one has landed.
 37. **`not_compared` misses** data connections, query tables, the data model,
     slicer and timeline caches, and scenarios. No document says that tab
     colours, frozen panes, and page setup are left out.
-38. **More codes of the kind of 8:** under `[$-412]`, `ddd`, `dddd`, `mmmm`,
-    and `AM/PM` show English; `[$-F800]` shows an English long date; `e` for
-    the year shows the letter.
 43. **A drop-down whose items hold commas** compares by a flattened copy. Excel
     keeps the list as typed in `<mc:Choice><x12ac:list>` and a copy without
     its quotes in `<mc:Fallback><formula1>`, which is what xldif reads, so
@@ -159,6 +153,9 @@ verified. See [PLAN.md](PLAN.md#risks-to-watch) for details:
 - built-in number formats 27–36 and 50–58 other than 31 (only 31 has been
   observed in Excel), and the currency, negative-number, and accounting
   formats 5–8 and 37–44 under regional settings other than Korean;
+- the Korean names of days, months, AM, and PM that `aaa`, `aaaa`, and a
+  Korean locale tag show (`korean` in `numfmt.rs`), and `e` for the year:
+  `scripts/display_parity.py --probe` asks Excel;
 - the `oleObject` and `control` relationship kinds named by the
   `not_compared` warning (`drawing`, `table`, `chartsheet`, `ctrlProp`, and
   `package` were observed in Excel-saved files);

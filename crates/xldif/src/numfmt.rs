@@ -11,9 +11,11 @@
 //! What is not reproduced: column width (`####` for text that does not fit,
 //! and `*` fill characters, which are dropped), padding at the edges (`_x`
 //! and `?` spaces are trimmed from the ends), colors, and locale: `/` is
-//! the date separator as written, and built-in formats whose code depends
-//! on the locale (`builtin:<id>`) show dates in ISO form and currency as
-//! Excel does under Korean settings (see `locale_builtin`).
+//! the date separator as written, days and months have English names unless
+//! the code says Korean (see `korean`), and formats that depend on the
+//! locale show dates in ISO form and currency as Excel does under Korean
+//! settings (see `locale_builtin`): the built-in ones without a code
+//! (`builtin:<id>`), and the system's long date and time.
 
 // Short names (v for a value, d for a decimal, n for a count) read best here.
 #![allow(clippy::many_single_char_names)]
@@ -105,6 +107,39 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const KOREAN_DAYS: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
+
+/// What the locale in a `[$…]` tag, such as `[$-412]`, changes of a section.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Locale {
+    /// Names of days and months, and AM and PM, are in Korean.
+    Korean,
+    /// The system's own long date or time format stands in for the code.
+    SystemDate,
+    SystemTime,
+    /// Any other, which changes nothing here: names are in English.
+    Other,
+}
+
+impl Locale {
+    /// Reads what follows the currency symbol and the hyphen: a hexadecimal
+    /// number, whose last four digits are the language and those before them
+    /// the calendar and the shape of digits (`412`, `1000412`), or a culture's
+    /// name (`ko-KR`, and `x-sysdate` and `x-systime` from [MS-XLSX] 2.5.4),
+    /// with those after a comma.
+    fn parse(tag: &str) -> Self {
+        let name = tag.split(',').next().unwrap_or_default();
+        match u32::from_str_radix(name, 16).map(|n| n & 0xFFFF) {
+            Ok(0x0412) => Self::Korean,
+            Ok(0xF800) => Self::SystemDate,
+            Ok(0xF400) => Self::SystemTime,
+            _ if name.eq_ignore_ascii_case("ko-KR") => Self::Korean,
+            _ if name.eq_ignore_ascii_case("x-sysdate") => Self::SystemDate,
+            _ if name.eq_ignore_ascii_case("x-systime") => Self::SystemTime,
+            _ => Self::Other,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
@@ -127,6 +162,8 @@ enum Tok {
     /// An `m` run not yet known to be a month or a minute.
     MonthOrMinute(usize),
     Day(usize),
+    /// `aaa` or `aaaa`: the day of the week in Korean.
+    KoreanDay(usize),
     Hour(usize),
     Second(usize),
     /// Fraction-of-second digits after `ss`.
@@ -486,6 +523,7 @@ fn parse_section(code: &str) -> Section {
     let chars: Vec<char> = code.chars().collect();
     let mut toks: Vec<Tok> = Vec::new();
     let mut cond = None;
+    let mut locale = Locale::Other;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -516,7 +554,9 @@ fn parse_section(code: &str) -> Section {
             '[' => {
                 let end = chars[i + 1..].iter().position(|&c| c == ']').map_or(chars.len(), |p| i + 1 + p);
                 let inner: String = chars[i + 1..end].iter().collect();
-                bracket(&inner, &mut toks, &mut cond);
+                if let Some(tag) = bracket(&inner, &mut toks, &mut cond) {
+                    locale = tag;
+                }
                 i = end + 1;
                 continue;
             }
@@ -571,6 +611,12 @@ fn parse_section(code: &str) -> Section {
                 i += 3;
                 continue;
             }
+            'A' | 'a' if run(&chars, i, 'a') >= 3 => {
+                let n = run(&chars, i, 'a');
+                toks.push(Tok::KoreanDay(n));
+                i += n;
+                continue;
+            }
             'y' | 'Y' | 'm' | 'M' | 'd' | 'D' | 'h' | 'H' | 's' | 'S' => {
                 let lower = c.to_ascii_lowercase();
                 let n = run(&chars, i, lower);
@@ -589,18 +635,44 @@ fn parse_section(code: &str) -> Section {
         }
         i += 1;
     }
+    // What the system's format is, no file says, so its date and time show in
+    // ISO form, as those of `locale_builtin` do.
+    let toks = match locale {
+        Locale::SystemDate => vec![Tok::Year(4), lit("-"), Tok::Month(2), lit("-"), Tok::Day(2)],
+        Locale::SystemTime => vec![Tok::Hour(2), lit(":"), Tok::Minute(2), lit(":"), Tok::Second(2)],
+        Locale::Korean => toks.into_iter().flat_map(korean).collect(),
+        Locale::Other => toks,
+    };
     finish_section(toks, cond)
 }
 
+fn lit(text: &str) -> Tok {
+    Tok::Lit(text.to_owned())
+}
+
+/// A part of a date as it shows under a Korean locale tag, where it has a name
+/// there: `ddd` is 금, `mmm` 12, `mmmm` 12월, and `AM/PM` 오전 or 오후.
+/// Unverified against Excel, as are `aaa` and `aaaa`.
+fn korean(tok: Tok) -> Vec<Tok> {
+    vec![match tok {
+        Tok::Day(n @ 3..) => Tok::KoreanDay(n),
+        // `m` in a run of three or more is always a month.
+        Tok::MonthOrMinute(3 | 5) => Tok::Month(1),
+        Tok::MonthOrMinute(4 | 6..) => return vec![Tok::Month(1), lit("월")],
+        Tok::AmPm(am, _) if am.len() > 1 => Tok::AmPm("오전".to_owned(), "오후".to_owned()),
+        tok => tok,
+    }]
+}
+
 /// A `[...]` part: a currency or locale, elapsed time, a condition, or a
-/// color (ignored).
-fn bracket(inner: &str, toks: &mut Vec<Tok>, cond: &mut Option<Cond>) {
+/// color (ignored). Gives the locale, if it names one.
+fn bracket(inner: &str, toks: &mut Vec<Tok>, cond: &mut Option<Cond>) -> Option<Locale> {
     if let Some(rest) = inner.strip_prefix('$') {
-        let symbol = rest.split('-').next().unwrap_or_default();
+        let (symbol, tag) = rest.split_once('-').map_or((rest, None), |(symbol, tag)| (symbol, Some(tag)));
         if !symbol.is_empty() {
             push_lit(toks, symbol);
         }
-        return;
+        return tag.map(Locale::parse);
     }
     let lower = inner.to_ascii_lowercase();
     if let Some(first) = lower.chars().next()
@@ -608,7 +680,7 @@ fn bracket(inner: &str, toks: &mut Vec<Tok>, cond: &mut Option<Cond>) {
         && lower.chars().all(|c| c == first)
     {
         toks.push(Tok::Elapsed(first, lower.len()));
-        return;
+        return None;
     }
     let ops = [("<=", Op::Le), (">=", Op::Ge), ("<>", Op::Ne), ("<", Op::Lt), (">", Op::Gt), ("=", Op::Eq)];
     for (text, op) in ops {
@@ -616,9 +688,10 @@ fn bracket(inner: &str, toks: &mut Vec<Tok>, cond: &mut Option<Cond>) {
             if let Ok(rhs) = rest.trim().parse() {
                 *cond = Some(Cond { op, rhs });
             }
-            return;
+            break;
         }
     }
+    None
 }
 
 fn finish_section(mut toks: Vec<Tok>, cond: Option<Cond>) -> Section {
@@ -634,7 +707,15 @@ fn finish_section(mut toks: Vec<Tok>, cond: Option<Cond>) -> Section {
         }
     }
     let date = toks.iter().any(is_date_tok);
-    let has_date = toks.iter().any(|t| matches!(t, Tok::Year(_) | Tok::Month(_) | Tok::Day(_)));
+    if date {
+        // `e` in a date is the year, also before a sign: `e-mm-dd`.
+        let year = |t| match t {
+            Tok::Exp(plus) => vec![Tok::Year(4), lit(if plus { "+" } else { "-" })],
+            t => vec![t],
+        };
+        toks = toks.into_iter().flat_map(year).collect();
+    }
+    let has_date = toks.iter().any(|t| matches!(t, Tok::Year(_) | Tok::Month(_) | Tok::Day(_) | Tok::KoreanDay(_)));
     let has_time = toks.iter().any(|t| is_time(t) || matches!(t, Tok::Minute(_) | Tok::SubSec(_)));
     let elapsed = toks.iter().any(|t| matches!(t, Tok::Elapsed(..)));
     let text = toks.contains(&Tok::At);
@@ -649,7 +730,6 @@ fn finish_section(mut toks: Vec<Tok>, cond: Option<Cond>) -> Section {
                 Tok::Percent => Tok::Lit("%".to_owned()),
                 Tok::Slash => Tok::Lit("/".to_owned()),
                 Tok::Denom(n) => Tok::Lit(n.to_string()),
-                Tok::Exp(plus) => Tok::Lit(if plus { "E+" } else { "E-" }.to_owned()),
                 other => other,
             })
             .collect();
@@ -666,6 +746,7 @@ fn is_date_tok(t: &Tok) -> bool {
             | Tok::Minute(_)
             | Tok::MonthOrMinute(_)
             | Tok::Day(_)
+            | Tok::KoreanDay(_)
             | Tok::Hour(_)
             | Tok::Second(_)
             | Tok::SubSec(_)
@@ -1324,6 +1405,12 @@ fn render_date(section: &Section, v: f64, date1904: bool) -> Option<String> {
                 3 => out.push_str(&DAYS[t.weekday][..3]),
                 _ => out.push_str(DAYS[t.weekday]),
             },
+            Tok::KoreanDay(n) => {
+                out.push_str(KOREAN_DAYS[t.weekday]);
+                if *n > 3 {
+                    out.push_str("요일");
+                }
+            }
             Tok::Hour(n) => {
                 let h = if twelve {
                     match t.hour % 12 {
@@ -1475,6 +1562,71 @@ mod tests {
         assert_eq!(show("yyyy-mm-dd", -1.0), "########");
         assert_eq!(show("builtin:31", 45_292.0), "2024-01-01");
         assert_eq!(Format::parse("builtin:31").iso_date(45_292.0, false).as_deref(), Some("2024-01-01"));
+    }
+
+    /// 2025-12-19 was a Friday. Unverified against Excel.
+    #[test]
+    fn days_and_months_in_korean() {
+        let friday = 46_010.0;
+        for (code, v, want) in [
+            ("aaa", friday, "금"),
+            ("aaaa", friday, "금요일"),
+            ("AAA", friday + 1.0, "토"),
+            ("yyyy-mm-dd(aaa)", friday, "2025-12-19(금)"),
+            ("yyyy\"년\" m\"월\" d\"일\" aaaa", friday + 2.0, "2025년 12월 21일 일요일"),
+            ("[$-411]aaa", friday, "금"),
+            ("[$-412]aaa;@", friday, "금"),
+            ("[$-412]ddd", friday, "금"),
+            ("[$-ko-KR]dddd", friday, "금요일"),
+            ("[$-KO-kr]mmm", friday, "12"),
+            ("[$-412]d/mmm/yy", friday, "19/12/25"),
+            ("[$-1000412]mmmm", friday, "12월"),
+            ("[$-00000412]yyyy\"년\" mmmm", friday, "2025년 12월"),
+            ("[$-ko-KR,100]dddd", friday, "금요일"),
+            ("[$-412]AM/PM h:mm", 0.6, "오후 2:24"),
+            ("h:mm [$-412]am/pm", 0.25, "6:00 오전"),
+            ("[$-412]h:mm a/p", 0.25, "6:00 a"),
+            ("[$-412]yyyy-mm-dd h:mm", friday, "2025-12-19 0:00"),
+            // Another locale leaves the names in English.
+            ("[$-409]dddd, mmmm d", friday, "Friday, December 19"),
+            ("[$-80412]ddd", friday, "금"),
+            ("[$-10411]ddd", friday, "Fri"),
+        ] {
+            assert_eq!(show(code, v), want, "{code} {v}");
+        }
+        // The weekday follows the date system.
+        assert_eq!(Format::parse("aaa").display(&Value::Number(friday - 1462.0), true), "금");
+        // The tag of one section says nothing of the next, and an amount is
+        // still an amount.
+        assert_eq!(show("[$-412]0;ddd", -1.0), "Sun");
+        assert_eq!(show("[$₩-412]#,##0", 1234.0), "₩1,234");
+        let iso = |code: &str| Format::parse(code).iso_date(friday, false);
+        assert_eq!(iso("aaa").as_deref(), Some("2025-12-19"));
+        assert_eq!(iso("[$-412]dddd").as_deref(), Some("2025-12-19"));
+    }
+
+    #[test]
+    fn e_in_a_date_is_the_year() {
+        assert_eq!(show("e-mm-dd", 46_010.0), "2025-12-19");
+        assert_eq!(show("E-mm-dd", 46_010.0), "2025-12-19");
+        assert_eq!(show("mm/e", 46_010.0), "12/2025");
+        assert_eq!(Format::parse("e-mm").iso_date(46_010.0, false).as_deref(), Some("2025-12-19"));
+        assert_eq!(show("0.00E+00", 12_345.0), "1.23E+04");
+    }
+
+    #[test]
+    fn the_systems_date_and_time_show_in_iso_form() {
+        let v = 46_010.604_166_67;
+        for date in ["[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy", "[$-f800]dddd;@", "[$-x-sysdate]dddd, mmmm dd, yyyy"] {
+            assert_eq!(show(date, v), "2025-12-19", "{date}");
+        }
+        for time in ["[$-F400]h:mm:ss\\ AM/PM", "[$-x-systime]h:mm:ss AM/PM"] {
+            assert_eq!(show(time, v), "14:30:00", "{time}");
+        }
+        let iso = |code: &str, v: f64| Format::parse(code).iso_date(v, false);
+        assert_eq!(iso("[$-F800]dddd", 46_010.0).as_deref(), Some("2025-12-19"));
+        assert_eq!(iso("[$-F400]h:mm", 0.25).as_deref(), Some("06:00:00"));
+        assert_eq!(Format::parse("[$-F800]dddd;@").display(&Value::Text("미정".into()), false), "미정");
     }
 
     /// Currency and accounting built-ins, as Korean Excel shows them

@@ -298,7 +298,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   total, and the top-level `omitted` the sum of each sheet's. Each cell may
   carry `numberFormat` (the code `display` follows, absent for General;
   for a built-in id without a code in the file, the code xldif renders it
-  with) and `hiddenRow` / `hiddenColumn` (only when true).
+  with; the system's long date and time, `[$-F800]` and `[$-F400]`, show in
+  ISO form) and `hiddenRow` / `hiddenColumn` (only when true).
 - Bare `xldif` prints exactly `xldif --help`.
 - `metadata` is `{tool: "xldif", version, contract}`.
 - A success may add `advisories`, notices about xldif itself kept apart
