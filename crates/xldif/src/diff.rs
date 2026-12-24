@@ -700,18 +700,22 @@ fn workbook_objects(
     let other_names: HashMap<(String, Option<usize>), &DefinedName> =
         other.defined_names.iter().map(|n| (key(n), n)).collect();
     let paired: HashMap<usize, usize> = pairs.iter().map(|&(bi, oi, _)| (bi, oi)).collect();
+    // A name goes with the sheet it belongs to.
     let counterpart = |n: &DefinedName| {
-        // A name goes with the sheet it belongs to.
-        let scope = n.scope.map(|sheet| paired.get(&sheet).copied());
-        if scope == Some(None) { None } else { other_names.get_key_value(&(n.name.to_lowercase(), scope.flatten())) }
+        let scope = n.scope.and_then(|sheet| paired.get(&sheet).copied());
+        other_names.get_key_value(&(n.name.to_lowercase(), scope))
     };
     // A name's references all say their sheet.
     let nowhere = || SheetMap { rows: AxisMap::identity(MAX_ROW), cols: AxisMap::identity(MAX_COL) };
     let carry = Carry { this: &Ways { to: nowhere(), back: nowhere() }, sheets, naming };
+    // The change of a sheet that only one workbook has says that its names are
+    // gone, or new, with it.
+    let has_sheet = |n: &DefinedName, sheets: &HashSet<usize>| n.scope.is_none_or(|sheet| sheets.contains(&sheet));
+    let (in_base, in_other) = pairs.iter().map(|&(bi, oi, _)| (bi, oi)).unzip();
     let mut out = Vec::new();
     let mut matched = HashSet::new();
     let loc = |d: &DefinedName| Some(Location { text: Some(d.refers_to.clone()), ..Location::default() });
-    for n in &base.defined_names {
+    for n in base.defined_names.iter().filter(|n| has_sheet(n, &in_base)) {
         match counterpart(n) {
             Some((k, o)) => {
                 matched.insert(k);
@@ -734,7 +738,7 @@ fn workbook_objects(
             None => out.push(Change { id: id(base, n), status: Status::OnlyBase, base: loc(n), ..blank() }),
         }
     }
-    for o in &other.defined_names {
+    for o in other.defined_names.iter().filter(|o| has_sheet(o, &in_other)) {
         if !matched.contains(&key(o)) {
             out.push(Change { id: id(other, o), status: Status::OnlyOther, other: loc(o), ..blank() });
         }

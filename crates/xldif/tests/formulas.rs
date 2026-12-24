@@ -1032,8 +1032,8 @@ fn a_sheets_own_name_goes_with_its_sheet() {
     );
     let c = compare_books(&base, &other);
     assert_eq!((c.summary.sheets_renamed, c.summary.sheets_only_base), (2, 1));
-    let found = ["name:Notes!Rate Changed 3→8", "name:Old!Rate OnlyBase 4→", "name:Model!Fee OnlyOther →9"];
-    assert_eq!(objects(&c), found);
+    // Old's own name went with it, which the sheet's change says.
+    assert_eq!(objects(&c), ["name:Notes!Rate Changed 3→8", "name:Model!Fee OnlyOther →9"]);
     let (inspected, _) = xldif::views::inspect("other.xlsx", &other);
     let scopes: Vec<Option<&str>> = inspected.defined_names.iter().map(|n| n.scope.as_deref()).collect();
     assert_eq!(scopes, [None, Some("NOTES"), Some("Model"), Some("Model")]);

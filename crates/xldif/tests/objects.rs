@@ -728,6 +728,26 @@ fn a_rule_left_as_it_was_over_a_deleted_row_says_what_was_expected() {
     }
 }
 
+/// The sheet's own change says that its names went, or came, with it.
+#[test]
+fn names_of_a_sheet_only_one_workbook_has_are_not_listed() {
+    let book = |own: bool| {
+        let rows = labelled(&LINES);
+        let mut book = xldif_fixtures::raw::RawBook::new().sheet("Entry", &rows);
+        let mut names = r#"<definedName name="Total">Entry!$B$10</definedName><definedName name="Rate" localSheetId="0">Entry!$B$2</definedName>"#.to_owned();
+        if own {
+            book = book.sheet("Calc", &labelled(&["a", "b", "c"]));
+            names += r#"<definedName name="Rate" localSheetId="1">Calc!$B$2</definedName><definedName name="Area" localSheetId="1">Calc!$A$1:$C$3</definedName>"#;
+        }
+        read_bytes(book.workbook_after(&format!("<definedNames>{names}</definedNames>")).build()).unwrap()
+    };
+    for (base, other, status) in [(true, false, Status::OnlyBase), (false, true, Status::OnlyOther)] {
+        let c = compare("a", &book(base), "b", &book(other), CompareOptions::default());
+        assert!(c.objects.is_empty(), "{:?}", c.objects);
+        assert_eq!(c.sheets.iter().filter(|s| s.status == status).count(), 1);
+    }
+}
+
 /// A sheet of these lines with a merge and a note on row 5.
 fn marked(lines: &[&str], merge: &str, note: &str) -> xldif::model::Workbook {
     let main = xldif_fixtures::raw::MAIN_NS;

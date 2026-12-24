@@ -100,6 +100,9 @@ reference became `#REF!`, and a range that leaves out a line it covered
 before, because the line was moved past the others or another one was typed
 over it.
 
+The names that belong to a sheet only one workbook has are not listed: that
+sheet's own change covers them.
+
 ## Explain what matters
 
 - Lead with the figures the user cares about: totals, the line items that

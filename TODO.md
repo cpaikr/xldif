@@ -89,8 +89,6 @@ Numbers are never reused; a missing one has landed.
     links wholly on inserted or deleted rows or columns are covered by that
     change, and so is a merge that shrank to one cell. Comments are always
     listed, since nothing else shows them.
-34. **Names scoped to a sheet only one workbook has** are listed one by one.
-    Decided: the sheet's change covers them.
 35. **False changes in a conditional format's text:** an `x14:id` that differs
     between saves (leave `extLst` out), a style whose `numFmtId` alone was
     renumbered, and `<b/>` against `<b val="1"/>`. Decided: describe the style
