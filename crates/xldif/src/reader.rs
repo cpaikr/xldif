@@ -24,7 +24,7 @@ use crate::model::{
     Sheet, SheetKind, Value, Visibility, Warning, Workbook,
 };
 use crate::rich::{self, TextRun};
-use crate::sheet_objects::People;
+use crate::sheet_objects::{ConditionalFormats, People};
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
@@ -108,21 +108,23 @@ fn cell_of(sheet: &str, row: u32, col: u32) -> String {
     format!("{} on sheet {sheet:?}", cell_name(row, col))
 }
 
-/// A worksheet child element the model does not hold, by what it is.
+/// An element the model does not hold, by what it is: a child of the
+/// worksheet, or of an `<ext>` in its `extension` list, whose names are from
+/// [MS-XLSX] 2.2.4.12, not seen in saved files but for those of the rules.
 ///
 /// Autofilters are left out on purpose: most working files have one, so
 /// naming them would make the warning routine, and what a filter does is
 /// compared anyway (its range is a defined name, the rows it hides are row
 /// layout).
-fn unread_element(name: &str) -> Option<&'static str> {
+fn unread_element(name: &str, extension: bool) -> Option<&'static str> {
     match name {
-        // Its `protectedRanges` only matter on a protected sheet, so the
-        // sheet is counted once.
         "sheetProtection" => Some("sheet protection"),
-        // Newer Excel keeps some conditional formats and validations here,
-        // with sparklines and slicers.
-        "extLst" => Some("extension lists (newer conditional formats and validations, sparklines, slicers)"),
-        _ => None,
+        "sparklineGroups" => Some("sparklines"),
+        "slicerList" => Some("slicers"),
+        "timelineRefs" => Some("timelines"),
+        "protectedRanges" if extension => Some("protected ranges"),
+        "ignoredErrors" => None,
+        _ => extension.then_some("other extensions"),
     }
 }
 
@@ -604,6 +606,11 @@ fn parse_sheet(
     p.root(&["worksheet", "macrosheet", "dialogsheet"])?;
     // Addresses by relationship id, which many links may name.
     let mut addresses: HashMap<&str, [Arc<str>; 2]> = HashMap::new();
+    let mut conditional_formats = ConditionalFormats::default();
+    // Inside an `<ext>`, where newer Excel keeps rules that its older versions
+    // don't know. Which ones is said by its child: the case of its `uri`
+    // differs from the specification's.
+    let mut extension = false;
     let mut row: Option<Row> = None;
     let mut next_row = 1u32;
     let mut next_col = 1u32;
@@ -685,7 +692,15 @@ fn parse_sheet(
                     };
                     current.cells.push(Cell { col, value, formula: raw.formula, style });
                 }
-                "sheetData" | "cols" | "mergeCells" | "hyperlinks" | "dataValidations" | "tableParts" => {}
+                "sheetData"
+                | "cols"
+                | "mergeCells"
+                | "hyperlinks"
+                | "dataValidations"
+                | "tableParts"
+                | "extLst"
+                | "conditionalFormattings" => {}
+                "ext" => extension = true,
                 "col" => {
                     budget.take()?;
                     if let Some(props) = crate::sheet_objects::col_props(&e)? {
@@ -721,11 +736,10 @@ fn parse_sheet(
                 }
                 "conditionalFormatting" => {
                     budget.take()?;
-                    let rules = crate::sheet_objects::conditional_formatting(&e, &mut p, context.styles, budget)?;
-                    sheet.conditional_formats.extend(rules);
+                    conditional_formats.read(&e, &mut p, extension, context.styles, budget)?;
                 }
                 other => {
-                    if let Some(what) = unread_element(other) {
+                    if let Some(what) = unread_element(other, extension) {
                         notes.kind(NOT_COMPARED, what);
                     }
                     if let Some(what) = related_element(other)
@@ -737,11 +751,13 @@ fn parse_sheet(
                 }
             },
             Event::End(name) if name == "sheetData" => finish(row.take(), &mut sheet.rows),
+            Event::End(name) if name == "ext" => extension = false,
             Event::Eof => break,
             _ => {}
         }
     }
     finish(row.take(), &mut sheet.rows);
+    sheet.conditional_formats = conditional_formats.finish();
     normalize(&mut sheet.rows);
     sheet.layout.rows = disjoint_lines(std::mem::take(&mut sheet.layout.rows));
     sheet.layout.cols = disjoint_lines(std::mem::take(&mut sheet.layout.cols));

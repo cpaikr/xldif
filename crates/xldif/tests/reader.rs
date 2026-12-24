@@ -186,7 +186,7 @@ fn book_with_unread_content() -> Vec<u8> {
         .sheet_part(
             "Data",
             &format!(
-                r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetProtection sheet="1"/><protectedRanges><protectedRange sqref="A1" name="r"/></protectedRanges><autoFilter ref="A1:A1"/><extLst><ext uri="x"/></extLst></worksheet>"#
+                r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetProtection sheet="1"/><protectedRanges><protectedRange sqref="A1" name="r"/></protectedRanges><autoFilter ref="A1:A1"/><extLst><ext uri="x"/><ext uri="x"><x14:slicerList xmlns:x14="x"><x14:slicer r:id="rId9" xmlns:r="r"/></x14:slicerList></ext><ext><x14:sparklineGroups xmlns:x14="x"><x14:sparklineGroup/></x14:sparklineGroups></ext><ext><x15:timelineRefs xmlns:x15="x"/></ext><ext><x14:protectedRanges xmlns:x14="x"/></ext><ext><x14:ignoredErrors xmlns:x14="x"/></ext><ext><new xmlns="x"><conditionalFormatting/></new></ext></extLst></worksheet>"#
             ),
         )
         .sheet("Plain", r#"<row r="1"><c r="A1"><v>2</v></c></row>"#)
@@ -212,7 +212,11 @@ fn content_the_model_does_not_hold_is_named_in_one_warning() {
         "external links that name no workbook file (1)",
         "VBA macros (1)",
         "sheet protection (1)",
-        "extension lists (newer conditional formats and validations, sparklines, slicers) (1)",
+        "slicers (1)",
+        "sparklines (1)",
+        "timelines (1)",
+        "protected ranges (1)",
+        "other extensions (1)",
         "drawings (charts, pictures, shapes) (1)",
         "tables (2)",
         "pivot tables (1)",

@@ -1343,6 +1343,268 @@ fn a_rule_written_another_way_is_no_change() {
     );
 }
 
+/// What newer Excel keeps in a worksheet's extension list, as it writes it: each
+/// list in an `<ext>` of its own.
+fn extended(lists: &[&str]) -> String {
+    let list = |list: &&str| {
+        format!(
+            r#"<ext uri="{{u}}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">{list}</ext>"#
+        )
+    };
+    format!("<extLst>{}</extLst>", lists.iter().map(list).collect::<String>())
+}
+
+/// Conditional formats in the extension list, each rule with its cells.
+fn extended_formats(rules: &[(&str, &str)]) -> String {
+    let rule = |(sqref, rule): &(&str, &str)| {
+        let sqref = if sqref.is_empty() { String::new() } else { format!("<xm:sqref>{sqref}</xm:sqref>") };
+        format!("<x14:conditionalFormatting>{rule}{sqref}</x14:conditionalFormatting>")
+    };
+    let rules: String = rules.iter().map(rule).collect();
+    extended(&[&format!("<x14:conditionalFormattings>{rules}</x14:conditionalFormattings>")])
+}
+
+/// One version of Excel writes a rule in the worksheet's main list, and
+/// another in its extension list.
+#[test]
+fn a_rule_says_the_same_in_either_list() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let book = |rules: &str| {
+        let sheet =
+            format!(r#"<worksheet xmlns="{main}"><sheetData>{}</sheetData>{rules}</worksheet>"#, labelled(&LINES));
+        let styles = format!(
+            r#"<styleSheet xmlns="{main}"><dxfs><dxf><font><b/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf></dxfs></styleSheet>"#
+        );
+        let book = xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &sheet).sheet("Lists", &labelled(LISTS.1));
+        read_bytes(book.workbook_rel("styles", "styles.xml").part("xl/styles.xml", styles.as_bytes()).build()).unwrap()
+    };
+    let validation = |attrs: &str, sqref: &str, formulas: [&str; 2]| {
+        let [one, two] = formulas;
+        let numbered = |inside: fn(&str) -> String| {
+            let formula = |(n, f): (u32, &str)| format!("<formula{n}>{}</formula{n}>", inside(f));
+            [(1, one), (2, two)].into_iter().filter(|(_, f)| !f.is_empty()).map(formula).collect::<String>()
+        };
+        let in_main = numbered(str::to_owned);
+        let in_other = numbered(|f| format!("\n  <xm:f>{f}</xm:f>\n"))
+            .replace("<formula", "<x14:formula")
+            .replace("</formula", "</x14:formula");
+        [
+            book(&format!(
+                r#"<dataValidations count="1"><dataValidation {attrs} sqref="{sqref}">{in_main}</dataValidation></dataValidations>"#
+            )),
+            book(&extended(&[&format!(
+                r#"<x14:dataValidations count="1"><x14:dataValidation {attrs} xr:uid="{{A}}">{in_other}<xm:sqref>{sqref}</xm:sqref></x14:dataValidation></x14:dataValidations>"#
+            )])),
+        ]
+    };
+    let format = |rule: &str, extended: &str| {
+        [
+            book(&format!(r#"<conditionalFormatting sqref="B2:B5 C2">{rule}</conditionalFormatting>"#)),
+            book(&extended_formats(&[("B2:B5 C2", extended)])),
+        ]
+    };
+    let icons = |low: &str| {
+        format(
+            &format!(
+                r#"<cfRule type="iconSet" priority="4"><iconSet iconSet="3Flags"><cfvo type="percent" val="0"/><cfvo type="num" val="{low}"/><cfvo type="formula" val="$B$2" gte="0"/></iconSet></cfRule>"#
+            ),
+            &format!(
+                r#"<x14:cfRule type="iconSet" priority="4" id="{{B}}"><x14:iconSet iconSet="3Flags" custom="0"><x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo><x14:cfvo type="num"><xm:f>{low}</xm:f></x14:cfvo><x14:cfvo type="formula" gte="0"><xm:f>$B$2</xm:f></x14:cfvo></x14:iconSet></x14:cfRule>"#
+            ),
+        )
+    };
+    let bold = |f: &str, color: &str| {
+        format(
+            &format!(r#"<cfRule type="expression" dxfId="0" priority="2"><formula>{f}</formula></cfRule>"#),
+            &format!(
+                r#"<x14:cfRule type="expression" priority="7" id="{{C}}" stopIfTrue="0"><xm:f>{f}</xm:f><x14:dxf><font><b/></font><fill><patternFill><bgColor rgb="{color}"/></patternFill></fill></x14:dxf></x14:cfRule>"#
+            ),
+        )
+    };
+    let scale = |high: &str| {
+        format(
+            &format!(
+                r#"<cfRule type="colorScale" priority="1"><colorScale><cfvo type="min" val="0"/><cfvo type="max"/><color rgb="FFFF0000"/><color {high}/></colorScale></cfRule>"#
+            ),
+            &format!(
+                r#"<x14:cfRule type="colorScale" priority="1" id="{{D}}"><x14:colorScale><x14:cfvo type="min"/><x14:cfvo type="max"/><x14:color rgb="FFFF0000"/><x14:color {high} tint="0"/></x14:colorScale></x14:cfRule>"#
+            ),
+        )
+    };
+    let list = r#"type="list" allowBlank="1" showErrorMessage="1""#;
+    for (written, changed) in [
+        (validation(list, "B2:B5 C2", ["Lists!$A$2:$A$4", ""]), validation(list, "B2:B5 C2", ["Lists!$A$2:$A$3", ""])),
+        (
+            validation(r#"type="whole" operator="notBetween""#, "B2:B5", ["1", "B2+1"]),
+            validation(r#"type="whole" operator="between""#, "B2:B5", ["1", "B2+1"]),
+        ),
+        (bold("B2&gt;Lists!$B$2", "FFFFC7CE"), bold("B2&gt;Lists!$B$2", "FFC6EFCE")),
+        (icons("33"), icons("50")),
+        (scale(r#"theme="5""#), scale(r#"theme="6""#)),
+    ] {
+        let [in_main, in_other] = &written;
+        assert!(both_ways(in_main, in_other).iter().all(Vec::is_empty), "{:?}", objects(in_main, in_other));
+        assert!(in_other.warnings.is_empty(), "{:?}", in_other.warnings);
+        // A change is one whichever list the rule was in.
+        for base in &written {
+            let found = objects(base, &changed[1]);
+            assert!(found.len() == 1 && found[0].contains(" Changed rule "), "{found:?}");
+        }
+    }
+    // One without its cells reads as one of the main list does.
+    let nowhere = |rule: &str| {
+        let priority = rule.replace(" id=", r#" priority="1" id="#);
+        book(&extended_formats(&[("", &priority)]))
+    };
+    let in_main =
+        book(r#"<conditionalFormatting><cfRule type="top10" priority="1" rank="3"/></conditionalFormatting>"#);
+    let in_other = nowhere(r#"<x14:cfRule type="top10" id="{E}" rank="3"/>"#);
+    assert_eq!(in_main.sheets[0].conditional_formats, in_other.sheets[0].conditional_formats);
+    assert_eq!(in_main.sheets[0].conditional_formats.len(), 1);
+}
+
+/// A drop-down that takes its entries from another sheet is a rule like any
+/// other: it follows its rows and the rows of the sheet it reads.
+#[test]
+fn a_rule_of_the_extension_list_follows_the_rows() {
+    let book = |lines: &[&str], lists: &[&str], sqref: &str, entries: &str, limit: &str| {
+        let rules = extended(&[
+            &format!(
+                r#"<x14:dataValidations><x14:dataValidation type="list"><x14:formula1><xm:f>Lists!{entries}</xm:f></x14:formula1><xm:sqref>{sqref}</xm:sqref></x14:dataValidation></x14:dataValidations>"#
+            ),
+            &format!(
+                r#"<x14:conditionalFormattings><x14:conditionalFormatting><x14:cfRule type="expression" priority="1"><xm:f>B2&gt;Lists!{limit}</xm:f><x14:dxf><font><b/></font></x14:dxf></x14:cfRule><xm:sqref>{sqref}</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings>"#
+            ),
+        ]);
+        let sheet = format!(
+            r#"<worksheet xmlns="{}"><sheetData>{}</sheetData>{rules}</worksheet>"#,
+            xldif_fixtures::raw::MAIN_NS,
+            labelled(lines)
+        );
+        let book = xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &sheet).sheet("Lists", &labelled(lists));
+        read_bytes(book.build()).unwrap()
+    };
+    let base = book(&LINES, LISTS.1, "B2:B10", "$A$2:$A$4", "$B$4");
+    let amber: &[&str] = &["codes", "amber", "red", "green", "blue"];
+    let more = inserted();
+    assert_eq!(objects(&base, &book(&more, amber, "B2:B11", "$A$3:$A$5", "$B$5")), [""; 0]);
+    assert_eq!(
+        objects(&base, &book(&more, amber, "B2:B10", "$A$3:$A$5", "$B$5")),
+        ["validation Changed ranges B2:B11→B2:B10", "conditionalFormat Changed ranges B2:B11→B2:B10"]
+    );
+    assert_eq!(
+        objects(&base, &book(&more, amber, "B2:B11", "$A$2:$A$4", "$B$5")),
+        ["validation Changed rule type=list; formula=Lists!$A$2:$A$4→type=list; formula=Lists!$A$2:$A$4"]
+    );
+    // The report marks its cells.
+    let other = book(&LINES, LISTS.1, "B2:B10", "$A$2:$A$3", "$B$4");
+    let c = compare("a", &base, "b", &other, CompareOptions::default());
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &base, &other, &[], false);
+    assert_eq!(html.matches("data-c=\"0\"").count(), 2 * 9);
+}
+
+/// Newer Excel writes a data bar in two halves: what Excel 2007 knows of it,
+/// and its border, axis, and thresholds with the same id in the extension list.
+#[test]
+fn a_data_bar_is_both_its_halves() {
+    let bar = |id: &str| {
+        let ext = format!(r#"<extLst><ext uri="u"><x14:id xmlns:x14="x">{id}</x14:id></ext></extLst>"#);
+        format!(
+            r#"<cfRule type="dataBar" priority="1"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar>{ext}</cfRule>"#
+        )
+    };
+    let half = |id: &str, bar: &str| {
+        format!(
+            r#"<x14:cfRule type="dataBar"{id}><x14:dataBar minLength="0" maxLength="100"{bar}><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/><x14:axisColor rgb="FF000000"/></x14:dataBar></x14:cfRule>"#
+        )
+    };
+    let main = |rules: &[(&str, &str)]| -> String {
+        let rule = |(sqref, id): &(&str, &str)| {
+            format!(r#"<conditionalFormatting sqref="{sqref}">{}</conditionalFormatting>"#, bar(id))
+        };
+        rules.iter().map(rule).collect()
+    };
+    let book = |rules: &[(&str, &str)], halves: &[(&str, &str)]| {
+        sheet(&LINES, &(main(rules) + &extended_formats(halves)), &[])
+    };
+    let one = book(&[("B2:B5", "{A}")], &[("B2:B5", &half(r#" id="{A}""#, ""))]);
+    let rules = &one.sheets[0].conditional_formats;
+    assert_eq!(rules.len(), 1);
+    let whole = concat!(
+        "type=dataBar; dataBar{cfvo(type=min){}cfvo(type=max){}color(rgb=FF638EC6){}}; ",
+        "dataBar(maxLength=100,minLength=0){cfvo(type=autoMin){}cfvo(type=autoMax){}axisColor(rgb=FF000000){}}"
+    );
+    assert_eq!(rules[0].rule.to_string(), whole);
+
+    // Its id is another one with each save, and what is left out is said by
+    // some programs.
+    let unsaid = r#" gradient="1" border="0" direction="context" axisPosition="automatic" showValue="true" negativeBarColorSameAsPositive="0" negativeBarBorderColorSameAsPositive="1""#;
+    let saved = book(&[("B2:B5", "{B}")], &[("B2:B5", &half(r#" id="{B}" activePresent="0""#, unsaid))]);
+    assert_eq!(both_ways(&one, &saved), [[""; 0]; 2]);
+    let solid = book(&[("B2:B5", "{A}")], &[("B2:B5", &half(r#" id="{A}""#, r#" gradient="0""#))]);
+    let found = objects(&one, &solid);
+    assert_eq!(found, [format!("conditionalFormat Changed rule {whole}→{}", whole.replace("(max", "(gradient=0,max"))]);
+
+    // Each half is of the rule with its id, wherever the two are.
+    let two = |ids: [&str; 2], halves: [&str; 2]| {
+        let [a, b] = [half(r#" id="{A}""#, ""), half(r#" id="{B}""#, r#" gradient="0""#)];
+        let halves = halves.map(|id| if id == "{A}" { ("B2:B5", a.as_str()) } else { ("C2:C5", b.as_str()) });
+        book(&[("B2:B5", ids[0]), ("C2:C5", ids[1])], &halves)
+    };
+    let pair = two(["{A}", "{B}"], ["{A}", "{B}"]);
+    assert_eq!(objects(&pair, &two(["{A}", "{B}"], ["{B}", "{A}"])), [""; 0]);
+    assert_eq!(objects(&pair, &two(["{B}", "{A}"], ["{A}", "{B}"])).len(), 2);
+
+    // One with no id, or whose rule is not there, says nothing.
+    let alone = book(&[("B2:B5", "{A}")], &[]);
+    for id in ["", r#" id="{Z}""#] {
+        assert_eq!(objects(&alone, &book(&[("B2:B5", "{A}")], &[("B2:B5", &half(id, ""))])), [""; 0]);
+    }
+    assert_eq!(objects(&alone, &one).len(), 1);
+    // With a priority it is a rule of its own, whatever its id.
+    let own = book(&[("B2:B5", "{A}")], &[("C2:C5", &half(r#" priority="2" id="{A}""#, ""))]);
+    assert_eq!(objects(&alone, &own), ["conditionalFormat OnlyOther C2:C5"]);
+}
+
+/// The same as a library writes it, which copies what Excel does.
+#[test]
+fn newer_conditional_formats_of_a_library_are_read() {
+    use xldif_fixtures::rust_xlsxwriter::{
+        ConditionalFormatCustomIcon, ConditionalFormatDataBar, ConditionalFormatIconSet, ConditionalFormatIconType,
+        ConditionalFormatType,
+    };
+    let book = |axis: u32, low: u32| {
+        let mut wb = Workbook::new();
+        let ws = wb.add_worksheet();
+        for row in 0..9 {
+            ws.write_number(row, 0, f64::from(row)).unwrap();
+            ws.write_number(row, 1, f64::from(row * 7)).unwrap();
+        }
+        let bar = ConditionalFormatDataBar::new().set_axis_color(Color::RGB(axis));
+        ws.add_conditional_format(0, 0, 8, 0, &bar).unwrap();
+        let icon = |icon, value: u32| {
+            ConditionalFormatCustomIcon::new().set_rule(ConditionalFormatType::Number, value).set_icon_type(icon, 0)
+        };
+        let icons = [
+            icon(ConditionalFormatIconType::ThreeStars, 0),
+            icon(ConditionalFormatIconType::ThreeStars, low),
+            icon(ConditionalFormatIconType::ThreeStars, 50),
+        ];
+        let icons =
+            ConditionalFormatIconSet::new().set_icon_type(ConditionalFormatIconType::ThreeStars).set_icons(&icons);
+        ws.add_conditional_format(0, 1, 8, 1, &icons).unwrap();
+        read_bytes(wb.save_to_buffer().unwrap()).unwrap()
+    };
+    let one = book(0x00_0000, 20);
+    assert_eq!(one.sheets[0].conditional_formats.len(), 2);
+    assert!(one.warnings.iter().all(|w| w.code != "not_compared"), "{:?}", one.warnings);
+    assert_eq!(objects(&one, &one), [""; 0]);
+    for (other, cells) in [(book(0xFF_0000, 20), "axisColor(rgb=FFFF0000)"), (book(0x00_0000, 30), "val=30")] {
+        let found = objects(&one, &other);
+        assert!(found.len() == 1 && found[0].contains(cells), "{found:?}");
+    }
+}
+
 /// The sheet's own change says that its names went, or came, with it.
 #[test]
 fn names_of_a_sheet_only_one_workbook_has_are_not_listed() {

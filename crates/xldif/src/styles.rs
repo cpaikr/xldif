@@ -625,7 +625,7 @@ fn unlike(n: bool) -> CellFormat {
 ///
 /// It leaves out what it does not change. So it is read over two formats that
 /// have nothing in common, and what both have then is what it sets.
-fn read_dxf(p: &mut Parser<'_>) -> Result<String, Error> {
+pub fn read_dxf(p: &mut Parser<'_>) -> Result<String, Error> {
     let mut formats = [unlike(false), unlike(true)];
     loop {
         let e = match p.next()? {
@@ -974,11 +974,9 @@ mod tests {
     #[test]
     fn a_tint_counts_on_any_color_that_has_one() {
         let format = |color: &'static str| [r#"<sz val="9"/>"#, color, ""];
-        for (color, shown) in [
-            (r#"rgb="FF00B050""#, "rgb:FF00B050"),
-            (r#"indexed="17""#, "indexed:17"),
-            (r#"theme="4""#, "theme:4"),
-        ] {
+        for (color, shown) in
+            [(r#"rgb="FF00B050""#, "rgb:FF00B050"), (r#"indexed="17""#, "indexed:17"), (r#"theme="4""#, "theme:4")]
+        {
             let tinted: &'static str = format!(r#"{color} tint="0.79998168889431442""#).leak();
             assert_eq!(compared(format(color), format(tinted)), [format!("fill.fg: {shown} → {shown} tint 0.8")]);
             let untinted: &'static str = format!(r#"{color} tint="0""#).leak();
@@ -1003,10 +1001,7 @@ mod tests {
         assert_eq!(pattern("solid", excel).0.fg.to_string(), "rgb:FFFFFF00");
         // Another pattern shows both, and a rule's solid fill the other one.
         assert_ne!(pattern("gray125", excel).0, pattern("gray125", other).0);
-        assert_eq!(
-            pattern("solid", other).1,
-            "fill.pattern solid, fill.fg rgb:FFFFFF00, fill.bg rgb:FF00FF00"
-        );
+        assert_eq!(pattern("solid", other).1, "fill.pattern solid, fill.fg rgb:FFFFFF00, fill.bg rgb:FF00FF00");
     }
 
     #[test]

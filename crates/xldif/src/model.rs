@@ -209,7 +209,8 @@ impl fmt::Display for Text {
 pub struct RangeRule {
     /// Shared by every rule of one `<conditionalFormatting>`.
     pub ranges: Arc<[crate::cellref::Range]>,
-    /// Everything but the formulas, described canonically; for a link, the
+    /// Everything but the formulas, described canonically, and alike whichever
+    /// of a worksheet's two lists of rules has it; for a link, the
     /// external address, then `#` and the location inside a workbook.
     pub rule: Text,
     /// The rule's formulas, as stored. They are compared after carrying

@@ -1272,10 +1272,6 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
 /// inside `pivot tables`.
 fn kinds_named(list: &str) -> String {
     [
-        (
-            "extension lists (newer conditional formats and validations, sparklines, slicers)",
-            "확장 목록(새 형식의 조건부 서식과 데이터 유효성, 스파크라인, 슬라이서)",
-        ),
         ("external links that name no workbook file", "파일 이름이 없는 외부 연결"),
         ("external links", "외부 연결"),
         ("embedded objects and form controls", "포함된 개체와 양식 컨트롤"),
@@ -1296,6 +1292,11 @@ fn kinds_named(list: &str) -> String {
         ("hyperlink addresses", "하이퍼링크 주소"),
         ("tables", "표"),
         ("notes", "메모"),
+        ("sparklines", "스파크라인"),
+        ("slicers", "슬라이서"),
+        ("timelines", "시간 표시 막대"),
+        ("protected ranges", "편집을 허용한 범위"),
+        ("other extensions", "그 밖의 확장 기능"),
     ]
     .iter()
     .fold(list.to_owned(), |text, (en, ko)| text.replace(en, ko))
@@ -1448,6 +1449,11 @@ mod tests {
                 "duplicate_entry",
                 "base: of entries that repeat where there can be one, only the first is read: defined names (2), notes (1)",
                 "하나만 있어야 할 항목이 겹쳐 있어, 첫 번째만 읽었습니다: 이름 정의 (2), 메모 (1).",
+            ),
+            (
+                "not_compared",
+                "base: this workbook has parts xldif does not read: other extensions (1), protected ranges (1), slicers (2), sparklines (3), timelines (1)",
+                "읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 그 밖의 확장 기능 (1), 편집을 허용한 범위 (1), 슬라이서 (2), 스파크라인 (3), 시간 표시 막대 (1).",
             ),
             (
                 "part_missing",

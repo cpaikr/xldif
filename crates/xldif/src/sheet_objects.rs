@@ -8,12 +8,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use dif_core::xml::{Element, Event, Parser};
+use dif_core::xml::{Attribute, Element, Event, Parser};
 
 use crate::cellref::Range;
 use crate::limits::{Budget, MAX_NAME, MAX_WORD, measure, short};
 use crate::model::{Comment, LineProps, RangeRule, Text};
 use crate::rich::PHONETIC;
+use crate::styles::{Styles, read_dxf};
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
@@ -23,8 +24,8 @@ const OF_ALL_ITS_CELLS: &[&str] =
     &["colorScale", "dataBar", "iconSet", "top10", "aboveAverage", "duplicateValues", "uniqueValues"];
 
 /// What an attribute of a rule says when it is left out (ECMA-376 Part 1,
-/// 18.3.1), by its element. One program writes what another leaves out, and
-/// `true` for `1`.
+/// 18.3.1, and [MS-XLSX] 5.4 for what only the extension list has), by its
+/// element. One program writes what another leaves out, and `true` for `1`.
 const DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     (
         "dataValidation",
@@ -39,11 +40,42 @@ const DEFAULTS: &[(&str, &[(&str, &str)])] = &[
             ("showErrorMessage", "0"),
         ],
     ),
-    ("cfRule", &[("stopIfTrue", "0"), ("percent", "0"), ("bottom", "0"), ("equalAverage", "0"), ("aboveAverage", "1")]),
-    ("dataBar", &[("minLength", "10"), ("maxLength", "90"), ("showValue", "1")]),
-    ("iconSet", &[("iconSet", "3TrafficLights1"), ("showValue", "1"), ("percent", "1"), ("reverse", "0")]),
+    (
+        "cfRule",
+        &[
+            ("stopIfTrue", "0"),
+            ("percent", "0"),
+            ("bottom", "0"),
+            ("equalAverage", "0"),
+            ("aboveAverage", "1"),
+            ("activePresent", "0"),
+        ],
+    ),
+    (
+        "dataBar",
+        &[
+            ("minLength", "10"),
+            ("maxLength", "90"),
+            ("showValue", "1"),
+            ("border", "0"),
+            ("gradient", "1"),
+            ("direction", "context"),
+            ("negativeBarColorSameAsPositive", "0"),
+            ("negativeBarBorderColorSameAsPositive", "1"),
+            ("axisPosition", "automatic"),
+        ],
+    ),
+    (
+        "iconSet",
+        &[("iconSet", "3TrafficLights1"), ("showValue", "1"), ("percent", "1"), ("reverse", "0"), ("custom", "0")],
+    ),
     ("cfvo", &[("gte", "1")]),
     ("color", &[("tint", "0")]),
+    ("fillColor", &[("tint", "0")]),
+    ("borderColor", &[("tint", "0")]),
+    ("negativeFillColor", &[("tint", "0")]),
+    ("negativeBorderColor", &[("tint", "0")]),
+    ("axisColor", &[("tint", "0")]),
 ];
 
 fn truthy(v: Option<&str>) -> bool {
@@ -70,8 +102,27 @@ fn attributes(e: &Element, skip: &[&str]) -> Vec<String> {
     said.describe_attrs(skip)
 }
 
+/// A threshold (`<cfvo>`, just started) as the main list has it. The extension
+/// list has its value in an `<f>`, not in an attribute. The lowest and the
+/// highest value of the cells have none, though Excel 2007 and other programs
+/// write one there (from memory).
+fn threshold(mut e: Element, p: &mut Parser<'_>) -> Result<Element, Error> {
+    let value = p.text_of("f", &[])?;
+    if !value.is_empty() {
+        e.attrs.push(Attribute { name: "val".to_owned(), value, prefixed: false });
+    }
+    if matches!(e.attr("type"), Some("min" | "max" | "autoMin" | "autoMax")) {
+        e.attrs.retain(|a| a.name != "val");
+    }
+    Ok(e)
+}
+
 /// Writes a part of a rule (just started) with what is inside it.
 fn describe(out: &mut String, e: &Element, p: &mut Parser<'_>) -> Result<(), Error> {
+    if e.name == "cfvo" {
+        let _ = write!(out, "cfvo({}){{}}", attributes(&threshold(e.clone(), p)?, &[]).join(","));
+        return Ok(());
+    }
     out.push_str(&e.name);
     let attrs = attributes(e, &[]);
     if !attrs.is_empty() {
@@ -121,101 +172,173 @@ pub fn col_props(e: &Element) -> Result<Option<LineProps>, Error> {
 }
 
 /// Reads a `<dataValidation>` (just started) into a rule.
+///
+/// Newer Excel keeps some in the worksheet's extension list. There the ranges
+/// are an element, not an attribute, and a formula is an `<f>` inside its
+/// element, which is the same text.
 pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Error> {
-    let mut formulas: Vec<(String, String)> = Vec::new();
+    let mut sqref = e.attr("sqref").unwrap_or_default().to_owned();
+    let mut formulas: Vec<String> = Vec::new();
     let mut depth = 1;
     while depth > 0 {
         match p.next()? {
-            Event::Start(c) => {
-                if c.name == "formula1" || c.name == "formula2" {
-                    let text = p.text_until_end(&[])?;
-                    formulas.push((c.name.clone(), text));
-                } else {
-                    depth += 1;
-                }
-            }
+            Event::Start(c) => match c.name.as_str() {
+                "formula1" | "formula2" => formulas.push(p.text_until_end(&[])?.trim().to_owned()),
+                "sqref" => sqref = p.text_until_end(&[])?,
+                _ => depth += 1,
+            },
             Event::End(_) => depth -= 1,
             Event::Text(_) => {}
             Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, "a data validation is not closed")),
         }
     }
+    // The operator says nothing of these types ([MS-XLSX] 2.6.5).
+    let compares = !matches!(e.attr("type"), None | Some("none" | "list" | "custom"));
+    let skip = ["sqref", "uid", "operator"];
     // Every attribute but the ranges (type, operator, messages, drop-down…),
     // in a fixed order, then the formulas.
-    let rule = Text([attributes(e, &["sqref", "uid"]).join("; ").into(), Arc::default(), Arc::default()]);
-    let formulas = formulas.into_iter().map(|(_, text)| text).collect();
-    let ranges = parse_sqref(e.attr("sqref").unwrap_or_default()).into();
-    Ok(RangeRule { ranges, rule, formulas, priority: None, joins: true })
+    let said = attributes(e, if compares { &skip[..2] } else { &skip });
+    let rule = Text([said.join("; ").into(), Arc::default(), Arc::default()]);
+    Ok(RangeRule { ranges: parse_sqref(&sqref).into(), rule, formulas, priority: None, joins: true })
 }
 
-/// Reads a `<conditionalFormatting>` (just started): one rule per
-/// `<cfRule>`, described by its attributes (priority left out, since
-/// reordering rules renumbers it), the style it applies (the resolved
-/// differential format, not its index, which renumbers whenever a rule is
-/// added elsewhere), and its children: formulas, color scales, data bars,
-/// and icon sets with their thresholds and colors.
+/// The conditional formats of a worksheet, from its main list and from the
+/// extension list, where newer Excel keeps what the main one cannot hold.
 ///
-/// The rules share one list of ranges, but a change to any of them writes the
-/// list out several times. So each rule after the first is charged for the
-/// whole list, eight records a range.
-pub fn conditional_formatting(
-    e: &Element,
-    p: &mut Parser<'_>,
-    styles: &crate::styles::Styles,
-    budget: &mut Budget,
-) -> Result<Vec<RangeRule>, Error> {
-    let ranges: Arc<[Range]> = parse_sqref(e.attr("sqref").unwrap_or_default()).into();
-    let mut rules = Vec::new();
-    let mut depth = 1;
-    while depth > 0 {
-        match p.next()? {
-            Event::Start(c) if c.name == "cfRule" => {
-                budget.take_n(1 + ranges.len() * if rules.is_empty() { 1 } else { 8 })?;
-                let mut attrs = attributes(&c, &["priority", "dxfId"]);
-                let mut style = Arc::default();
-                if let Some(dxf) = c.attr("dxfId").and_then(|d| d.parse::<usize>().ok()) {
-                    attrs.push("style=".to_owned());
-                    style = match styles.dxfs.get(dxf) {
-                        Some(dxf) => budget.share(dxf)?,
-                        None => format!("missing dxf {dxf}").into(),
-                    };
+/// Some rules there are whole. Others are the second half of a rule of the main
+/// list, such as a data bar's border and axis, and the two are one rule.
+#[derive(Default)]
+pub struct ConditionalFormats {
+    rules: Vec<RangeRule>,
+    /// The rules with a second half, by their places, and the id both have.
+    halved: Vec<(usize, String)>,
+    /// What the second halves say, and their formulas, by their ids.
+    halves: HashMap<String, (String, Vec<String>)>,
+}
+
+impl ConditionalFormats {
+    /// Reads a `<conditionalFormatting>` (just started) of the main list, or
+    /// of the `extension` list, where the ranges are an element after the
+    /// rules.
+    ///
+    /// The rules share one list of ranges, but a change to any of them writes
+    /// the list out several times. So each rule after the first is charged for
+    /// the whole list, eight records a range.
+    pub fn read(
+        &mut self,
+        e: &Element,
+        p: &mut Parser<'_>,
+        extension: bool,
+        styles: &Styles,
+        budget: &mut Budget,
+    ) -> Result<(), Error> {
+        let mut sqref = e.attr("sqref").unwrap_or_default().to_owned();
+        let first = self.rules.len();
+        let mut depth = 1;
+        while depth > 0 {
+            match p.next()? {
+                Event::Start(c) if c.name == "cfRule" => {
+                    budget.take()?;
+                    self.rule(&c, p, extension, styles, budget)?;
                 }
-                attrs.sort();
-                // The style stands after its name, so the text is in three
-                // pieces: up to there, the style, and the rest.
-                let named = attrs.iter().position(|a| a == "style=").map_or(attrs.len(), |i| i + 1);
-                let after = attrs.split_off(named);
-                let mut rest: String = after.iter().flat_map(|a| ["; ", a.as_str()]).collect();
-                // Formulas apart from the other children (color scales, data
-                // bars, icon sets).
-                let mut formulas = Vec::new();
-                let mut inner = 1;
-                while inner > 0 {
-                    match p.next()? {
-                        Event::Start(child) if child.name == "formula" => formulas.push(p.text_until_end(&[])?),
-                        // Excel gives the rule another id there each time it
-                        // saves.
-                        Event::Start(child) if child.name == "extLst" => p.skip_element()?,
-                        Event::Start(child) => {
-                            rest.push_str("; ");
-                            describe(&mut rest, &child, p)?;
-                        }
-                        Event::End(_) => inner -= 1,
-                        Event::Text(_) => {}
-                        Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, "a rule is not closed")),
-                    }
-                }
-                let rule = Text([attrs.join("; ").into(), style, rest.into()]);
-                let priority = c.attr("priority").and_then(|p| p.parse().ok());
-                let joins = !c.attr("type").is_some_and(|kind| OF_ALL_ITS_CELLS.contains(&kind));
-                rules.push(RangeRule { ranges: Arc::clone(&ranges), rule, formulas, priority, joins });
+                Event::Start(c) if c.name == "sqref" => sqref = p.text_until_end(&[])?,
+                Event::Start(_) => depth += 1,
+                Event::End(_) => depth -= 1,
+                Event::Text(_) => {}
+                Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, "conditional formatting is not closed")),
             }
-            Event::Start(_) => depth += 1,
-            Event::End(_) => depth -= 1,
-            Event::Text(_) => {}
-            Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, "conditional formatting is not closed")),
         }
+        let ranges: Arc<[Range]> = parse_sqref(&sqref).into();
+        let rules = &mut self.rules[first..];
+        budget.take_n(ranges.len() * (8 * rules.len()).saturating_sub(7))?;
+        for rule in rules {
+            rule.ranges = Arc::clone(&ranges);
+        }
+        Ok(())
     }
-    Ok(rules)
+
+    /// Reads a `<cfRule>` (just started), described by its attributes (priority
+    /// left out, since reordering rules renumbers it), the style it applies
+    /// (the resolved differential format, not its index, which renumbers
+    /// whenever a rule is added elsewhere), and its children: formulas, color
+    /// scales, data bars, and icon sets with their thresholds and colors.
+    fn rule(
+        &mut self,
+        c: &Element,
+        p: &mut Parser<'_>,
+        extension: bool,
+        styles: &Styles,
+        budget: &mut Budget,
+    ) -> Result<(), Error> {
+        let mut style = match c.attr("dxfId").and_then(|d| d.parse::<usize>().ok()) {
+            Some(dxf) => Some(match styles.dxfs.get(dxf) {
+                Some(dxf) => budget.share(dxf)?,
+                None => format!("missing dxf {dxf}").into(),
+            }),
+            None => None,
+        };
+        // The id of the rule's other half. Excel gives the two another one each
+        // time it saves.
+        let mut id = c.attr("id").unwrap_or_default().to_owned();
+        // Formulas apart from the other children (color scales, data bars, icon
+        // sets).
+        let mut formulas = Vec::new();
+        let mut rest = String::new();
+        loop {
+            match p.next()? {
+                Event::Start(child) => match child.name.as_str() {
+                    "formula" | "f" => formulas.push(p.text_until_end(&[])?),
+                    "dxf" => style = Some(read_dxf(p)?.into()),
+                    "extLst" => id = p.text_of("id", &[])?,
+                    _ => {
+                        rest.push_str("; ");
+                        describe(&mut rest, &child, p)?;
+                    }
+                },
+                Event::End(_) => break,
+                Event::Text(_) => {}
+                Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, "a rule is not closed")),
+            }
+        }
+        // A rule of the extension list without a priority is a half, and says
+        // nothing by itself ([MS-XLSX] 2.6.27).
+        if extension && c.attr("priority").is_none() {
+            if !id.is_empty() {
+                let half = self.halves.entry(id).or_default();
+                half.0.extend(attributes(c, &["type", "id"]).iter().flat_map(|a| ["; ", a.as_str()]));
+                half.0.push_str(&rest);
+                half.1.append(&mut formulas);
+            }
+            return Ok(());
+        }
+        if !id.is_empty() && !extension {
+            self.halved.push((self.rules.len(), id));
+        }
+        let mut attrs = attributes(c, &["priority", "dxfId", "id"]);
+        attrs.extend(style.is_some().then(|| "style=".to_owned()));
+        attrs.sort();
+        // The style stands after its name, so the text is in three pieces: up
+        // to there, the style, and the rest.
+        let named = attrs.iter().position(|a| a == "style=").map_or(attrs.len(), |i| i + 1);
+        let after: String = attrs.split_off(named).iter().flat_map(|a| ["; ", a.as_str()]).collect();
+        let rule = Text([attrs.join("; ").into(), style.unwrap_or_default(), (after + &rest).into()]);
+        let priority = c.attr("priority").and_then(|p| p.parse().ok());
+        let joins = !c.attr("type").is_some_and(|kind| OF_ALL_ITS_CELLS.contains(&kind));
+        self.rules.push(RangeRule { ranges: Arc::default(), rule, formulas, priority, joins });
+        Ok(())
+    }
+
+    /// The rules, with both halves of each. A half whose rule is not there is
+    /// left out, as Excel does.
+    pub fn finish(mut self) -> Vec<RangeRule> {
+        for (place, id) in self.halved {
+            let Some((says, formulas)) = self.halves.remove(&id) else { continue };
+            let RangeRule { rule: Text([.., rest]), formulas: own, .. } = &mut self.rules[place];
+            *rest = format!("{rest}{says}").into();
+            own.extend(formulas);
+        }
+        self.rules
+    }
 }
 
 /// Legacy notes (`commentsN.xml`).
