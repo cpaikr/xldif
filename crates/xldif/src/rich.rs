@@ -110,17 +110,39 @@ impl Rich<'_> {
     }
 }
 
+/// How many characters two texts have in common from where these begin.
+fn in_common(a: impl Iterator<Item = char>, b: impl Iterator<Item = char>) -> usize {
+    a.zip(b).take_while(|(a, b)| a == b).count()
+}
+
 /// How the pieces of two texts that look unlike the rest of their cells
-/// differ, each by its first and last character. Where the text changed too, a
-/// piece that only moved with its words, or was edited where it is, is the same.
+/// differ, each by its first and last character.
+///
+/// Where the text changed too, a piece is the same when it was edited where it
+/// is or only moved with its words. The same words can be there twice, so one
+/// that stands before what changed must still be as far from the start, and one
+/// after it as far from the end.
 pub fn difference(base: &Rich<'_>, other: &Rich<'_>) -> Option<Property> {
     if base == other {
         return None;
     }
     let (b, o) = (base.pieces(), other.pieces());
-    let in_place = |a: &Piece<'_>, b: &Piece<'_>| a.before == b.before && a.after == b.after;
-    let same = |(a, b): (&Piece<'_>, &Piece<'_>)| {
-        a.says == b.says && (in_place(a, b) || (base.text != other.text && a.text == b.text))
+    let start = in_common(base.text.chars(), other.text.chars());
+    let end = in_common(base.text.chars().rev(), other.text.chars().rev());
+    let in_start = |p: &Piece<'_>| p.before + p.text.chars().count() <= start;
+    let in_end = |p: &Piece<'_>| p.after + p.text.chars().count() <= end;
+    // Words put in beside the same ones ("paid" became "paid paid") can be the
+    // first or the second. The pieces then say which: from one that keeps its
+    // place from the end on, all do.
+    let mut passed = false;
+    let same = |(b, o): (&Piece<'_>, &Piece<'_>)| {
+        let (from_start, from_end) = (b.before == o.before, b.after == o.after);
+        let words = b.text == o.text;
+        let before_it = words && from_start && in_start(b) && !passed;
+        let after_it = words && from_end && in_end(b);
+        passed |= after_it && !before_it;
+        let in_it = words && ![b, o].into_iter().any(|p| in_start(p) || in_end(p));
+        b.says == o.says && (from_start && from_end || before_it || after_it || in_it)
     };
     if b.len() == o.len() && b.iter().zip(&o).all(same) {
         return None;
@@ -135,4 +157,64 @@ pub fn difference(base: &Rich<'_>, other: &Rich<'_>) -> Option<Property> {
     }
     let (b, o) = apart(&b, &o, MAX_SHOWN);
     Some(Property::new("text.runs", &*b, &*o))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Rich, TextRun, difference};
+    use crate::styles::Font;
+
+    /// Whether the words in brackets, which are bold, have not changed.
+    fn same(base: &str, other: &str) -> bool {
+        let [base, other] = [base, other].map(|marked| {
+            let run = |(i, piece): (usize, &str)| {
+                let font = (i % 2 == 1).then(|| Font { bold: true, ..Font::default() });
+                TextRun { chars: piece.chars().count(), font }
+            };
+            let runs: Vec<TextRun> = marked.split(['[', ']']).enumerate().map(run).collect();
+            (marked.replace(['[', ']'], ""), runs)
+        });
+        let [base, other] = [&base, &other].map(|(text, runs)| Rich { text, runs, font: Font::default() });
+        let same = difference(&base, &other).is_none();
+        assert_eq!(difference(&other, &base).is_none(), same, "{} and {}", base.text, other.text);
+        same
+    }
+
+    #[test]
+    fn a_mark_is_the_same_where_its_words_are_and_not_on_the_same_words_elsewhere() {
+        for (base, other) in [
+            // Something changed after it, before it, or on both sides.
+            ("매출 [1,000] 원가 1,000", "매출 [1,000] 원가 1,000."),
+            ("매출 1,000 원가 [1,000]", "총매출 1,000 원가 [1,000]"),
+            ("a [b] c [d] e", "a [b] cc [d] e"),
+            ("one [two] three", "1 [two] 3"),
+            // It was edited where it is.
+            ("매출 [1,000] 원가", "매출 [1,250] 원가"),
+            ("매출 [1,000] 원가", "매출 [1,000 천원] 원가"),
+            // It went with its words to another place among what changed.
+            ("one [two] three", "three [two] one"),
+            ("[not] paid yet", "yet to be paid, [not]"),
+            // The same words were put in before it or after it.
+            ("[paid]", "[paid] paid"),
+            ("[paid]", "paid [paid]"),
+            ("[x] x [x]", "[x] x x [x]"),
+            ("[x] x [x]", "x [x] x [x]"),
+            ("[x] x [x]", "[x] x [x] x"),
+        ] {
+            assert!(same(base, other), "{base} and {other}");
+        }
+        for (base, other) in [
+            ("매출 [1,000] 원가 1,000", "매출 1,000 원가 [1,000]"),
+            ("매출 [1,000] 원가 1,000", "매출 1,000 원가 [1,000]."),
+            ("매출 [1,000] 원가 1,000", "총매출 1,000 원가 [1,000]"),
+            ("매출 1,000 원가 [1,000]", "매출 [1,000] 1,000"),
+            // The marked one was deleted, or one of what is left was marked.
+            ("x [A] B A", "x B [A]"),
+            ("[x] x [x]", "x [x] [x] x"),
+            ("a [b] c", "a b [c] d"),
+            ("a [b] c", "a b c d"),
+        ] {
+            assert!(!same(base, other), "{base} and {other}");
+        }
+    }
 }

@@ -1492,6 +1492,11 @@ fn formatting_of_part_of_a_text_is_a_format_change() {
     let marked = run("", "Cash ") + &run(red, "and") + &run("", " deposits");
     assert_eq!(changes(plain, &marked), ["s0:format:A1:A1 text.runs: none → 6-8 font.color rgb:FFFF0000"]);
     assert_eq!(changes(&marked, plain), ["s0:format:A1:A1 text.runs: 6-8 font.color rgb:FFFF0000 → none"]);
+    let blue = run("", "Cash ") + &run(r#"<color rgb="FF0000FF"/>"#, "and") + &run("", " deposits");
+    assert_eq!(
+        changes(&marked, &blue),
+        ["s0:format:A1:A1 text.runs: 6-8 font.color rgb:FFFF0000 → 6-8 font.color rgb:FF0000FF"]
+    );
 
     // The same, in more pieces, with what the cell's font has written out, or
     // with a reading beside it.
