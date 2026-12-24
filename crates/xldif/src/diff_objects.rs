@@ -33,9 +33,9 @@ pub struct StylePairs<'a> {
     known_runs: HashMap<RunsKey, Option<usize>>,
 }
 
-/// Two texts, by where they and their pieces are stored, and the styles of their
-/// cells.
-type RunsKey = ([usize; 4], (u32, u32));
+/// Two texts, by where they are stored, each with its pieces, and the fonts of
+/// their cells.
+type RunsKey = [(usize, usize); 2];
 
 /// A difference in formatting: the `(base, other)` pair of styles, and the
 /// number of what differs in the formatting of part of the text.
@@ -82,13 +82,11 @@ impl<'a> StylePairs<'a> {
             _ => None,
         };
         let (base_text, other_text) = (text(BASE)?, text(OTHER)?);
-        let stored = [
-            base_text.as_ptr().addr(),
-            other_text.as_ptr().addr(),
-            base_runs.as_ptr().addr(),
-            other_runs.as_ptr().addr(),
+        let key = [
+            (base_text.as_ptr().addr(), self.base.font_number(styles.0)),
+            (other_text.as_ptr().addr(), self.other.font_number(styles.1)),
         ];
-        *self.known_runs.entry((stored, styles)).or_insert_with(|| {
+        *self.known_runs.entry(key).or_insert_with(|| {
             let base = Rich { text: base_text, runs: base_runs, font: self.base.format(styles.0).font };
             let other = Rich { text: other_text, runs: other_runs, font: self.other.format(styles.1).font };
             let property = rich::difference(&base, &other)?;

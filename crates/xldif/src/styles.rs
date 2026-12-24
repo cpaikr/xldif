@@ -284,6 +284,11 @@ impl Styles {
         }
     }
 
+    /// Which of the workbook's fonts style index `s` has.
+    pub fn font_number(&self, s: u32) -> usize {
+        self.xfs.get(s as usize).or_else(|| self.xfs.first()).map_or(0, |xf| xf.font)
+    }
+
     /// The number format code of style index `s`, resolved like
     /// [`Styles::format`] without building the whole format.
     pub fn number_format(&self, s: u32) -> String {

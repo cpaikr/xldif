@@ -62,9 +62,15 @@ pub struct Rich<'a> {
     pub font: Font,
 }
 
+/// How many pieces that moved with their words are looked for in both texts.
+/// Each takes a look at the whole of them, and a hostile text has any number.
+const MAX_LOOKS: usize = 32;
+
 /// A piece that looks unlike the rest of its cell.
 struct Piece<'a> {
     text: &'a str,
+    /// The byte it starts at.
+    start: usize,
     /// How many characters are before it, and after it.
     before: usize,
     after: usize,
@@ -101,12 +107,18 @@ impl Rich<'_> {
                         last.after = after;
                     }
                     _ if says.is_empty() => {}
-                    _ => pieces.push(Piece { text: &self.text[start..at], before, after, says }),
+                    _ => pieces.push(Piece { text: &self.text[start..at], start, before, after, says }),
                 }
             }
             before += run.chars;
         }
         pieces
+    }
+
+    /// How many times the words of a piece stand before it, and after it.
+    fn elsewhere(&self, piece: &Piece<'_>) -> [usize; 2] {
+        let around = [&self.text[..piece.start], &self.text[piece.start + piece.text.len()..]];
+        around.map(|text| text.matches(piece.text).count())
     }
 }
 
@@ -121,7 +133,8 @@ fn in_common(a: impl Iterator<Item = char>, b: impl Iterator<Item = char>) -> us
 /// Where the text changed too, a piece is the same when it was edited where it
 /// is or only moved with its words. The same words can be there twice, so one
 /// that stands before what changed must still be as far from the start, and one
-/// after it as far from the end.
+/// after it as far from the end. One among what changed must still be the first
+/// of them, or the last, or whichever it was from the start or from the end.
 pub fn difference(base: &Rich<'_>, other: &Rich<'_>) -> Option<Property> {
     if base == other {
         return None;
@@ -135,13 +148,17 @@ pub fn difference(base: &Rich<'_>, other: &Rich<'_>) -> Option<Property> {
     // first or the second. The pieces then say which: from one that keeps its
     // place from the end on, all do.
     let mut passed = false;
+    let mut looks = 0;
     let same = |(b, o): (&Piece<'_>, &Piece<'_>)| {
         let (from_start, from_end) = (b.before == o.before, b.after == o.after);
         let words = b.text == o.text;
         let before_it = words && from_start && in_start(b) && !passed;
         let after_it = words && from_end && in_end(b);
         passed |= after_it && !before_it;
-        let in_it = words && ![b, o].into_iter().any(|p| in_start(p) || in_end(p));
+        let in_it = words && ![b, o].into_iter().any(|p| in_start(p) || in_end(p)) && {
+            looks += 1;
+            looks > MAX_LOOKS || base.elsewhere(b).iter().zip(other.elsewhere(o)).any(|(was, is)| *was == is)
+        };
         b.says == o.says && (from_start && from_end || before_it || after_it || in_it)
     };
     if b.len() == o.len() && b.iter().zip(&o).all(same) {
@@ -194,6 +211,8 @@ mod tests {
             // It went with its words to another place among what changed.
             ("one [two] three", "three [two] one"),
             ("[not] paid yet", "yet to be paid, [not]"),
+            ("10) 매출 [1,000] 원가 1,000", "9) 매출 [1,000] 원가 1,000 급여 1,000."),
+            ("10) 매출 1,000 원가 [1,000]", "9) 급여 1,000 매출 1,000 원가 [1,000]."),
             // The same words were put in before it or after it.
             ("[paid]", "[paid] paid"),
             ("[paid]", "paid [paid]"),
@@ -208,6 +227,8 @@ mod tests {
             ("매출 [1,000] 원가 1,000", "매출 1,000 원가 [1,000]."),
             ("매출 [1,000] 원가 1,000", "총매출 1,000 원가 [1,000]"),
             ("매출 1,000 원가 [1,000]", "매출 [1,000] 1,000"),
+            // Both ends were edited too.
+            ("1) 매출 [1,000] 원가 1,000", "2) 매출 1,000 원가 [1,000]."),
             // The marked one was deleted, or one of what is left was marked.
             ("x [A] B A", "x B [A]"),
             ("[x] x [x]", "x [x] [x] x"),
@@ -216,5 +237,33 @@ mod tests {
         ] {
             assert!(!same(base, other), "{base} and {other}");
         }
+    }
+
+    #[test]
+    fn a_part_has_the_name_and_size_of_its_cells_font_where_it_says_none() {
+        let font =
+            |name: &str, size: &str, bold: bool| Font { name: name.into(), size: size.into(), bold, ..Font::default() };
+        let runs = |font: Font| [TextRun { chars: 3, font: None }, TextRun { chars: 3, font: Some(font) }];
+        let says = |runs: &[TextRun]| {
+            let cell = font("맑은 고딕", "11", false);
+            let rich = |runs| Rich { text: "매출 원가액", runs, font: cell.clone() };
+            difference(&rich(&[]), &rich(runs)).map(|property| property.other.to_string())
+        };
+        assert_eq!(says(&runs(font("", "", true))).as_deref(), Some("4-6 font.bold yes"));
+        assert_eq!(says(&runs(font("", "9", false))).as_deref(), Some("4-6 font.size 9"));
+        assert_eq!(says(&runs(font("돋움", "", false))).as_deref(), Some("4-6 font.name 돋움"));
+        assert_eq!(says(&runs(font("", "", false))), None);
+    }
+
+    #[test]
+    fn a_text_of_many_parts_is_looked_through_a_few_times_only() {
+        // Each of 20,000 words is marked, and both ends of the text changed.
+        let marked = |first: &str, last: &str| {
+            let words = (0..20_000).map(|n| format!("[w{n}]")).collect::<Vec<_>>().join(" ");
+            format!("{first} {words} {last}")
+        };
+        let start = std::time::Instant::now();
+        assert!(same(&marked("1)", "."), &marked("2)", "!")));
+        assert!(start.elapsed().as_secs() < 30, "took {:?}", start.elapsed());
     }
 }
