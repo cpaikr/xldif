@@ -76,11 +76,24 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
   letters. A note's number typed as `(1)` and changed to `(2)` has a `delta`,
   since `(1)` is also how a negative amount is typed.
 
-### Weak tests
+### Rules without a test
 
-Every test has been read for assertions that cannot fail. A sample of
-mutations (`cargo-mutants`) is still to be run, since reading does not find
-behaviour without a test.
+Each sentence of [comparing.md](skills/xldif/references/comparing.md) and each
+invariant of [ARCHITECTURE.md](ARCHITECTURE.md) was matched with a test that
+fails when it is no longer so. These have none:
+
+- How much room the long formulas of a comparison and of a report have (256 MB
+  and 32 MB). The tests give a small room and see that it is kept to.
+- What a person does in the report beyond what `scripts/report_check.py` does,
+  which steps through the changes, turns one switch, and searches once. CI runs
+  none of it, since it needs a browser.
+- What xldif asks of Excel (`.xls` and `.xlsb`, `--unsaved`, the time limit).
+  It is tested only where Excel is installed, so not in CI.
+
+A sample of 177 breaks put into the code (from `cargo-mutants`) found gaps
+that reading had not. Not sampled: the report (`html.rs`), `links.rs`,
+`limits.rs`, `numfmt.rs`, `cellref.rs`, `series.rs`, `views.rs`, and all that is
+outside `crates/xldif` but the alignment (`align.rs`).
 
 ## Verification
 
