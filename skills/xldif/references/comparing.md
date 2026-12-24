@@ -215,6 +215,11 @@ when Excel only wrote them another way:
   labels align by their values; heavily edited rows can then show as a
   deletion plus an insertion. Check with `cells` before concluding a row
   was deleted.
+- Value changes in the same columns on every row down to the end of a table,
+  each row holding what the row above or below it held: cells were inserted or
+  deleted there without their rows (Excel's "shift cells down" or "up"). Report
+  it as one edit, at the first of these rows, and check whether the figures
+  still stand beside the labels they belong to.
 - Swapping BASE and OTHER mirrors the rows, columns, and values reported.
   Formula changes do not mirror: a total extended to a line added below it
   is a change, and the same total without that line, deleted, is not.

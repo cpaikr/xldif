@@ -80,8 +80,6 @@ Numbers are never reused; a missing one has landed.
 49. **Two texts that read alike.** One that differs only in a trailing space, a
     no-break space, the form of a line break, or composed against decomposed
     Hangul shows in the card as the same word twice, struck out and bold.
-51. **Cells inserted within rows** ("shift cells down") read as a value change
-    on every row below, and comparing.md does not say how to recognize that.
 
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.
