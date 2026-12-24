@@ -61,7 +61,7 @@ fn text(e: &Element, name: &str, most: usize) -> Result<String, Error> {
 }
 
 fn color(e: &Element) -> Result<Color, Error> {
-    let color = if e.attr("auto").is_some_and(|v| v == "1" || v == "true") {
+    let color = if switch(e, "auto", false) {
         Color::Auto
     } else if e.attr("rgb").is_some() {
         Color::Rgb(text(e, "rgb", MAX_WORD)?.to_ascii_uppercase())
@@ -207,7 +207,7 @@ pub struct Styles {
     /// Names of cell styles by the format they stand for, the first of two.
     style_names: HashMap<usize, String>,
     /// Differential formats (the styles conditional formatting applies),
-    /// each described canonically so they compare by content, not index.
+    /// each described by what it sets, so they compare by content, not index.
     pub dxfs: Vec<Arc<str>>,
 }
 
@@ -356,17 +356,18 @@ struct Xf {
     hidden: bool,
 }
 
-fn truthy(v: Option<&str>) -> bool {
-    matches!(v, Some("1" | "true"))
-}
-
 fn index(e: &Element, name: &str) -> usize {
     e.attr(name).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
-/// Reads `<font>`'s children up to its end.
-fn read_font(p: &mut Parser<'_>) -> Result<Font, Error> {
-    let mut font = Font::default();
+/// Whether a switch is on, given what it is when nothing says so.
+fn switch(e: &Element, name: &str, unsaid: bool) -> bool {
+    e.attr(name).map_or(unsaid, |v| v != "0" && v != "false")
+}
+
+/// Reads `<font>`'s children up to its end into a font that has what they
+/// don't say.
+fn read_font(p: &mut Parser<'_>, mut font: Font) -> Result<Font, Error> {
     let mut depth = 1;
     while depth > 0 {
         match p.next()? {
@@ -376,9 +377,9 @@ fn read_font(p: &mut Parser<'_>) -> Result<Font, Error> {
                 match e.name.as_str() {
                     "name" | "rFont" => font.name = text(&e, "val", MAX_NAME)?,
                     "sz" => font.size = text(&e, "val", MAX_WORD)?,
-                    "b" => font.bold = val.is_none_or(|v| v != "0" && v != "false"),
-                    "i" => font.italic = val.is_none_or(|v| v != "0" && v != "false"),
-                    "strike" => font.strike = val.is_none_or(|v| v != "0" && v != "false"),
+                    "b" => font.bold = switch(&e, "val", true),
+                    "i" => font.italic = switch(&e, "val", true),
+                    "strike" => font.strike = switch(&e, "val", true),
                     "u" if val.is_none() => "single".clone_into(&mut font.underline),
                     "u" => font.underline = text(&e, "val", MAX_WORD)?,
                     "vertAlign" => font.vert_align = text(&e, "val", MAX_WORD)?,
@@ -400,14 +401,14 @@ fn read_font(p: &mut Parser<'_>) -> Result<Font, Error> {
     Ok(font)
 }
 
-fn read_fill(p: &mut Parser<'_>) -> Result<Fill, Error> {
-    let mut fill = Fill::default();
+fn read_fill(p: &mut Parser<'_>, mut fill: Fill) -> Result<Fill, Error> {
     let mut depth = 1;
     while depth > 0 {
         match p.next()? {
             Event::Start(e) => {
                 depth += 1;
                 match e.name.as_str() {
+                    "patternFill" if e.attr("patternType").is_none() => {}
                     "patternFill" => fill.pattern = text(&e, "patternType", MAX_WORD)?,
                     "fgColor" => fill.fg = color(&e)?,
                     "bgColor" => fill.bg = color(&e)?,
@@ -428,12 +429,9 @@ fn read_fill(p: &mut Parser<'_>) -> Result<Fill, Error> {
     Ok(fill)
 }
 
-fn read_border(e: &Element, p: &mut Parser<'_>) -> Result<Border, Error> {
-    let mut border = Border {
-        diagonal_up: truthy(e.attr("diagonalUp")),
-        diagonal_down: truthy(e.attr("diagonalDown")),
-        ..Border::default()
-    };
+fn read_border(e: &Element, p: &mut Parser<'_>, mut border: Border) -> Result<Border, Error> {
+    border.diagonal_up = switch(e, "diagonalUp", border.diagonal_up);
+    border.diagonal_down = switch(e, "diagonalDown", border.diagonal_down);
     let mut depth = 1;
     let mut edge: Option<String> = None;
     while depth > 0 {
@@ -443,8 +441,8 @@ fn read_border(e: &Element, p: &mut Parser<'_>) -> Result<Border, Error> {
                 match e.name.as_str() {
                     "left" | "start" | "right" | "end" | "top" | "bottom" | "diagonal" if depth == 2 => {
                         let style = text(&e, "style", MAX_WORD)?;
-                        let slot = edge_slot(&mut border, &e.name);
-                        slot.style = if style == "none" { String::new() } else { style };
+                        let style = if style == "none" { String::new() } else { style };
+                        *edge_slot(&mut border, &e.name) = Edge { style, color: Color::None };
                         edge = Some(e.name.clone());
                     }
                     "color" => {
@@ -484,6 +482,121 @@ fn edge_slot<'a>(b: &'a mut Border, name: &str) -> &'a mut Edge {
     }
 }
 
+fn read_alignment(e: &Element, unsaid: Alignment) -> Result<Alignment, Error> {
+    let word = |name, unsaid| if e.attr(name).is_some() { text(e, name, MAX_WORD) } else { Ok(unsaid) };
+    let number = |name, unsaid| e.attr(name).and_then(|v| v.parse().ok()).unwrap_or(unsaid);
+    Ok(Alignment {
+        horizontal: word("horizontal", unsaid.horizontal)?,
+        vertical: word("vertical", unsaid.vertical)?,
+        wrap: switch(e, "wrapText", unsaid.wrap),
+        indent: number("indent", unsaid.indent),
+        rotation: number("textRotation", unsaid.rotation),
+        shrink: switch(e, "shrinkToFit", unsaid.shrink),
+    })
+}
+
+/// A format with nothing in common with the one for the other `n`.
+fn unlike(n: bool) -> CellFormat {
+    let word = || n.to_string();
+    let color = || Color::Indexed(n.into());
+    let edge = || Edge { style: word(), color: color() };
+    CellFormat {
+        number_format: word(),
+        font: Font {
+            name: word(),
+            size: word(),
+            bold: n,
+            italic: n,
+            underline: word(),
+            strike: n,
+            vert_align: word(),
+            color: color(),
+        },
+        fill: Fill { pattern: word(), fg: color(), bg: color() },
+        border: Border {
+            left: edge(),
+            right: edge(),
+            top: edge(),
+            bottom: edge(),
+            diagonal: edge(),
+            diagonal_up: n,
+            diagonal_down: n,
+        },
+        alignment: Alignment {
+            horizontal: word(),
+            vertical: word(),
+            wrap: n,
+            indent: n.into(),
+            rotation: n.into(),
+            shrink: n,
+        },
+        locked: n,
+        hidden: n,
+        style: word(),
+    }
+}
+
+/// Reads a differential format (just started), what a conditional format
+/// changes of the cell's own one, in the words of [`CellFormat::properties`]:
+/// `font.bold yes, fill.bg rgb:FFFFC7CE`.
+///
+/// It leaves out what it does not change. So it is read over two formats that
+/// have nothing in common, and what both have then is what it sets.
+fn read_dxf(p: &mut Parser<'_>) -> Result<String, Error> {
+    let mut formats = [unlike(false), unlike(true)];
+    let mut gradient = None;
+    loop {
+        let e = match p.next()? {
+            Event::Start(e) => e,
+            Event::Text(_) => continue,
+            Event::End(_) | Event::Eof => break,
+        };
+        // Both read the same element, and the parser goes on after it.
+        let inside = p.clone();
+        if e.name == "fill" {
+            let fill = inside.clone().describe_rest()?;
+            gradient = fill.starts_with("gradientFill").then_some(fill);
+        }
+        for format in &mut formats {
+            *p = inside.clone();
+            match e.name.as_str() {
+                "font" => format.font = read_font(p, std::mem::take(&mut format.font))?,
+                "fill" => format.fill = read_fill(p, std::mem::take(&mut format.fill))?,
+                "border" => format.border = read_border(&e, p, std::mem::take(&mut format.border))?,
+                name => {
+                    match name {
+                        "numFmt" if e.attr("formatCode").is_some() => {
+                            format.number_format = text(&e, "formatCode", MAX_CODE)?;
+                        }
+                        "numFmt" => {
+                            let id = e.attr("numFmtId").and_then(|v| v.parse().ok()).unwrap_or(0);
+                            format.number_format = builtin_number_format(id);
+                        }
+                        "alignment" => {
+                            format.alignment = read_alignment(&e, std::mem::take(&mut format.alignment))?;
+                        }
+                        "protection" => {
+                            format.locked = switch(&e, "locked", format.locked);
+                            format.hidden = switch(&e, "hidden", format.hidden);
+                        }
+                        _ => {}
+                    }
+                    p.skip_element()?;
+                }
+            }
+        }
+    }
+    let [a, b] = formats.map(|format| format.properties());
+    let set = a.into_iter().zip(b).filter(|(a, b)| a == b).map(|(set, _)| set);
+    // Cell formats have only a gradient's type.
+    let gradient = gradient.map(|fill| ("fill.gradient", fill));
+    let described = set.chain(gradient).map(|(name, value)| {
+        let plain = !value.is_empty() && !value.contains([',', ';', '"']);
+        if plain { format!("{name} {value}") } else { format!("{name} {value:?}") }
+    });
+    Ok(described.collect::<Vec<_>>().join(", "))
+}
+
 fn read_xf(e: &Element, p: &mut Parser<'_>, nested: bool) -> Result<Xf, Error> {
     let mut xf = Xf {
         num_fmt: e.attr("numFmtId").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -504,19 +617,10 @@ fn read_xf(e: &Element, p: &mut Parser<'_>, nested: bool) -> Result<Xf, Error> {
             Event::Start(c) => {
                 depth += 1;
                 match c.name.as_str() {
-                    "alignment" => {
-                        xf.alignment = Alignment {
-                            horizontal: text(&c, "horizontal", MAX_WORD)?,
-                            vertical: text(&c, "vertical", MAX_WORD)?,
-                            wrap: truthy(c.attr("wrapText")),
-                            indent: c.attr("indent").and_then(|v| v.parse().ok()).unwrap_or(0),
-                            rotation: c.attr("textRotation").and_then(|v| v.parse().ok()).unwrap_or(0),
-                            shrink: truthy(c.attr("shrinkToFit")),
-                        };
-                    }
+                    "alignment" => xf.alignment = read_alignment(&c, Alignment::default())?,
                     "protection" => {
-                        xf.locked = c.attr("locked").is_none_or(|v| v != "0" && v != "false");
-                        xf.hidden = truthy(c.attr("hidden"));
+                        xf.locked = switch(&c, "locked", true);
+                        xf.hidden = switch(&c, "hidden", false);
                     }
                     _ => {}
                 }
@@ -550,19 +654,19 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                 }
                 "font" if section == "fonts" => {
                     budget.take()?;
-                    styles.fonts.push(read_font(&mut p)?);
+                    styles.fonts.push(read_font(&mut p, Font::default())?);
                 }
                 "fill" if section == "fills" => {
                     budget.take()?;
-                    styles.fills.push(read_fill(&mut p)?);
+                    styles.fills.push(read_fill(&mut p, Fill::default())?);
                 }
                 "border" if section == "borders" => {
                     budget.take()?;
-                    styles.borders.push(read_border(&e, &mut p)?);
+                    styles.borders.push(read_border(&e, &mut p, Border::default())?);
                 }
                 "dxf" if section == "dxfs" => {
                     budget.take()?;
-                    styles.dxfs.push(p.describe_rest()?.into());
+                    styles.dxfs.push(read_dxf(&mut p)?.into());
                 }
                 "xf" => {
                     budget.take()?;
@@ -650,7 +754,7 @@ mod tests {
     fn cell_formats_resolve_every_property() {
         let styles = parse(STYLES, 1000).unwrap();
         assert_eq!(styles.len(), 3);
-        assert_eq!(styles.dxfs, ["font{b{}}".into()]);
+        assert_eq!(styles.dxfs, ["font.bold yes".into()]);
         let plain = styles.format(0);
         assert_eq!((plain.number_format.as_str(), plain.font.name.as_str()), ("General", "Calibri"));
         assert_eq!(plain.font.color, Color::Theme { index: 1, tint: String::new() });
@@ -706,6 +810,27 @@ mod tests {
             assert_eq!((format.number_format.as_str(), format.style), (code.as_str(), format!("s{i}")));
             assert_eq!((styles.number_format(i), styles.display_number_format(i)), (code.clone(), code));
         }
+    }
+
+    #[test]
+    fn a_differential_format_is_what_it_sets() {
+        let dxf = |inside: &str| {
+            let xml = format!("<styleSheet><dxfs><dxf>{inside}</dxf></dxfs></styleSheet>");
+            parse(&xml, 1000).unwrap().dxfs[0].to_string()
+        };
+        assert_eq!(dxf(""), "");
+        assert_eq!(dxf(r#"<numFmt numFmtId="4"/>"#), "numberFormat \"#,##0.00\"");
+        assert_eq!(dxf(r#"<numFmt numFmtId="4" formatCode="0.0"/>"#), "numberFormat 0.0");
+        assert_eq!(
+            dxf(r#"<alignment horizontal="left" wrapText="true"/><protection locked="false"/>"#),
+            "alignment.horizontal left, alignment.wrap yes, protection.locked no"
+        );
+        assert_eq!(dxf(r#"<protection hidden="1"/>"#), "protection.hidden yes");
+        // Two that differ do not read the same.
+        let font = |name: &str, rest: &str| dxf(&format!(r#"<font><rFont val="{name}"/>{rest}</font>"#));
+        assert_ne!(font("Arial, font.bold yes", ""), font("Arial", "<b/>").replace("font.bold yes, ", ""));
+        assert_eq!(font("A, B", ""), r#"font.name "A, B""#);
+        assert_eq!(font("", "<b/>"), r#"font.name "", font.bold yes"#);
     }
 
     #[test]

@@ -266,6 +266,9 @@ fn a_text_longer_than_any_program_writes_is_refused() {
         ("tint", 64, &|word| styles(&format!(r#"<fonts><font><color theme="1" tint="{word}"/></font></fonts>"#))),
         ("fill", 64, &|word| styles(&format!(r#"<fills><fill><patternFill patternType="{word}"/></fill></fills>"#))),
         ("edge", 64, &|word| styles(&format!(r#"<borders><border><left style="{word}"/></border></borders>"#))),
+        ("differential font", 256, &|name| {
+            styles(&format!(r#"<dxfs><dxf><font><name val="{name}"/></font></dxf></dxfs>"#))
+        }),
         ("alignment", 64, &|word| styles(&format!(r#"<cellXfs><xf><alignment vertical="{word}"/></xf></cellXfs>"#))),
         ("number format", 1_024, &|code| {
             styles(&format!(r#"<numFmts><numFmt numFmtId="170" formatCode="{code}"/></numFmts>"#))
@@ -298,6 +301,12 @@ fn worksheet(inside: &str) -> String {
     format!(r#"<worksheet xmlns="{main}" xmlns:r="{rel}"><sheetData/>{inside}</worksheet>"#)
 }
 
+/// The part of a differential format that is as long as `text`. The names and
+/// words of one are short.
+fn gradient(text: &str) -> String {
+    format!(r#"<fill><gradientFill><stop position="{text}"/></gradientFill></fill>"#)
+}
+
 /// `n` links to one `address`, and `n` conditional formats of one `style`.
 fn sharing(n: u32, address: &str, style: &str) -> RawBook {
     let main = xldif_fixtures::raw::MAIN_NS;
@@ -308,9 +317,7 @@ fn sharing(n: u32, address: &str, style: &str) -> RawBook {
         )
     });
     let links = each(&|r| format!(r#"<hyperlink ref="A{r}" r:id="rId1" location="S!C{r}"/>"#));
-    let styles = format!(
-        r#"<styleSheet xmlns="{main}"><dxfs><dxf><font><name val="{style}"/></font></dxf></dxfs></styleSheet>"#
-    );
+    let styles = format!(r#"<styleSheet xmlns="{main}"><dxfs><dxf>{style}</dxf></dxfs></styleSheet>"#);
     RawBook::new()
         .sheet_part("S", &worksheet(&format!("{rules}<hyperlinks>{links}</hyperlinks>")))
         .sheet_rel("hyperlink", address)
@@ -324,7 +331,7 @@ fn what_many_links_rules_or_notes_name_is_stored_once() {
     let threads: String = (1..=3)
         .map(|r| format!(r#"<threadedComment ref="E{r}" personId="p"><text>t</text></threadedComment>"#))
         .collect();
-    let book = sharing(3, "https://example.com/a", "Arial")
+    let book = sharing(3, "https://example.com/a", r#"<font><name val="Arial"/></font>"#)
         .sheet_rel("comments", "notes.xml")
         .part("xl/worksheets/notes.xml", notes_xml(&[("D1", "a"), ("D2", "b"), ("D3", "c")]).as_bytes())
         .sheet_rel("threadedComment", "threads.xml")
@@ -334,7 +341,7 @@ fn what_many_links_rules_or_notes_name_is_stored_once() {
     let book = read_bytes(book.build()).unwrap();
     let sheet = &book.sheets[0];
     assert_eq!(sheet.hyperlinks[1].rule.to_string(), "https://example.com/a#S!C2");
-    let rule = "operator=equal; style=font{name(val=Arial){}}; type=cellIs";
+    let rule = "operator=equal; style=font.name Arial; type=cellIs";
     assert_eq!(sheet.conditional_formats[1].rule.to_string(), rule);
     let by = |author: &str| sheet.comments.iter().map(|c| &c.author).filter(|a| &***a == author).collect::<Vec<_>>();
     for shared in [
@@ -380,8 +387,8 @@ fn each_use_of_a_shared_text_counts_toward_the_limit() {
     // each link, the first too.
     let long = "가".repeat(2_000);
     let place = format!("a#{long}");
-    let cases =
-        [(&*long, "Arial", 76_000), ("a", &*long, 76_000), (&*long, &*long, 150_000), (&place, "Arial", 76_500)];
+    let style = gradient(&long);
+    let cases = [(&*long, "", 76_000), ("a", &*style, 77_000), (&*long, &*style, 151_000), (&place, "", 76_500)];
     for (address, style, enough) in cases {
         let book = sharing(100, address, style).build();
         assert_eq!(read(&book, enough), Ok(()));
@@ -486,9 +493,8 @@ fn a_difference_past_the_cut_is_said_of_the_text_it_is_in() {
             r#"<conditionalFormatting sqref="A1"><cfRule type="expression" dxfId="0"><formula>{formula}</formula></cfRule></conditionalFormatting>"#
         );
         let main = xldif_fixtures::raw::MAIN_NS;
-        let styles = format!(
-            r#"<styleSheet xmlns="{main}"><dxfs><dxf><font><name val="{long}"/></font></dxf></dxfs></styleSheet>"#
-        );
+        let style = gradient(&long);
+        let styles = format!(r#"<styleSheet xmlns="{main}"><dxfs><dxf>{style}</dxf></dxfs></styleSheet>"#);
         let sheet = worksheet(&rule).replace("<sheetData/>", &format!("<sheetData>{rows}</sheetData>"));
         RawBook::new()
             .sheet_part("S", &sheet)

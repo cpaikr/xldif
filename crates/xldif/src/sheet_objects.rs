@@ -16,10 +16,71 @@ use crate::model::{Comment, LineProps, RangeRule, Text};
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
+/// What an attribute of a rule says when it is left out (ECMA-376 Part 1,
+/// 18.3.1), by its element. One program writes what another leaves out, and
+/// `true` for `1`.
+const DEFAULTS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "dataValidation",
+        &[
+            ("type", "none"),
+            ("errorStyle", "stop"),
+            ("imeMode", "noControl"),
+            ("operator", "between"),
+            ("allowBlank", "0"),
+            ("showDropDown", "0"),
+            ("showInputMessage", "0"),
+            ("showErrorMessage", "0"),
+        ],
+    ),
+    ("cfRule", &[("stopIfTrue", "0"), ("percent", "0"), ("bottom", "0"), ("equalAverage", "0"), ("aboveAverage", "1")]),
+    ("dataBar", &[("minLength", "10"), ("maxLength", "90"), ("showValue", "1")]),
+    ("iconSet", &[("iconSet", "3TrafficLights1"), ("showValue", "1"), ("percent", "1"), ("reverse", "0")]),
+    ("cfvo", &[("gte", "1")]),
+];
+
 const PHONETIC: &[&str] = &["rPh", "phoneticPr"];
 
 fn truthy(v: Option<&str>) -> bool {
     matches!(v, Some("1" | "true"))
+}
+
+/// What the attributes of a rule or a part of it say, but for `skip`, as
+/// [`Element::describe_attrs`] has them.
+fn attributes(e: &Element, skip: &[&str]) -> Vec<String> {
+    let defaults = DEFAULTS.iter().find(|(name, _)| *name == e.name).map_or(&[][..], |(_, defaults)| defaults);
+    let mut said = e.clone();
+    said.attrs.retain_mut(|a| {
+        let Some((_, default)) = defaults.iter().find(|(name, _)| *name == a.name) else { return true };
+        match a.value.as_str() {
+            "true" => "1".clone_into(&mut a.value),
+            "false" => "0".clone_into(&mut a.value),
+            _ => {}
+        }
+        a.value != *default
+    });
+    said.describe_attrs(skip)
+}
+
+/// Writes a part of a rule (just started) with what is inside it.
+fn describe(out: &mut String, e: &Element, p: &mut Parser<'_>) -> Result<(), Error> {
+    out.push_str(&e.name);
+    let attrs = attributes(e, &[]);
+    if !attrs.is_empty() {
+        let _ = write!(out, "({})", attrs.join(","));
+    }
+    out.push('{');
+    loop {
+        match p.next()? {
+            Event::Start(c) => describe(out, &c, p)?,
+            Event::End(_) => break,
+            Event::Text(text) if text.trim().is_empty() => {}
+            Event::Text(text) => _ = write!(out, "{:?}", text.trim()),
+            Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, "a rule is not closed")),
+        }
+    }
+    out.push('}');
+    Ok(())
 }
 
 /// `A1:B2 C3` (space-separated, as `sqref` writes it) into ranges; parts
@@ -72,9 +133,10 @@ pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Err
     }
     // Every attribute but the ranges (type, operator, messages, drop-down…),
     // in a fixed order, then the formulas.
-    let rule = Text([e.describe_attrs(&["sqref", "uid"]).join("; ").into(), Arc::default(), Arc::default()]);
+    let rule = Text([attributes(e, &["sqref", "uid"]).join("; ").into(), Arc::default(), Arc::default()]);
     let formulas = formulas.into_iter().map(|(_, text)| text).collect();
-    Ok(RangeRule { ranges: parse_sqref(e.attr("sqref").unwrap_or_default()).into(), rule, formulas })
+    let ranges = parse_sqref(e.attr("sqref").unwrap_or_default()).into();
+    Ok(RangeRule { ranges, rule, formulas })
 }
 
 /// Reads a `<conditionalFormatting>` (just started): one rule per
@@ -100,7 +162,7 @@ pub fn conditional_formatting(
         match p.next()? {
             Event::Start(c) if c.name == "cfRule" => {
                 budget.take_n(1 + ranges.len() * if rules.is_empty() { 1 } else { 8 })?;
-                let mut attrs = c.describe_attrs(&["priority", "dxfId"]);
+                let mut attrs = attributes(&c, &["priority", "dxfId"]);
                 let mut style = Arc::default();
                 if let Some(dxf) = c.attr("dxfId").and_then(|d| d.parse::<usize>().ok()) {
                     attrs.push("style=".to_owned());
@@ -115,17 +177,19 @@ pub fn conditional_formatting(
                 let named = attrs.iter().position(|a| a == "style=").map_or(attrs.len(), |i| i + 1);
                 let after = attrs.split_off(named);
                 let mut rest: String = after.iter().flat_map(|a| ["; ", a.as_str()]).collect();
-                // Formulas apart; every other child (color scales, data bars,
-                // icon sets, extensions) described as written.
+                // Formulas apart from the other children (color scales, data
+                // bars, icon sets).
                 let mut formulas = Vec::new();
                 let mut inner = 1;
                 while inner > 0 {
                     match p.next()? {
                         Event::Start(child) if child.name == "formula" => formulas.push(p.text_until_end(&[])?),
+                        // Excel gives the rule another id there each time it
+                        // saves.
+                        Event::Start(child) if child.name == "extLst" => p.skip_element()?,
                         Event::Start(child) => {
-                            let attrs = child.describe_attrs(&[]).join(",");
-                            let inside = p.describe_rest()?;
-                            let _ = write!(rest, "; {}({attrs}){{{inside}}}", child.name);
+                            rest.push_str("; ");
+                            describe(&mut rest, &child, p)?;
                         }
                         Event::End(_) => inner -= 1,
                         Event::Text(_) => {}

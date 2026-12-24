@@ -501,10 +501,10 @@ fn a_rules_text_tells_its_properties_apart() {
     assert_eq!(
         changed(
             Kind::Validation,
-            &validation(r#"error="Above 0; operator=between""#),
-            &validation(r#"error="Above 0" operator="between""#)
+            &validation(r#"error="Above 0; operator=equal""#),
+            &validation(r#"error="Above 0" operator="equal""#)
         ),
-        [r#"Changed rule error="Above 0; operator=between"; type=whole→error="Above 0"; operator=between; type=whole"#]
+        [r#"Changed rule error="Above 0; operator=equal"; type=whole→error="Above 0"; operator=equal; type=whole"#]
     );
     let bar = |lowest: &str| {
         format!(
@@ -514,8 +514,8 @@ fn a_rules_text_tells_its_properties_apart() {
     assert_eq!(
         changed(Kind::ConditionalFormat, &bar(r#"type="min""#), &bar(r#"val="Lists!$A$1" type="formula""#)),
         [concat!(
-            "Changed rule type=dataBar; dataBar(){cfvo(type=min){}cfvo(type=max){}color(rgb=FF638EC6){}}",
-            r#"→type=dataBar; dataBar(){cfvo(type=formula,val="Lists!$A$1"){}cfvo(type=max){}color(rgb=FF638EC6){}}"#
+            "Changed rule type=dataBar; dataBar{cfvo(type=min){}cfvo(type=max){}color(rgb=FF638EC6){}}",
+            r#"→type=dataBar; dataBar{cfvo(type=formula,val="Lists!$A$1"){}cfvo(type=max){}color(rgb=FF638EC6){}}"#
         )]
     );
 }
@@ -726,6 +726,119 @@ fn a_rule_left_as_it_was_over_a_deleted_row_says_what_was_expected() {
         );
         assert_eq!(found, ["Changed ranges B2:B9→B2:B10"]);
     }
+}
+
+/// The object changes between two workbooks as `kind status`, with where a
+/// lone one is, and with the properties of a changed one.
+fn objects(base: &xldif::model::Workbook, other: &xldif::model::Workbook) -> Vec<String> {
+    let c = compare("a", base, "b", other, CompareOptions::default());
+    let mut out = Vec::new();
+    for c in c.sheets[0].changes.iter().filter(|c| !matches!(c.kind, Kind::Row | Kind::Column)) {
+        let mut line = format!("{} {:?}", c.kind.as_str(), c.status);
+        if c.properties.is_empty() {
+            let place = c.base.as_ref().or(c.other.as_ref()).unwrap();
+            line = format!("{line} {}", place.range().or(place.cell()).unwrap());
+        }
+        for p in &c.properties {
+            line = format!("{line} {} {}→{}", p.name, p.base, p.other);
+        }
+        out.push(line);
+    }
+    out
+}
+
+/// The same with the files swapped, which must say the same of the same
+/// objects.
+fn both_ways(base: &xldif::model::Workbook, other: &xldif::model::Workbook) -> [Vec<String>; 2] {
+    [objects(base, other), objects(other, base)]
+}
+
+/// One program writes what another leaves out, and each has its own ids.
+#[test]
+fn a_rule_written_another_way_is_no_change() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let book = |rules: &str, dxf: &str| {
+        let sheet =
+            format!(r#"<worksheet xmlns="{main}"><sheetData>{}</sheetData>{rules}</worksheet>"#, labelled(&LINES));
+        let styles = format!(r#"<styleSheet xmlns="{main}"><dxfs><dxf>{dxf}</dxf></dxfs></styleSheet>"#);
+        let book = xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &sheet);
+        read_bytes(book.workbook_rel("styles", "styles.xml").part("xl/styles.xml", styles.as_bytes()).build()).unwrap()
+    };
+    let validation = |attrs: &str| {
+        book(
+            &format!(
+                r#"<dataValidations><dataValidation sqref="B2:B10" {attrs}><formula1>5</formula1></dataValidation></dataValidations>"#
+            ),
+            "",
+        )
+    };
+    let format =
+        |rule: &str| book(&format!(r#"<conditionalFormatting sqref="B2:B10">{rule}</conditionalFormatting>"#), "");
+    let bar = |bar: &str, rest: &str| {
+        format(&format!(
+            r#"<cfRule type="dataBar" priority="1"><dataBar{bar}><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar>{rest}</cfRule>"#
+        ))
+    };
+    let id = |id: &str| format!(r#"<extLst><ext uri="u"><x14:id xmlns:x14="x">{{{id}}}</x14:id></ext></extLst>"#);
+    let icons = |set: &str, first: &str| {
+        format(&format!(
+            r#"<cfRule type="iconSet" priority="1"><iconSet{set}><cfvo type="percent" val="0"{first}/><cfvo type="percent" val="50"/></iconSet></cfRule>"#
+        ))
+    };
+    for (one, same, another) in [
+        (
+            validation(r#"type="whole" allowBlank="true" prompt="true""#),
+            validation(
+                r#"type="whole" allowBlank="1" prompt="true" operator="between" errorStyle="stop" imeMode="noControl" showDropDown="0" showInputMessage="false" showErrorMessage="0""#,
+            ),
+            // What someone reads is a text, not a switch.
+            validation(r#"type="whole" allowBlank="1" prompt="1""#),
+        ),
+        (validation(""), validation(r#"type="none""#), validation(r#"showErrorMessage="1""#)),
+        (
+            format(r#"<cfRule type="aboveAverage" priority="1"/>"#),
+            format(
+                r#"<cfRule type="aboveAverage" priority="1" aboveAverage="1" equalAverage="0" stopIfTrue="false" percent="0" bottom="0"/>"#,
+            ),
+            format(r#"<cfRule type="aboveAverage" priority="1" aboveAverage="0"/>"#),
+        ),
+        (
+            bar("", &id("A")),
+            bar(r#" minLength="10" maxLength="90" showValue="true""#, &id("B")),
+            bar(r#" minLength="0""#, ""),
+        ),
+        (
+            icons("", ""),
+            icons(r#" iconSet="3TrafficLights1" showValue="1" percent="1" reverse="0""#, r#" gte="1""#),
+            icons("", r#" gte="0""#),
+        ),
+    ] {
+        assert!(both_ways(&one, &same).iter().all(Vec::is_empty), "{:?}", objects(&one, &same));
+        let found = objects(&one, &another);
+        assert!(found.len() == 1 && found[0].contains(" Changed rule "), "{found:?}");
+    }
+
+    // The format a rule applies.
+    let styled = |dxf: &str| {
+        book(
+            r#"<conditionalFormatting sqref="B2:B10"><cfRule type="expression" dxfId="0" priority="1"><formula>B2&gt;0</formula></cfRule></conditionalFormatting>"#,
+            dxf,
+        )
+    };
+    let one = styled(r#"<font><b/></font><numFmt numFmtId="164" formatCode="0.00"/>"#);
+    let same = styled(r#"<font><b val="1"/></font><numFmt numFmtId="170" formatCode="0.00"/>"#);
+    assert!(objects(&one, &same).is_empty(), "{:?}", objects(&one, &same));
+    let found = objects(
+        &one,
+        &styled(r#"<font><b val="0"/></font><fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill>"#),
+    );
+    assert_eq!(
+        found,
+        [concat!(
+            "conditionalFormat Changed rule style=numberFormat 0.00, font.bold yes; type=expression; formula=B2>0",
+            "→style=font.bold no, fill.bg rgb:FFFFC7CE; type=expression; formula=B2>0"
+        )]
+    );
 }
 
 /// The sheet's own change says that its names went, or came, with it.

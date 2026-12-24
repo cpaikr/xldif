@@ -41,11 +41,7 @@ Numbers are never reused; a missing one has landed.
    deleted input. (Excel saves `<f t="dataTable" ref r1 [r2] dt2D dtr [ca]/>`;
    which input is the row's is from ECMA-376, not seen.)
 6. **Written-out defaults differ from absent ones:** `horizontal="general"`,
-   `vertical="bottom"`, and a row height of `15` against `15.0`. In rules:
-   `allowBlank`, `showInputMessage`, `showErrorMessage`, and `showDropDown`
-   of `"0"`, `errorStyle="stop"`, `operator="between"`,
-   `imeMode="noControl"`, `stopIfTrue`, `percent`, and `bottom` of `"0"`, and
-   `true` against `1`.
+   `vertical="bottom"`, and a row height of `15` against `15.0`.
    (Excel itself writes `horizontal="general"`, `vertical="bottom"`,
    `justifyLastLine="0"`, and `readingOrder="0"`.)
 7. **Conditional formats that swap only their priority** report nothing,
@@ -89,10 +85,6 @@ Numbers are never reused; a missing one has landed.
     links wholly on inserted or deleted rows or columns are covered by that
     change, and so is a merge that shrank to one cell. Comments are always
     listed, since nothing else shows them.
-35. **False changes in a conditional format's text:** an `x14:id` that differs
-    between saves (leave `extLst` out), a style whose `numFmtId` alone was
-    renumbered, and `<b/>` against `<b val="1"/>`. Decided: describe the style
-    in the words cell formats use, without ids.
 36. **Formatting of part of a cell's text** changes without a word. Report it
     with `--formats`, or say in comparing.md that it is not compared.
 37. **`not_compared` misses** data connections, query tables, the data model,
