@@ -53,6 +53,15 @@ fn a_rewritten_formula_is_a_change() {
 }
 
 #[test]
+fn a_rewrite_after_its_sheet_lost_the_first_row_shows_that_it_lost_it() {
+    let rates: [&[&str]; 4] = [&["low", "1"], &["mid", "2"], &["high", "3"], &["top", "4"]];
+    let base: Grid = &[&["Total", "=Rates!$B$1*2|2"]];
+    let other: Grid = &[&["Total", "=Rates!$B$2*3|9"]];
+    let c = run(&[("Sum", base), ("Rates", &rates)], &[("Sum", other), ("Rates", &rates[1..])]);
+    assert_eq!(formulas(&c)[0].expected.as_deref(), Some("Rates!#REF!*2"));
+}
+
+#[test]
 fn a_rewrite_after_an_insertion_shows_the_expected_formula() {
     let other: Grid = &[
         &["Account", "2025"],

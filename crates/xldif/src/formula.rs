@@ -715,6 +715,11 @@ impl AxisMap {
         Some((self.map(first)?, self.map(last)?))
     }
 
+    /// Whether a sheet has a row or column with this number.
+    pub fn has(&self, n: u32) -> bool {
+        (1..=self.max).contains(&n)
+    }
+
     /// Whether these are all the rows or columns of the sheet.
     pub fn is_whole(&self, span: Span) -> bool {
         span == (1, self.max)

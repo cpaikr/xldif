@@ -100,7 +100,7 @@ fn replaced(n: u32, to: &AxisMap, back: &AxisMap) -> Vec<u32> {
     }
     let place = |(side, (was, is)): (usize, (u32, u32))| {
         let at = (is + n).checked_sub(was)?;
-        (back.exact(at).is_none() && back.neighbours(at)[side] == (is, was)).then_some(at)
+        (back.has(at) && back.exact(at).is_none() && back.neighbours(at)[side] == (is, was)).then_some(at)
     };
     to.neighbours(n).into_iter().enumerate().filter_map(place).collect()
 }
@@ -287,6 +287,13 @@ mod tests {
         // What took its place came from elsewhere, or nothing did.
         assert_eq!(places("haxbCt", "haCbt", (3, 3)), []);
         assert_eq!(places("haxbt", "habt", (3, 3)), []);
+        // A sheet has no line above its first one, and none below its last.
+        assert_eq!(places("xab", "ab", (1, 1)), []);
+        assert_eq!(places("xyab", "zab", (1, 2)), [(1, 1)]);
+        let axis = |pair| AxisMap::new(vec![pair], Vec::new(), Vec::new(), Vec::new(), 100);
+        let (to, back) = (axis((1, 3)), axis((3, 1)));
+        assert_eq!(elsewhere((98, 98), &to, &back), [(100, 100), (98, 98)]);
+        assert_eq!(elsewhere((99, 99), &to, &back), [(99, 99)]);
         // One that has a counterpart is only there.
         assert_eq!(places("habt", "hnabt", (2, 2)), [(3, 3)]);
         assert_eq!(places("haBct", "hacBt", (3, 3)), [(4, 4)]);
