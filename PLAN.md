@@ -100,9 +100,8 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   take 15 MB instead of 2.2 GB, 40,000 number formats 0.2 s instead of 3.4 s,
   and one text of 30,000 characters in 2,000 cells 50 MB instead of 360 MB.
   Of 26 kinds of hostile workbook, each at two sizes, none takes more than
-  linear time or memory to compare; the report still does (item 6 below). A
-  sound workbook gains too: 120,000 formulas over sheets with Korean names
-  take 1.3 s instead of 2.4 s. Real workbooks compare as before, except that
+  linear time or memory to compare. A sound workbook gains too: 120,000 formulas
+  over sheets with Korean names take 1.3 s instead of 2.4 s. Real workbooks compare as before, except that
   sheets pair whatever the case of their names.
 - Moved rows and columns, and the references to them. A line that moved is
   reported as moved whatever changed in it, with each figure that changed; a
@@ -182,15 +181,31 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   tables and 1 has pivot tables, so this rests on invented ones, among them 635
   random pairs of tables, each compared both ways.
 
-**Next action:** the items of [TODO.md](TODO.md#audit-2026-12-24) in this
-order. 1 to 5 and 8, the tables, have landed, and 6 and 7 are being worked on.
-The run ends with them: 56 to 60 and what stands under
-[Features](TODO.md#features) wait for the next one.
+- The report. An amount is never cut in the grids, and the card says only what
+  changed. A formula that Excel broke because what it read was deleted has a
+  sentence that says so, and so have two texts that look the same and an amount
+  typed as text. Rules, formats, and tables read as Excel's Korean dialogs put
+  them ([words.rs](crates/xldif/src/html/words.rs)). The report runs only its
+  own script. What it writes is bounded: one text of 30,000 characters in 2,000
+  cells gives 34 MB instead of 561 MB, 300,000 changes on one sheet 8 MB instead
+  of 67 MB, and 150 sheets full of rules 9 MB instead of 140 MB, with a note of
+  what is left out. The largest of the invented ones opens in Chrome in about
+  5 s on a busy Mac. `check.py` now runs the report's script in a browser. JSON
+  is as before in 276 pairs of real workbooks and 2,400 random ones.
+- Weak tests. Every sentence of comparing.md and every invariant of
+  ARCHITECTURE.md was matched with a test, and 177 breaks were put into the
+  code to see which ones no test notices. 12 showed a rule without a test, which
+  has one now, and none a bug. What is still without one is in
+  [TODO.md](TODO.md#rules-without-a-test).
 
-6. The report: 27, 41, a bound on what it lists and writes (42), 46, 49, 51,
-   its content security policy, runs over 20,000 rows; clean-ups and stale
-   documents.
-7. Weak tests, by a sample of mutations (`cargo-mutants`).
+**Next action:** none in this run: the audit is finished. For the next one:
+
+1. The checks under "Waiting for Windows", with the private corpus first.
+2. The release. Everything above is on main and in no release yet. Set the
+   version in `Cargo.toml` and follow AGENTS.md; the owner pushes the tag.
+3. 56 to 61 of [TODO.md](TODO.md#audit-2026-12-24) and what stands under
+   [Features](TODO.md#features). All of them were seen on invented workbooks
+   only, so a real one that shows one of them decides which comes first.
 
 **Assumed for the owner** (tell the next run to change any of these):
 
@@ -256,6 +271,16 @@ The run ends with them: 56 to 60 and what stands under
   keeps only a hash that is another one each time. Alternative: say that there
   is one, or that there is none.
 
+- A report lists at most 20,000 changes, whatever `--limit` says, and tells the
+  reader what is missing. Alternatives: a higher number, which a browser takes
+  longer to open, or refusing to write such a report.
+- The report puts rules, formats, and tables in Korean, while the JSON keeps its
+  own texts. So someone who reads the report and an agent that quotes the JSON
+  see two wordings. Alternative: Korean texts in the JSON too, beside the others.
+- The opacity in a color is not shown in the report, since Excel shows every
+  color as opaque. Two colors that differ in nothing else are listed, with the
+  opacity. Alternative: do not count them as a change.
+
 **Waiting for Windows:**
 
 - display and format parity with Excel, and the tests that drive Excel;
@@ -269,6 +294,10 @@ The run ends with them: 56 to 60 and what stands under
   `patternType`, which reads as a change now;
 - that `upgrade` puts the new executable in place while a program holds the old
   or the new one: its tests run only in CI's Windows job;
+- the report in Edge: `check.py` runs its script there, which has run only in
+  Chrome on this Mac;
+- the words Excel's Korean dialogs have for fill patterns, gradients, and what
+  a validation allows, against those of `words.rs`, which come from memory;
 - the text Excel shows for the Korean and weekday codes, which
   `scripts/display_parity.py --probe` asks for. xldif shows `aaa` and
   `[$-412]ddd` as 금, `aaaa` and `[$-412]dddd` as 금요일, `[$-412]mmm` as 12,

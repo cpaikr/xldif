@@ -61,6 +61,12 @@ Numbers are never reused; a missing one has landed.
     between unrelated workbooks: turning the order round changes 18 of 276 real
     pairs, all of that kind.
 
+61. **Colors that differ only in their first two digits** (`00FFC7CE`, which
+    openpyxl writes, and `FFFFC7CE`) are a format change with `--formats`,
+    though Excel shows both alike. Whether Excel rewrites the digits when it
+    saves decides whether a file that a program wrote and a person then saved
+    shows them all.
+
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.
 Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
