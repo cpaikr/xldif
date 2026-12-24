@@ -956,6 +956,31 @@ fn a_reference_to_a_deleted_sheet_names_no_cell_here() {
     assert_eq!(c.summary.formulas_adjusted, 2);
 }
 
+/// Whole rows are what the rows repeated on each printed page are, and a range
+/// may name its sheet at both ends.
+#[test]
+fn whole_rows_and_a_sheet_named_twice_follow_an_inserted_row() {
+    let base: Grid = &[&["Cash", "11"], &["Loans", "12"], &["Tax", "13"]];
+    let other: Grid = &[&["Cash", "11"], &["Stock", "14"], &["Loans", "12"], &["Tax", "13"]];
+    for (was, is) in [
+        ("SUM(Data!$2:$3)", "SUM(Data!$3:$4)"),
+        ("SUM(Data!2:3)", "SUM(Data!3:4)"),
+        ("SUM(Data!B2:Data!B3)", "SUM(Data!B3:Data!B4)"),
+    ] {
+        let (was_there, is_there) = (format!("={was}|25"), format!("={is}|25"));
+        let c = run(
+            &[("Data", base), ("Notes", &[&["sum", &was_there]])],
+            &[("Data", other), ("Notes", &[&["sum", &is_there]])],
+        );
+        assert_eq!((formulas(&c).len(), c.summary.formulas_adjusted), (0, 1), "{was}");
+        let c = run(
+            &[("Data", base), ("Notes", &[&["sum", &was_there]])],
+            &[("Data", other), ("Notes", &[&["sum", &was_there]])],
+        );
+        assert_eq!(formulas(&c).iter().map(|c| c.expected.as_deref()).collect::<Vec<_>>(), [Some(is)], "{was}");
+    }
+}
+
 #[test]
 fn a_reference_lost_with_a_deleted_sheet_is_a_change_excel_made() {
     let first: Grid = &[&["Cover", "11"]];

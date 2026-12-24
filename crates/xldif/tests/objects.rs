@@ -1213,6 +1213,22 @@ fn a_rule_that_reads_the_row_above_is_not_changed_by_a_deleted_row() {
         let far: &[(&str, &str)] = &[("B6:B10", "B6&gt;B2"), ("C13:C15", "C13&gt;C9")];
         let adjusted: &[(&str, &str)] = &[("B5:B9", "B5&gt;B2"), ("C12:C14", "C12&gt;C8")];
         assert!(rule_changes(kind, (&LINES, far), (&without("land"), adjusted)).is_empty());
+        // Of a running total only one end goes with the row.
+        let running: &[(&str, &str)] = &[("B6:B10", "SUM(B$2:B5)&gt;0")];
+        let found = rule_changes(kind, (&LINES, running), (&inserted(), &[("B7:B11", "SUM(B$2:B6)&gt;0")]));
+        assert!(found.is_empty(), "{found:?}");
+    }
+}
+
+/// The rule of a total read at the total, not at one of the blank rows above
+/// it, of which one sheet has more.
+#[test]
+fn a_rule_below_blank_rows_is_read_at_its_own_row() {
+    for kind in RULE_KINDS {
+        let more: (&[&str], &[(&str, &str)]) = (&["heading", "cash", "", "", "", "land"], &[("B6", "B6&gt;0")]);
+        let less: (&[&str], &[(&str, &str)]) = (&["heading", "cash", "", "land"], &[("B4", "B4&gt;0")]);
+        assert_eq!(rule_changes(kind, more, less), [""; 0]);
+        assert_eq!(rule_changes(kind, less, more), [""; 0]);
     }
 }
 
@@ -2335,6 +2351,10 @@ fn formulas_read_a_renamed_table_under_its_new_name() {
     assert_eq!(table_changes(&base, &other), ["onlyBase A1:C5→-", "onlyOther -→A4:C8"]);
     let other = tabled(&TABLE_LINES, &[table("Costs", "A3:C7")], "SUM(Costs[Amount])");
     assert_eq!(table_changes(&base, &other), ["changed A1:C5→A3:C7 name: Sales → Costs range: A1:C5 → A3:C7"]);
+    let other = tabled(&TABLE_LINES, &[table("Costs", "C1:E5")], "SUM(Costs[Amount])");
+    assert_eq!(table_changes(&base, &other), ["onlyBase A1:C5→-", "onlyOther -→C1:E5"]);
+    let other = tabled(&TABLE_LINES, &[table("Costs", "C1:D5")], "SUM(Costs[Amount])");
+    assert!(table_changes(&base, &other)[0].starts_with("changed A1:C5→C1:D5 name: Sales → Costs"));
     // Of two on cells it had, the one with more of them. What is no table's
     // name is left as it is.
     let both = [table("Rest", "A1:C2"), table("Costs", "A3:C5")];

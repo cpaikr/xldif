@@ -322,6 +322,7 @@ mod tests {
         // Two lines are there now, and either may be the one typed over it.
         assert_eq!(places("habcxt", "habcyzt", (2, 5)), [(2, 6), (2, 5)]);
         assert_eq!(places("hxabct", "hnyabct", (2, 5)), [(2, 6), (3, 6)]);
+        assert_eq!(places("xabct", "nyabct", (1, 4)), [(1, 5), (2, 5)]);
         // The line after the last one, and the one before the first, are not
         // in the total.
         assert_eq!(places("habct", "habcyt", (2, 4)), [(2, 4)]);
