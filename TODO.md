@@ -32,8 +32,6 @@ Numbers are never reused; a missing one has landed.
 
 18. **`-o DIR`** on a folder says it exists and to pass `--force`; with
     `--force` it says it is a folder. Check for a folder first.
-36. **Formatting of part of a cell's text** changes without a word. Report it
-    with `--formats`, or say in comparing.md that it is not compared.
 37. **`not_compared` misses** data connections, query tables, the data model,
     slicer and timeline caches, and scenarios. No document says that tab
     colours, frozen panes, and page setup are left out.

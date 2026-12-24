@@ -17,6 +17,7 @@ mod links;
 pub mod model;
 pub mod numfmt;
 pub mod reader;
+pub mod rich;
 pub mod series;
 mod sheet_objects;
 pub mod styles;

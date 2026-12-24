@@ -13,6 +13,7 @@ use dif_core::xml::{Element, Event, Parser};
 use crate::cellref::Range;
 use crate::limits::{Budget, MAX_NAME, MAX_WORD, measure, short};
 use crate::model::{Comment, LineProps, RangeRule, Text};
+use crate::rich::PHONETIC;
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
@@ -44,8 +45,6 @@ const DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     ("cfvo", &[("gte", "1")]),
     ("color", &[("tint", "0")]),
 ];
-
-const PHONETIC: &[&str] = &["rPh", "phoneticPr"];
 
 fn truthy(v: Option<&str>) -> bool {
     matches!(v, Some("1" | "true"))

@@ -75,6 +75,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     a change;
   - [styles.rs](crates/xldif/src/styles.rs): cell formats from `styles.xml`,
     resolved into comparable properties with symbolic colors;
+  - [rich.rs](crates/xldif/src/rich.rs): the formatting of part of a cell's
+    text, kept beside the cells for the few that have some;
   - [numfmt.rs](crates/xldif/src/numfmt.rs): number format codes rendered
     as the text Excel shows, and date serials as ISO dates;
   - [sheet_objects.rs](crates/xldif/src/sheet_objects.rs): row and column

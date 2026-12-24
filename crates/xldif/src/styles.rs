@@ -390,7 +390,7 @@ fn switch(e: &Element, name: &str, unsaid: bool) -> bool {
 
 /// Reads `<font>`'s children up to its end into a font that has what they
 /// don't say.
-fn read_font(p: &mut Parser<'_>, mut font: Font) -> Result<Font, Error> {
+pub fn read_font(p: &mut Parser<'_>, mut font: Font) -> Result<Font, Error> {
     let mut depth = 1;
     while depth > 0 {
         match p.next()? {

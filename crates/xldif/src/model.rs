@@ -1,9 +1,12 @@
 //! The immutable workbook model the reader produces and comparisons consume.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
 use serde::Serialize;
+
+use crate::rich::TextRun;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,6 +142,9 @@ pub struct Sheet {
     pub validations: Vec<RangeRule>,
     pub conditional_formats: Vec<RangeRule>,
     pub hyperlinks: Vec<RangeRule>,
+    /// The pieces of each text cell that has some with a font of their own,
+    /// by row and column.
+    pub text_runs: HashMap<(u32, u32), Arc<[TextRun]>>,
 }
 
 /// Row and column records that change how a sheet looks: hidden, a height

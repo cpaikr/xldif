@@ -1457,3 +1457,83 @@ fn resolving_a_thread_changes_its_comment() {
     let said = book(&[(r#" done="0""#, "why?"), (r#" done="false""#, "a timing difference")]);
     assert_eq!(objects(&open, &said), [""; 0]);
 }
+
+#[test]
+fn formatting_of_part_of_a_text_is_a_format_change() {
+    use xldif_fixtures::raw::RawBook;
+    let run = |font: &str, text: &str| {
+        let font = if font.is_empty() { String::new() } else { format!("<rPr>{font}</rPr>") };
+        format!(r#"<r>{font}<t xml:space="preserve">{text}</t></r>"#)
+    };
+    let changes = |base: &str, other: &str| -> Vec<String> {
+        let shared = |item: &str| {
+            let cells = r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>1</v></c></row>"#;
+            RawBook::new().sheet("S", cells).shared_strings(&format!("<si>{item}</si>")).build()
+        };
+        let inline = |item: &str| {
+            let cells =
+                format!(r#"<row r="1"><c r="A1" t="inlineStr"><is>{item}</is></c><c r="B1"><v>1</v></c></row>"#);
+            RawBook::new().sheet("S", &cells).build()
+        };
+        let said = |base: Vec<u8>, other: Vec<u8>| -> Vec<String> {
+            let diff =
+                compare("a", &read_bytes(base).unwrap(), "b", &read_bytes(other).unwrap(), CompareOptions::default());
+            let properties =
+                of_kind(&diff, Kind::Format).into_iter().flat_map(|c| c.properties.iter().map(move |p| (c, p)));
+            properties.map(|(c, p)| format!("{} {}: {} → {}", c.id, p.name, p.base, p.other)).collect()
+        };
+        let one = said(shared(base), shared(other));
+        assert_eq!(said(inline(base), inline(other)), one);
+        assert_eq!(said(shared(base), inline(other)), one);
+        one
+    };
+    let red = r#"<color rgb="FFFF0000"/>"#;
+    let plain = "<t>Cash and deposits</t>";
+    let marked = run("", "Cash ") + &run(red, "and") + &run("", " deposits");
+    assert_eq!(changes(plain, &marked), ["s0:format:A1:A1 text.runs: none → 6-8 font.color rgb:FFFF0000"]);
+    assert_eq!(changes(&marked, plain), ["s0:format:A1:A1 text.runs: 6-8 font.color rgb:FFFF0000 → none"]);
+
+    // The same, in more pieces, with what the cell's font has written out, or
+    // with a reading beside it.
+    let cut = run("", "Cash ") + &run(red, "a") + &run(red, "nd") + &run("<b val=\"0\"/>", " deposits");
+    assert_eq!(changes(&marked, &cut), [""; 0]);
+    assert_eq!(changes(&marked, &format!(r#"{marked}<rPh sb="0" eb="1"><t>x</t></rPh>"#)), [""; 0]);
+    assert_eq!(changes(plain, &(run("", "Cash and ") + &run("<u val=\"none\"/>", "deposits"))), [""; 0]);
+
+    let struck = run("", "Cash ") + &run(&format!("<strike/>{red}"), "and") + &run("<b/><sz val=\"8\"/>", " deposits");
+    assert_eq!(
+        changes(&marked, &struck),
+        ["s0:format:A1:A1 text.runs: 6-8 font.color rgb:FFFF0000 → \
+          6-8 font.strike yes, font.color rgb:FFFF0000; 9-17 font.size 8, font.bold yes"]
+    );
+
+    // In a text that was edited, a piece that moved with its words or was
+    // edited where it is has not changed; one on other words has.
+    let moved = run("", "All cash ") + &run(red, "and") + &run("", " deposits");
+    assert_eq!(changes(&marked, &moved), [""; 0]);
+    let edited = run("", "Cash ") + &run(red, "or") + &run("", " deposits");
+    assert_eq!(changes(&marked, &edited), [""; 0]);
+    let elsewhere = run(red, "All") + &run("", " cash and deposits");
+    assert_eq!(
+        changes(&marked, &elsewhere),
+        ["s0:format:A1:A1 text.runs: 6-8 font.color rgb:FFFF0000 → 1-3 font.color rgb:FFFF0000"]
+    );
+}
+
+#[test]
+fn a_cell_has_one_format_change_and_like_ones_fold() {
+    use xldif_fixtures::raw::RawBook;
+    let book = |first: &str, second: &str| {
+        let cell = |r: u32, at: usize| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>{at}</v></c></row>"#);
+        let cells: String = [(1, 0), (2, 0), (3, 1), (4, 0)].map(|(r, at)| cell(r, at)).concat();
+        let shared = format!("<si>{first}</si><si>{second}</si>");
+        read_bytes(RawBook::new().sheet("S", &cells).shared_strings(&shared).build()).unwrap()
+    };
+    let marked = |text: &str, font: &str| format!("<r><t>* </t></r><r><rPr>{font}</rPr><t>{text}</t></r>");
+    let base = book("<t>* note</t>", "<t>* other</t>");
+    let other = book(&marked("note", "<b/>"), &marked("other", "<i/>"));
+    let diff = compare("a", &base, "b", &other, CompareOptions::default());
+    let ids: Vec<&str> = diff.sheets[0].changes.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["s0:format:A1:A2:A1:A2", "s0:format:A3:A3", "s0:format:A4:A4"]);
+    assert!(diff.sheets[0].changes.iter().all(|c| c.kind == Kind::Format && c.properties.len() == 1));
+}

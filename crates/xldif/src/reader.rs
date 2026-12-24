@@ -23,16 +23,13 @@ use crate::model::{
     BookFormat, CalcMode, Calculation, Cell, Comment, DefinedName, Formula, FormulaKind, LineProps, RangeRule, Row,
     Sheet, SheetKind, Value, Visibility, Warning, Workbook,
 };
+use crate::rich::{self, TextRun};
 use crate::sheet_objects::People;
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
 /// The files xldif reads, as its messages name them.
 const WORKBOOK: Format = Format { tool: "xldif", app: "Excel", noun: "workbook", legacy: ".xls", extension: ".xlsx" };
-
-/// Child elements of a string item that are not part of its text: phonetic
-/// readings shown above East Asian text.
-const PHONETIC: &[&str] = &["rPh", "phoneticPr"];
 
 pub fn read_path(path: &Path) -> Result<Workbook, Error> {
     read_path_with(path, &Limits::default())
@@ -261,6 +258,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
             validations: Vec::new(),
             conditional_formats: Vec::new(),
             hyperlinks: Vec::new(),
+            text_runs: HashMap::new(),
         };
         let text = match rel {
             Some(rel) => pkg.read_text(&rel.target)?,
@@ -486,18 +484,28 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
     }
 }
 
-/// The shared string table: each `<si>` flattened to the text of its `<t>`
-/// elements, without phonetic readings. Whitespace between elements (an
-/// indented part) is not text.
-fn parse_shared_strings(text: &str, part: &str, budget: &mut Budget) -> Result<Vec<Arc<str>>, Error> {
+/// The shared string table.
+#[derive(Default)]
+struct SharedStrings {
+    texts: Vec<Arc<str>>,
+    /// The pieces of each text that has some with a font of their own, by its
+    /// place in `texts`.
+    runs: HashMap<usize, Arc<[TextRun]>>,
+}
+
+fn parse_shared_strings(text: &str, part: &str, budget: &mut Budget) -> Result<SharedStrings, Error> {
     let mut p = Parser::new(text, part);
     p.root(&["sst"])?;
-    let mut out = Vec::new();
+    let mut out = SharedStrings::default();
     loop {
         match p.next()? {
             Event::Start(e) if e.name == "si" => {
                 budget.take()?;
-                out.push(Arc::from(decode_xstring(&p.text_of("t", PHONETIC)?)));
+                let (text, runs) = rich::read(&mut p, budget)?;
+                if !runs.is_empty() {
+                    out.runs.insert(out.texts.len(), runs.into());
+                }
+                out.texts.push(text.into());
             }
             Event::Eof => return Ok(out),
             _ => {}
@@ -510,6 +518,8 @@ fn parse_shared_strings(text: &str, part: &str, budget: &mut Budget) -> Result<V
 struct RawCell {
     value: Option<String>,
     inline: Option<String>,
+    /// The pieces of `inline`.
+    runs: Vec<TextRun>,
     formula: Option<Formula>,
 }
 
@@ -556,7 +566,7 @@ fn read_comments<R: Read + Seek>(
 
 /// What a sheet part refers to outside itself.
 struct SheetContext<'a> {
-    shared: &'a [Arc<str>],
+    shared: &'a SharedStrings,
     rels: &'a Relationships,
     styles: &'a crate::styles::Styles,
     date1904: bool,
@@ -647,7 +657,18 @@ fn parse_sheet(
                     let current = row.get_or_insert_with(|| Row { index: row_index, cells: Vec::new() });
                     let style = e.attr("s").and_then(|s| s.parse().ok()).unwrap_or(0);
                     let kind = e.attr("t").unwrap_or("n").to_owned();
-                    let raw = parse_cell_children(&mut p)?;
+                    let raw = parse_cell_children(&mut p, budget)?;
+                    let runs = match raw.value.as_deref() {
+                        Some(v) if kind == "s" && !context.shared.runs.is_empty() => {
+                            v.trim().parse().ok().and_then(|i: usize| context.shared.runs.get(&i)).cloned()
+                        }
+                        _ => Some(raw.runs).filter(|runs| kind == "inlineStr" && !runs.is_empty()).map(Arc::from),
+                    };
+                    if let Some(runs) = runs {
+                        // Many cells may name one text, and each is compared.
+                        budget.take_n(runs.len())?;
+                        sheet.text_runs.insert((row_index, col), runs);
+                    }
                     let value = match type_value(&kind, raw.value, raw.inline, context) {
                         Ok(v) => v,
                         Err(raw) => {
@@ -721,13 +742,16 @@ fn parse_sheet(
     Ok(())
 }
 
-fn parse_cell_children(p: &mut Parser<'_>) -> Result<RawCell, Error> {
+fn parse_cell_children(p: &mut Parser<'_>, budget: &mut Budget) -> Result<RawCell, Error> {
     let mut raw = RawCell::default();
     loop {
         match p.next()? {
             Event::Start(e) => match e.name.as_str() {
                 "v" => raw.value = Some(p.text_until_end(&[])?),
-                "is" => raw.inline = Some(decode_xstring(&p.text_of("t", PHONETIC)?)),
+                "is" => {
+                    let (text, runs) = rich::read(p, budget)?;
+                    (raw.inline, raw.runs) = (Some(text), runs);
+                }
                 "f" => {
                     let kind = match e.attr("t") {
                         Some("shared") => FormulaKind::Shared,
@@ -779,7 +803,7 @@ fn type_value(
     inline: Option<String>,
     context: &SheetContext,
 ) -> Result<Value, String> {
-    let shared = context.shared;
+    let shared = &context.shared.texts;
     if kind == "inlineStr" {
         return Ok(inline.map_or(Value::Empty, |t| Value::Text(t.into())));
     }

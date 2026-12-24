@@ -89,7 +89,7 @@ two serial numbers: date cells are then compared by `date`, and their
 |---|---|
 | `value` | a stored value changed on a cell present in both (`delta` for numbers, also numbers written as text) |
 | `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it; the same change filled down or across is one change with a range, whose formulas are its first cell's; `arrayRange` in `properties` says that it fills other cells as an array (`none` for one that is no array) |
-| `format` | with `--formats`: number format, font, fill, borders, alignment, protection, or named style; `properties` lists each one; neighbouring cells with the same change fold into a range |
+| `format` | with `--formats`: number format, font, fill, borders, alignment, protection, named style, or the font of part of a text (`text.runs`); `properties` lists each one; neighbouring cells with the same change fold into a range |
 | `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
 | `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, compared on the cells both workbooks have; a changed `comment` has `text`, `author`, or `resolved` (its thread was marked as resolved, or opened again) in `properties`; a changed `validation` or `conditionalFormat` has `rule` (what it says), `ranges` (other cells), or `priority` (which of two rules on a cell comes first) in `properties`, and `expected` where Excel would have adjusted its formulas |
 | `sheet` | visibility; added, removed, renamed, and moved sheets are sheet statuses |
@@ -151,6 +151,11 @@ when Excel only wrote them another way:
   each, so its result can differ. For a formula whose result spills over the
   cells below, the range is as large as the result was, and can differ because
   the data did.
+- `text.runs` says which characters of a text look unlike the rest of the
+  cell, and how: `6-8 font.color rgb:FFFF0000` is the sixth to the eighth in
+  red, `none` a text that looks alike throughout. Words set in red or struck
+  through often mark what a reviewer wants changed. Where the text itself
+  changed too, a part that only moved with its words is not reported.
 - A data table's formula reads `TABLE(row input, column input)`, as Excel
   shows it: the cells its values are tried in, one of them blank for a table
   with one input.

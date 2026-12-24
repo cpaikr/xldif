@@ -13,7 +13,8 @@ use crate::common::{BASE, Common, Covers, OTHER};
 use crate::diff::{Axis, Change, Kind, Location, Place, Property, Status};
 use crate::diff_rules::{rule_changes, sharing_ranges};
 use crate::formula::AxisMap;
-use crate::model::{Comment, LineProps, Sheet, Visibility, line_at};
+use crate::model::{Cell, Comment, LineProps, Sheet, Value, Visibility, line_at};
+use crate::rich::{self, Rich};
 use crate::styles::Styles;
 
 /// What differs between the cell formats of two workbooks, worked out once for
@@ -24,11 +25,25 @@ pub struct StylePairs<'a> {
     other: &'a Styles,
     known: HashMap<(u32, u32), Vec<Property>>,
     texts: HashSet<Arc<str>>,
+    /// What differs in the formatting of part of a text, by its number.
+    runs: Vec<Property>,
+    run_numbers: HashMap<[Arc<str>; 2], usize>,
 }
+
+/// A difference in formatting: the `(base, other)` pair of styles, and the
+/// number of what differs in the formatting of part of the text.
+type FormatKey = ((u32, u32), Option<usize>);
 
 impl<'a> StylePairs<'a> {
     pub fn new(base: &'a Styles, other: &'a Styles) -> Self {
-        Self { base, other, known: HashMap::new(), texts: HashSet::new() }
+        Self {
+            base,
+            other,
+            known: HashMap::new(),
+            texts: HashSet::new(),
+            runs: Vec::new(),
+            run_numbers: HashMap::new(),
+        }
     }
 
     fn differences(&mut self, pair: (u32, u32)) -> &[Property] {
@@ -44,6 +59,33 @@ impl<'a> StylePairs<'a> {
             let differences = self.base.format(pair.0).differences(&self.other.format(pair.1));
             differences.into_iter().map(|(name, b, o)| Property::new(name, stored(b), stored(o))).collect()
         })
+    }
+
+    /// The number of what differs between two cells in the formatting of part
+    /// of the text, where both hold one. Cells that differ alike share it.
+    fn text_runs(&mut self, sheets: [&Sheet; 2], at: [(u32, u32); 2], styles: (u32, u32)) -> Option<usize> {
+        let runs = [0, 1].map(|side| sheets[side].text_runs.get(&at[side]).map(|runs| &**runs));
+        if runs == [None, None] {
+            return None;
+        }
+        let rich = |side: usize, font| match cell_at(sheets[side], at[side].0, at[side].1).map(|cell| &cell.value) {
+            Some(Value::Text(text)) => Some(Rich { text, runs: runs[side].unwrap_or_default(), font }),
+            _ => None,
+        };
+        let base = rich(BASE, self.base.format(styles.0).font)?;
+        let other = rich(OTHER, self.other.format(styles.1).font)?;
+        let property = rich::difference(&base, &other)?;
+        let texts = [Arc::clone(&property.base), Arc::clone(&property.other)];
+        Some(*self.run_numbers.entry(texts).or_insert_with(|| {
+            self.runs.push(property);
+            self.runs.len() - 1
+        }))
+    }
+
+    fn properties(&mut self, (styles, runs): FormatKey) -> Vec<Property> {
+        let mut all = self.differences(styles).to_vec();
+        all.extend(runs.map(|number| self.runs[number].clone()));
+        all
     }
 }
 
@@ -63,14 +105,17 @@ fn range_location(r: Range) -> Location {
     Location { place: Place::Ranges(vec![r]), ..Location::default() }
 }
 
+fn cell_at(sheet: &Sheet, row: u32, col: u32) -> Option<&Cell> {
+    let row = &sheet.rows[sheet.rows.binary_search_by_key(&row, |r| r.index).ok()?];
+    row.cells.binary_search_by_key(&col, |c| c.col).ok().map(|c| &row.cells[c])
+}
+
 /// The style a cell shows: its own when written, else its row's (when the
 /// row sets one), else its column's, else the default (ECMA-376 Part 1,
 /// 18.3.1.73 and 18.3.1.13).
 fn effective_style(sheet: &Sheet, row: u32, col: u32) -> u32 {
-    if let Ok(r) = sheet.rows.binary_search_by_key(&row, |r| r.index)
-        && let Ok(c) = sheet.rows[r].cells.binary_search_by_key(&col, |c| c.col)
-    {
-        return sheet.rows[r].cells[c].style;
+    if let Some(cell) = cell_at(sheet, row, col) {
+        return cell.style;
     }
     if let Some(style) = line_at(&sheet.layout.rows, row).and_then(|l| l.style) {
         return style;
@@ -78,12 +123,12 @@ fn effective_style(sheet: &Sheet, row: u32, col: u32) -> u32 {
     line_at(&sheet.layout.cols, col).and_then(|l| l.style).unwrap_or(0)
 }
 
-/// A changed cell: other row, other column, base row, base column, and the
-/// `(base, other)` style pair.
-type FormatCell = (u32, u32, u32, u32, (u32, u32));
+/// A changed cell: other row, other column, base row, base column, and what
+/// differs.
+type FormatCell = (u32, u32, u32, u32, FormatKey);
 /// A horizontal run: other first and last column, base first and last
-/// column, and the style pair.
-type FormatRun = (u32, u32, u32, u32, (u32, u32));
+/// column, and what differs.
+type FormatRun = (u32, u32, u32, u32, FormatKey);
 
 /// Format changes on every written cell of either side, folded into
 /// rectangles that share the same property changes.
@@ -100,8 +145,9 @@ fn format_changes(
         let (Some(ro), Some(co)) = (fwd.rows.map(rb), fwd.cols.map(cell.col)) else { continue };
         seen.insert((ro, co));
         let key = (cell.style, effective_style(o, ro, co));
-        if !styles.differences(key).is_empty() {
-            cells.push((ro, co, rb, cell.col, key));
+        let runs = styles.text_runs([b, o], [(rb, cell.col), (ro, co)], key);
+        if runs.is_some() || !styles.differences(key).is_empty() {
+            cells.push((ro, co, rb, cell.col, (key, runs)));
         }
     }
     for (ro, cell) in o.cells() {
@@ -111,7 +157,7 @@ fn format_changes(
         let (Some(rb), Some(cb)) = (inv.rows.map(ro), inv.cols.map(cell.col)) else { continue };
         let key = (effective_style(b, rb, cb), cell.style);
         if !styles.differences(key).is_empty() {
-            cells.push((ro, cell.col, rb, cb, key));
+            cells.push((ro, cell.col, rb, cb, (key, None)));
         }
     }
     cells.sort_unstable();
@@ -162,7 +208,7 @@ fn format_changes(
                 Some(loc(base)),
                 Some(loc(other)),
             );
-            c.properties = styles.differences(key).to_vec();
+            c.properties = styles.properties(key);
             c
         })
         .collect()
