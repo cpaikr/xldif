@@ -1456,6 +1456,10 @@ fn resolving_a_thread_changes_its_comment() {
     assert_eq!(both_ways(&open, &resolved), [["comment Changed resolved no→yes"], ["comment Changed resolved yes→no"]]);
     let said = book(&[(r#" done="0""#, "why?"), (r#" done="false""#, "a timing difference")]);
     assert_eq!(objects(&open, &said), [""; 0]);
+    // The entry that the others answer says it for all of them.
+    let answered = |done: &str| book(&[(done, "why?"), (r#" parentId="1" done="1""#, "a timing difference")]);
+    assert_eq!(objects(&open, &answered("")), [""; 0]);
+    assert_eq!(objects(&answered(r#" done="1""#), &answered("")), ["comment Changed resolved yes→no"]);
 }
 
 #[test]

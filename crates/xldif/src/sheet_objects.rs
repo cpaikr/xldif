@@ -273,7 +273,7 @@ pub fn persons(text: &str, part: &str, budget: &mut Budget) -> Result<People, Er
 /// Reads threaded comments into `threads`, one [`Comment`] for each cell:
 /// the first author, and every entry as `author: text` on its own line, in
 /// file order. `done` says that a thread is resolved (from [MS-XLSX] 2.6.205,
-/// unverified; Excel is expected to write it on the first entry).
+/// unverified; Excel is expected to write it on the entry the others answer).
 pub fn threaded_comments(
     text: &str,
     part: &str,
@@ -294,7 +294,7 @@ pub fn threaded_comments(
                 let author = e.attr("personId").and_then(|id| people.get(id));
                 let author = author.map_or_else(|| Ok(Arc::default()), |a| budget.share(a))?;
                 let line = format!("{author}: {}", decode_xstring(&p.text_of("text", &[])?));
-                let resolved = truthy(e.attr("done"));
+                let resolved = truthy(e.attr("done")) && e.attr("parentId").is_none();
                 match threads.entry((row, col)) {
                     Entry::Vacant(entry) => _ = entry.insert(Comment { row, col, author, text: line, resolved }),
                     Entry::Occupied(mut entry) => {
