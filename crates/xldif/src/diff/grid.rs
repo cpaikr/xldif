@@ -1,7 +1,8 @@
 //! One sheet as alignment sees it: its content rows and columns, their
 //! labels, and the tokens their cells contribute.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use dif_core::align::{Item, fnv};
 
@@ -161,17 +162,49 @@ pub(super) fn display_label(text: &str) -> String {
     if collapsed.chars().count() > 60 { collapsed.chars().take(60).collect::<String>() + "…" } else { collapsed }
 }
 
-/// A cell's text as a column header: text that is not a number, or a year
-/// stored as a number (period headers often are). Date headers are read in
-/// [`Grid::new`], which needs the cell below them.
-pub(super) fn header_text(cell: &Cell) -> Option<String> {
-    let year = |n: f64| n.fract() == 0.0 && (1900.0..=2100.0).contains(&n);
-    match &cell.value {
-        Value::Number(n) if year(*n) => Some(format!("{n}")),
-        // "2025" typed as text is a year too; "2,025" is an amount.
-        Value::Text(t) if !t.contains(',') && numeric_text(t).is_some_and(year) => Some(t.trim().to_owned()),
-        _ => text_of(cell).filter(|t| !only_figures(t.trim())).map(display_label),
+/// A cell's text as a column header: anything but figures. Numbers are
+/// headers by what is beside them ([`head_columns`]), and dates by what is
+/// below ([`Grid::new`]).
+fn header_text(cell: &Cell) -> Option<String> {
+    text_of(cell).filter(|t| !only_figures(t.trim())).map(display_label)
+}
+
+/// What is above a number in its column.
+#[derive(Clone, Copy, PartialEq)]
+enum Above {
+    Nothing,
+    /// Cells, none of which is a header.
+    Figures,
+    Header,
+}
+
+/// Whether the numbers of a top row head their columns, each given with what
+/// is above it. They do when all of them are years, or all months or days, and
+/// at least half of the numbers from the least to the greatest are there, in
+/// any order: a workbook where a year was moved, or a month deleted, must not
+/// lose the headings the other has. Any other row holds amounts, and one that
+/// happens to look like a year (1,950) names nothing: a heading that changes
+/// with the figures would keep its column from pairing.
+///
+/// None of them has figures above it, as amounts do. Quantities run like months
+/// too (3 and 4), but each under a heading, where of the months at most the
+/// first stands under one (their year). A year alone in its row has no
+/// neighbours to tell by, so it must have nothing above it.
+fn head_columns(numbers: &[(f64, Above)]) -> bool {
+    let all_in = |range: RangeInclusive<u16>| -> Option<BTreeSet<u16>> {
+        numbers.iter().map(|(n, _)| range.clone().find(|k| f64::from(*k).total_cmp(n).is_eq())).collect()
+    };
+    if numbers.iter().any(|(_, above)| *above == Above::Figures) {
+        return false;
     }
+    let years = all_in(1900..=2100);
+    if let [(_, above)] = numbers {
+        return years.is_some() && *above == Above::Nothing;
+    }
+    let bare = numbers.iter().any(|(_, above)| *above == Above::Nothing);
+    let run = years.or_else(|| all_in(1..=31).filter(|_| bare)).unwrap_or_default();
+    let span = run.last().zip(run.first()).map_or(0, |(last, first)| last - first);
+    run.len() > 1 && usize::from(span) < 2 * run.len()
 }
 
 pub(super) fn text_of(cell: &Cell) -> Option<&str> {
@@ -211,28 +244,45 @@ impl<'a> Grid<'a> {
             }
         }
         let cols: Vec<(u32, Vec<(u32, &Cell)>)> = by_col.into_iter().collect();
-        let top: HashSet<u32> = rows.iter().take(HEADER_ROWS).map(|r| r.index).collect();
         let date = |c: &Cell| formats.iso_date(c.style, &c.value);
-        let headers = cols
-            .iter()
-            .map(|(col, cells)| {
-                // A date heads a period column: the column's only date, over
-                // figures. Where dates are the records (due dates, or dates
-                // among other entries) they must not key the column.
-                let one_date = cells.iter().filter(|(_, c)| date(c).is_some()).take(2).count() == 1;
-                let figure = |c: &Cell| matches!(c.value, Value::Number(_)) && date(c).is_none();
-                let texts = cells
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, (r, _))| top.contains(r))
-                    .filter_map(|(i, (_, c))| match date(c) {
-                        Some(d) => (one_date && cells.get(i + 1).is_some_and(|(_, next)| figure(next))).then_some(d),
-                        None => header_text(c),
-                    })
-                    .collect();
-                (*col, texts)
-            })
-            .collect();
+        let number = |c: &Cell| match &c.value {
+            Value::Number(n) => date(c).is_none().then_some(*n),
+            // "2025" typed as text is a year too; "2,025" is an amount.
+            Value::Text(t) => numeric_text(t).map(|n| if t.contains(',') { f64::NAN } else { n }),
+            _ => None,
+        };
+        let mut headers: HashMap<u32, Vec<String>> = cols.iter().map(|(col, _)| (*col, Vec::new())).collect();
+        for row in rows.iter().take(HEADER_ROWS) {
+            // Each cell, the cells of its column, and where among them it is.
+            let columns = || {
+                row.cells.iter().filter_map(|c| {
+                    let cells = &cols[cols.binary_search_by_key(&c.col, |(col, _)| *col).ok()?].1;
+                    Some((c, cells, cells.binary_search_by_key(&row.index, |(r, _)| *r).ok()?))
+                })
+            };
+            let above = |c: &Cell, at: usize| match at {
+                0 => Above::Nothing,
+                _ if headers[&c.col].is_empty() => Above::Figures,
+                _ => Above::Header,
+            };
+            let numbers: Vec<_> = columns().filter_map(|(c, _, at)| Some((number(c)?, above(c, at)))).collect();
+            let numbers_head = head_columns(&numbers);
+            for (c, cells, at) in columns() {
+                let header = if let Some(d) = date(c) {
+                    // A date heads a period column: the column's only date, over
+                    // figures. Where dates are the records (due dates, or dates
+                    // among other entries) they must not key the column.
+                    let one_date = cells.iter().filter(|(_, c)| date(c).is_some()).take(2).count() == 1;
+                    let figure = |c: &Cell| matches!(c.value, Value::Number(_)) && date(c).is_none();
+                    (one_date && cells.get(at + 1).is_some_and(|(_, next)| figure(next))).then_some(d)
+                } else if let Some(n) = number(c) {
+                    numbers_head.then(|| n.to_string())
+                } else {
+                    header_text(c)
+                };
+                headers.entry(c.col).or_default().extend(header);
+            }
+        }
         // A cell shows a date when the section of its format that applies
         // to its value does (`[>=1000]yyyy-mm-dd;0` dates only large
         // numbers), and the date has a day: a time of day alone is the same
@@ -361,7 +411,7 @@ impl<'a> Grid<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{label_key, numeric_text, only_figures};
+    use super::{Above, head_columns, label_key, numeric_text, only_figures};
 
     #[test]
     fn labels_drop_spacing_case_and_outline_markers() {
@@ -424,5 +474,45 @@ mod tests {
         for heading in ["1월", "2025.12.31", "1-2", "가."] {
             assert!(!only_figures(heading), "{heading}");
         }
+    }
+
+    #[test]
+    fn numbers_head_columns_when_they_run_like_years_or_months() {
+        let heads = |numbers: &[f64], above: Above| {
+            head_columns(&numbers.iter().map(|n| (*n, above)).collect::<Vec<(f64, Above)>>())
+        };
+        let months: Vec<f64> = (1..=12).map(f64::from).collect();
+        let without_june = [&months[..5], &months[6..]].concat();
+        for row in [
+            &*months,
+            &without_june,
+            &[2025.0, 2024.0],
+            &[2025.0, 2023.0],
+            &[2023.0, 2025.0, 2024.0],
+            &[2025.0, 2025.0, 2024.0, 2024.0],
+            &[31.0, 30.0, 29.0],
+        ] {
+            assert!(heads(row, Above::Nothing) && !heads(row, Above::Figures), "{row:?}");
+        }
+        for row in [
+            &[1950.0, 1963.0][..],
+            &[2025.0, 2025.0],
+            &[2025.0, 2024.5],
+            &[1.0, 2024.0, 2025.0],
+            &[2025.0, 2024.0, f64::NAN],
+            &[0.0, 1.0],
+            &[31.0, 32.0],
+            &[501.0, 502.0],
+            &[7.0],
+            &[],
+        ] {
+            assert!(!heads(row, Above::Nothing), "{row:?}");
+        }
+        // Years stand under a heading of their own (this year, last year), and
+        // months under a year at most, over the first. Quantities have one each.
+        assert!(heads(&[2025.0, 2024.0], Above::Header) && !heads(&[3.0, 4.0], Above::Header));
+        assert!(head_columns(&[(1.0, Above::Header), (2.0, Above::Nothing), (3.0, Above::Nothing)]));
+        assert!(heads(&[2025.0], Above::Nothing));
+        assert!(!heads(&[2025.0], Above::Header));
     }
 }

@@ -58,17 +58,6 @@ Numbers are never reused; a missing one has landed.
     in the report), since its cells are plain values. Decided: a value change
     inside a pivot table's `location` is computed, as one inside an array
     formula's range is.
-54. **Columns under plain numbers.** Month headings that are the numbers 1 to
-    12 name no column, so when a column is inserted and every figure in them
-    changed, all twelve read as removed and added.
-55. **An amount passes for a year.** A number from 1900 to 2100 among the top
-    ten rows becomes part of its column's heading (`grid.rs::header_text`), so
-    a column under `1월` whose first amount went from 1,950 to 1,963 no longer
-    has the heading it had. With a column inserted and every figure changed,
-    all twelve months read as removed and added; with amounts from 11,950 on
-    they pair. Decided for 54 and 55: a number is a heading only in a row whose
-    numbers are all whole and step by at most one from cell to cell (years, or
-    1 to 12), or alone in its row with nothing above it in its column.
 56. **A remark put on another line reads as a moved line** when more than half
     of either line changed too, or no figure on it occurs once among the lines
     that changed. The lines around it could tell.

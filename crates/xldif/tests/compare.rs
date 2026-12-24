@@ -437,6 +437,80 @@ fn years_typed_as_text_are_headers() {
     assert_eq!(brief(&c.sheets[0]), ["value Changed B2→B2"]);
 }
 
+/// Twelve months of three accounts, each figure `add` more, with a column
+/// inserted before them or not.
+fn months(heading: impl Fn(u32) -> String, first: u32, add: u32, inserted: bool) -> Vec<Vec<String>> {
+    let line = |name: &str, remark: &str, cells: Vec<String>| {
+        let remark = inserted.then(|| remark.to_owned());
+        [name.to_owned()].into_iter().chain(remark).chain(cells).collect()
+    };
+    let figures = |from: u32| (0..12).map(|m| (from + m * 7 + add).to_string()).collect();
+    vec![
+        line("Item", "Remark", (1..=12).map(heading).collect()),
+        line("Sales", "checked", figures(first)),
+        line("Cost", "checked", figures(first + 3_000)),
+        line("Wages", "checked", figures(first + 6_000)),
+    ]
+}
+
+/// The kinds of changes when a column is inserted and every figure changes.
+fn inserted_beside_months(heading: impl Fn(u32) -> String + Copy, first: u32) -> (usize, usize) {
+    let book = |add, inserted| {
+        let rows = months(heading, first, add, inserted);
+        let rows: Vec<Vec<&str>> = rows.iter().map(|row| row.iter().map(String::as_str).collect()).collect();
+        let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        read_bytes(grid_book(&[("S", &rows)])).unwrap()
+    };
+    let c = compare("a", &book(0, false), "b", &book(13, true), CompareOptions::default());
+    let count = |kind| c.sheets[0].changes.iter().filter(|c| c.kind == kind).count();
+    (count(Kind::Column), count(Kind::Value))
+}
+
+#[test]
+fn months_that_are_plain_numbers_head_their_columns() {
+    assert_eq!(inserted_beside_months(|m| m.to_string(), 11_950), (1, 36));
+}
+
+/// June is deleted and every other figure changed: the months left, 1 to 5 and
+/// 7 to 12, are headings as they were.
+#[test]
+fn a_month_that_was_deleted_leaves_the_others_their_headings() {
+    let book = |add: u32, june: bool| {
+        let mut rows = months(|m| m.to_string(), 5_000, add, false);
+        rows.iter_mut().filter(|_| !june).for_each(|row| drop(row.remove(6)));
+        let rows: Vec<Vec<&str>> = rows.iter().map(|row| row.iter().map(String::as_str).collect()).collect();
+        let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        read_bytes(grid_book(&[("S", &rows)])).unwrap()
+    };
+    let c = compare("a", &book(0, true), "b", &book(13, false), CompareOptions::default());
+    let changes = brief(&c.sheets[0]);
+    assert_eq!(changes.iter().filter(|c| c.starts_with("column")).collect::<Vec<_>>(), ["column OnlyBase G→-"]);
+    assert_eq!(changes.len(), 34);
+}
+
+/// 1,950 to 2,027 under the months, which are 1,963 to 2,040 in the other.
+#[test]
+fn an_amount_that_looks_like_a_year_heads_nothing() {
+    assert_eq!(inserted_beside_months(|m| format!("{m}월"), 1_950), (1, 36));
+    assert_eq!(inserted_beside_months(|m| m.to_string(), 1_950), (1, 36));
+}
+
+/// The quantities of the first row, 3 and 4, step like months.
+#[test]
+fn small_quantities_under_headings_head_nothing() {
+    let base: Grid = &[&["Item", "In", "Out"], &["Bolts", "3", "4"], &["Nuts", "1", "5"], &["Rods", "2", "2"]];
+    let other: Grid = &[
+        &["Item", "Remark", "In", "Out"],
+        &["Bolts", "checked", "4", "5"],
+        &["Nuts", "checked", "2", "1"],
+        &["Rods", "checked", "3", "3"],
+    ];
+    let c = content(&[("S", base)], &[("S", other)]);
+    let changes = brief(sheet(&c, "S"));
+    assert_eq!(changes.iter().filter(|c| c.starts_with("column")).collect::<Vec<_>>(), ["column OnlyOther -→B"]);
+    assert_eq!(changes.iter().filter(|c| c.starts_with("value")).count(), 6);
+}
+
 #[test]
 fn many_changes_and_repeated_labels_stay_fast() {
     // Every value changes, and labels
