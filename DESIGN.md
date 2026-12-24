@@ -211,8 +211,9 @@ change shows that one meanwhile.
 
 `예상 수식`, or `예상` for a rule, a table, or a name, is what Excel's own
 adjustment makes of the earlier side, so it stands over both columns too.
-Where the later side says just that, one sentence takes its place: Excel
-changed it because what it read was deleted. A line under two texts that look
+Where the later side says just that, it is left out, and if a `#REF!` came with
+it, a sentence under that formula says that Excel changed it because what it
+read was deleted. A line under two texts that look
 the same says what tells them apart (a space at the end, the form of a line
 break, 완성형 and 조합형).
 
@@ -224,7 +225,9 @@ it, a line each for the condition, the format, the messages, and the settings
 Under two plain numbers: 차이, signed, in the later cell's number format (a
 percentage format's difference in percentage points, `%p`), and 증감률, the
 difference over the earlier value's magnitude. An earlier 0 has no rate.
-When the two numbers read alike, the stored values follow as 저장된 값.
+When the two numbers read alike, the stored values follow as 저장된 값, with
+all their digits where 15 don't tell them apart. A value of another type
+(5 and the text 5) has both types as 데이터 형식.
 
 ### Search
 pptdif's search, over the cells the report draws, both sides and every

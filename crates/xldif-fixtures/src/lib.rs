@@ -100,13 +100,15 @@ pub fn grid_book(sheets: &[(&str, &[&[&str]])]) -> Vec<u8> {
 /// One version of an invented workpaper, for the checks of the report's own
 /// script (`scripts/report_check.py`): the later one has each change whose card
 /// the script words by itself. A line is deleted that a total, a rule, and a
-/// name read; a memo changes on an amount that does not, a text only by a
-/// space at its end, and an allowance by its rate.
+/// name read, and the rule is widened besides; an array formula below it fills
+/// one more row; a memo changes on an amount that does not, a text only by a
+/// space at its end, an amount only by being typed as text, a rate only after
+/// its fifteenth digit, and an allowance by its rate.
 pub fn report_book(later: bool) -> Result<Workbook, XlsxError> {
     let mut book = Workbook::new();
     let money = Format::new().set_num_format("#,##0");
     let ws = book.add_worksheet().set_name("재무상태표")?;
-    for (col, heading) in (0..).zip(["과목", "당기", "전기", "비고"]) {
+    for (col, heading) in (0..).zip(["과목", "당기", "전기", "비고", "구분", "세액"]) {
         ws.write_string(0, col, heading)?;
     }
     let mut lines = vec![
@@ -121,7 +123,11 @@ pub fn report_book(later: bool) -> Result<Workbook, XlsxError> {
     for (row, (name, now, before, remark)) in (1..).zip(&lines) {
         ws.write_string(row, 0, *name)?;
         ws.write_number_with_format(row, 1, *now, &money)?;
-        ws.write_number_with_format(row, 2, *before, &money)?;
+        if later && *name == "매출채권" {
+            ws.write_string(row, 2, "2,987,001,200")?;
+        } else {
+            ws.write_number_with_format(row, 2, *before, &money)?;
+        }
         if !remark.is_empty() {
             ws.write_string(row, 3, *remark)?;
         }
@@ -134,11 +140,15 @@ pub fn report_book(later: bool) -> Result<Workbook, XlsxError> {
     ws.write_string(total + 1, 0, "평가충당금")?;
     let (rate, allowance) = if later { ("=B4*0.5", "945200000") } else { ("=B5*0.3", "567120000") };
     ws.write_formula_with_format(total + 1, 1, formula(rate, allowance), &money)?;
+    ws.write_string(total + 2, 0, "실효세율")?;
+    ws.write_number(total + 2, 1, if later { 0.1 + 0.2 } else { 0.3 })?;
+    let (last, tax) = if later { (3, "=C2:C4*0.1") } else { (2, "=C2:C5*0.1") };
+    ws.write_array_formula_with_format(1, 5, last, 5, formula(tax, "98030000"), &money)?;
     let note = if later { "은행조회서와 일치함" } else { "은행조회서 회신 대기 중" };
     ws.insert_note(1, 1, &Note::new(note).set_author("감사인"))?;
     let above = if later { "=B2>#REF!" } else { "=B2>$B$4" };
     let rule = ConditionalFormatFormula::new().set_rule(above).set_format(Format::new().set_bold());
-    ws.add_conditional_format(1, 1, 2, 1, &rule)?;
+    ws.add_conditional_format(1, 1, if later { 3 } else { 2 }, 1, &rule)?;
     let list: &[&str] = if later { &["정상", "담보", "소송"] } else { &["정상", "담보"] };
     ws.add_data_validation(1, 4, 2, 4, &DataValidation::new().allow_list_strings(list)?)?;
     book.define_name("중요성", if later { "=재무상태표!#REF!" } else { "=재무상태표!$B$4" })?;

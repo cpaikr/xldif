@@ -216,7 +216,12 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   read the same in Korean, the report shows them as the comparison wrote them,
   and so any text that `words.rs` can't read to its end. Two texts of a
   workbook that look alike (a space at the end, composed and decomposed Hangul)
-  get a line that says what differs.
+  get a line that says what differs, and so do an amount and the same amount
+  typed as text, and two long texts that part after what is shown of them.
+- **What Excel did is not laid to a person, nor the other way round.** The
+  report says that Excel broke a formula by itself only of the one text that is
+  what `expected` says and holds a `#REF!` that the earlier one doesn't. What
+  else the same change says, someone did.
 - **Swapped files mirror.** Each sheet pair is aligned in a fixed order,
   whichever file is the base, so the rows, columns, and values reported for
   `A B` are those for `B A` with the sides exchanged. Formula changes have

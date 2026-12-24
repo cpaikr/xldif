@@ -31,6 +31,8 @@
   // A row near a change the view shows.
   function near(tr) { return tr.classList.contains('x') || filters.some(function (f) { return (mask & f.bit) && tr.classList.contains('y' + f.bit); }); }
 
+  // What the report says of sheet `s`, or of the workbook (-1).
+  function dataOf(s) { return s < 0 ? data.workbook : data.sheets[s] || {}; }
   // What a change's property is called (html/words.rs).
   function propOf(c, p) { return data.names[c.kind + ':' + p.name] || data.names[p.name.replace(/^style\./, '')] || p.name; }
   var STATUS = { changed: '변경', onlyBase: '삭제', onlyOther: '추가', moved: '이동', same: '같음' };
@@ -49,10 +51,19 @@
     if (!l) return '';
     if (l.formula !== undefined) return '=' + l.formula;
     if (typeof l.value === 'number') return l.display || l.date || plain(l.value);
-    if (l.value !== undefined) return typeof l.value === 'string' ? l.value : String(l.value);
+    if (l.value !== undefined) return typeof l.value === 'string' ? l.value : String(l.value).toUpperCase();
     return l.text || '';
   }
-  function raw(l) { return l && typeof l.value === 'number' ? plain(l.value) : ''; }
+  // What two numbers hold, with all their digits where 15 don't tell them
+  // apart; nothing where a side is no number.
+  function stored(c) {
+    var n = [c.base, c.other].map(function (l) { return l && l.formula === undefined ? l.value : null; });
+    if (typeof n[0] !== 'number' || typeof n[1] !== 'number') return null;
+    var text = n.map(plain);
+    return text[0] === text[1] ? n.map(String) : text;
+  }
+  var TYPES = { number: '숫자', text: '텍스트', bool: '논리값', error: '오류' };
+  function typeOf(l) { return !l || l.formula !== undefined ? '' : l.date ? '날짜' : TYPES[l.type] || ''; }
   function where(l) { if (!l) return ''; return l.range || l.cell || (l.row !== undefined ? l.row + '행' : '') || (l.column ? l.column + '열' : '') || ''; }
   // Where a change is on each side, once when the two agree or one side
   // has none.
@@ -81,7 +92,7 @@
   // and marks; here they are the cell's own, and `group` says what it is
   // part of.
   function seenAt(c, s, i, sides) {
-    var sheet = data.sheets[s] || {}, marks = (sheet.marks || {})[i];
+    var sheet = dataOf(s), marks = (sheet.marks || {})[i];
     var b = block(c.base), o = block(c.other), size = o || b;
     if (!size) return { c: c, i: i, marks: marks };
     // The cell's place in the block, row by row, from whichever side has it.
@@ -103,9 +114,6 @@
   }
   var NONE = '(없음)';
   function blank(t) { return t === '' || t == null ? NONE : String(t); }
-  // Whether an object says now what it should: a changed one says it in one of
-  // its properties.
-  function asExpected(c) { return (c.properties || []).some(function (p) { return p.other === c.expected; }) || (c.other || {}).text === c.expected; }
   function isFormula(c) { return !!((c.base && c.base.formula !== undefined) || (c.other && c.other.formula !== undefined)); }
 
   function el(tag, cls, text) {
@@ -182,17 +190,16 @@
     tr.appendChild(side('td', 'tip-new', b, code, '이후 '));
     table.appendChild(tr);
   }
-  // What Excel's own adjustment makes of the base side. Neither side says
-  // it; where the later one does, the adjustment is all that happened there.
-  function expect(row, table, name, expected, same, code) {
-    if (!same) return across(table, name, plainly((code ? '=' : '') + expected, code));
-    row.appendChild(el('p', 'tip-note', '참조하던 셀이 삭제되어 Excel이 자동으로 바꾼 것입니다.'));
-  }
+  // What the later side should say, which it doesn't.
+  function expect(table, name, expected, code) { across(table, name, plainly((code ? '=' : '') + expected, code)); }
+  // Under a formula that nobody typed.
+  var LOST = '참조하던 셀이 삭제되어 Excel이 자동으로 바꾼 것입니다.';
   // A change as `seenAt` gives it: its head (number, kind, status, the
   // cell, the group it is part of), then what changed. `s` is its sheet, or
   // -1 for a workbook change; `n` its number, where the card shows it.
   function describe(seen, s, box, n) {
-    var c = seen.c, i = seen.i, sheet = data.sheets[s] || {}, marks = sheet.marks || {}, alike = sheet.alike || {}, dif = (sheet.dif || {})[i];
+    var c = seen.c, i = seen.i, sheet = dataOf(s), marks = sheet.marks || {}, alike = sheet.alike || {}, dif = (sheet.dif || {})[i];
+    function lost(key) { return (sheet.lost || []).indexOf(key) >= 0; }
     var row = el('div', 'tip-diff tone ' + toneOf(c, s, i));
     var head = el('div', 'tip-head');
     if (n) head.appendChild(el('span', 'tag', n));
@@ -215,19 +222,23 @@
         if (!dif.pct) p.appendChild(document.createTextNode(' (이전 값 0)'));
         row.appendChild(line);
       }
+      if (lost(String(i))) row.appendChild(el('p', 'tip-note', LOST));
       // Two numbers whose formats show them alike (1,235 and 1,235 for
       // 1234.5 and 1235.4): the stored values say how they differ.
-      var rb = raw(c.base), ro = raw(c.other);
-      if ((rb || ro) && val(c.base) === val(c.other)) prop(table, '저장된 값', rb, ro);
-      if (c.expected) expect(row, table, '예상 수식', c.expected, c.other && c.expected === c.other.formula, true);
+      var numbers = stored(c), was = typeOf(c.base), is = typeOf(c.other);
+      if (numbers && val(c.base) === val(c.other)) prop(table, '저장된 값', numbers[0], numbers[1]);
+      // An amount typed as text reads the same, and no total has it.
+      if (was && is && was !== is) prop(table, '데이터 형식', was, is);
+      if (c.expected) expect(table, '예상 수식', c.expected, true);
     }
     (c.properties || []).forEach(function (p, k) {
       var parts = marks[i + '.' + k];
       if (parts) across(table, propOf(c, p), merged(p.base, p.other, parts));
       else prop(table, propOf(c, p), p.base, p.other);
       if (alike[i + '.' + k]) across(table, '', plainly(alike[i + '.' + k]));
+      if (lost(i + '.' + k)) across(table, '', plainly(LOST));
     });
-    if (c.expected && c.kind !== 'value' && c.kind !== 'formula') expect(row, table, '예상', c.expected, asExpected(c));
+    if (c.expected && c.kind !== 'value' && c.kind !== 'formula') expect(table, '예상', c.expected);
     if (s < 0 && !(c.properties || []).length) {
       var t = (c.other && (c.other.text || val(c.other))) || (c.base && (c.base.text || val(c.base)));
       if (t) prop(table, '내용', c.base ? val(c.base) || c.base.text : '', c.other ? val(c.other) || c.other.text : '');
@@ -277,7 +288,7 @@
   // the number of a listed change.
   function fill(ids, s, stop, n) {
     tip.textContent = '';
-    var list = s < 0 ? data.objects : data.sheets[s] ? data.sheets[s].changes : [];
+    var list = dataOf(s).changes || [];
     // A hover shows a few; the pinned card scrolls, so it holds more.
     var room = tip.classList.contains('pinned') ? 50 : 4;
     var sides = s >= 0 ? sidesOf(stop) : null, last = null;
@@ -341,7 +352,7 @@
     if (title) title.remove();
     var rest = [];
     if (sec.classList.contains('wb')) {
-      ul.innerHTML = data.objects.map(function (c, i) { return line(c, i, -1, first + i + 1); }).join('');
+      ul.innerHTML = dataOf(-1).changes.map(function (c, i) { return line(c, i, -1, first + i + 1); }).join('');
     } else {
       // Every change the grid does not mark (sheet properties, formatting
       // of rows with no values, changes too large to mark) is listed here.

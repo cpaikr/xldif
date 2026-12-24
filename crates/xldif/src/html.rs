@@ -128,8 +128,32 @@ fn start(text: &str, most: usize) -> Cow<'_, str> {
     }
 }
 
-/// The changes as the card shows them: in Korean, and with their texts whole
-/// while there is room for them.
+/// Which text of a change says what Excel's own adjustment makes of the one
+/// before it, with both of them: its formula (`None`) or one of its
+/// properties. What else the change says, a person did.
+fn adjusted(change: &Change) -> Option<(Option<usize>, [&str; 2])> {
+    let expected = change.expected.as_deref()?;
+    let [base, other] = [&change.base, &change.other].map(|loc| loc.as_ref().and_then(|loc| loc.formula.as_deref()));
+    let formula = base.zip(other).map(|(base, other)| (None, [base, other]));
+    let properties = change.properties.iter().enumerate().map(|(k, p)| (Some(k), [&*p.base, &*p.other]));
+    formula.into_iter().chain(properties).find(|(_, [_, other])| *other == expected)
+}
+
+/// The changed texts that nobody typed: what they read was deleted, and Excel
+/// put `#REF!` there. Keyed as [`SheetData::marks`] is.
+fn lost(changes: &[Change]) -> Vec<String> {
+    let broken = |text: &str| text.matches("#REF!").count();
+    let of = |(i, change): (usize, &Change)| {
+        let (property, [base, other]) = adjusted(change)?;
+        let key = property.map_or_else(|| i.to_string(), |k| format!("{i}.{k}"));
+        (broken(base) < broken(other)).then_some(key)
+    };
+    changes.iter().enumerate().filter_map(of).collect()
+}
+
+/// The changes as the card shows them: in Korean, with their texts whole while
+/// there is room for them, and with what they should say only where they say
+/// something else.
 fn on_card<'a>(changes: &'a [Change], room: &Room) -> Vec<Cow<'a, Change>> {
     let text_of = |loc: &Location| {
         let value = if let Some(JsonValue::Text(text)) = &loc.value { text.len() } else { 0 };
@@ -144,7 +168,14 @@ fn on_card<'a>(changes: &'a [Change], room: &Room) -> Vec<Cow<'a, Change>> {
         let size = size(&change);
         if size <= CHANGE_START || room.take(size) { change } else { Cow::Owned(starts(&change)) }
     };
-    changes.iter().map(|change| fitted(words::reworded(change))).collect()
+    let card = |change: &'a Change| {
+        if adjusted(change).is_none() {
+            return fitted(words::reworded(change));
+        }
+        let change = Change { expected: None, ..change.clone() };
+        fitted(Cow::Owned(words::reworded(&change).into_owned()))
+    };
+    changes.iter().map(card).collect()
 }
 
 /// A change with only the start of its long texts. Two that differ further on
@@ -782,7 +813,8 @@ struct Data<'a> {
     kinds: BTreeMap<&'static str, &'static str>,
     names: BTreeMap<&'static str, &'static str>,
     sheets: Vec<SheetData<'a>>,
-    objects: &'a [Cow<'a, Change>],
+    /// The workbook's own changes.
+    workbook: SheetData<'a>,
 }
 
 #[derive(serde::Serialize)]
@@ -801,6 +833,9 @@ struct SheetData<'a> {
     /// `marks` is.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     alike: BTreeMap<String, &'static str>,
+    /// What Excel broke by itself ([`lost`]), keyed as `marks` is.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lost: Vec<String>,
     /// The indices of the changes that are formatting, which the formats
     /// toggle hides.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -904,6 +939,7 @@ fn sheet_data<'a>(
             left: cut.map(by_filter).unwrap_or_default(),
             marks: BTreeMap::new(),
             alike: BTreeMap::new(),
+            lost: Vec::new(),
             fmt: changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
             dif: sheets.map_or_else(BTreeMap::new, |sheets| {
                 changes.iter().enumerate().filter_map(|(i, c)| Some((i, number_dif(c, sheets, formats)?))).collect()
@@ -993,9 +1029,31 @@ fn plain_spaces(text: &str) -> String {
 }
 
 /// Without the characters that take no room: joiners, direction marks, a soft
-/// hyphen, a byte order mark.
+/// hyphen, a byte order mark, and the rest that Unicode calls default
+/// ignorable, with the fillers among the Hangul letters.
 fn without_shapeless(text: &str) -> String {
-    text.replace(['\u{ad}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{2060}', '\u{feff}'], "")
+    let shapeless = |c: char| {
+        matches!(
+            c,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+    };
+    text.replace(shapeless, "")
 }
 
 /// Hangul syllables put together from their letters, as Unicode composes them:
@@ -1080,7 +1138,7 @@ const SCRIPT: &str = include_str!("html/report.js");
 /// nor load anything. A test checks them, and prints the new ones after an
 /// edit.
 const STYLE_HASH: &str = "oJw7g1OM2mz+t+JOHZN4aVP0wrtYaZHRFpN1QxaWUa0=";
-const SCRIPT_HASH: &str = "VD1UtjyiCQNs195tncgdRP43gomHrR0rLC8nz/IffBI=";
+const SCRIPT_HASH: &str = "QbhSrCE8UOQmno+L6PtDEGspRAp+i8Q2jc0L7bJbL30=";
 
 /// A plain number change's difference as the report writes it.
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -1349,16 +1407,24 @@ pub fn render_html(
     }
     out.push_str("</div></main><div id=\"tip\" role=\"tooltip\" hidden></div><div id=\"desc\" hidden></div>");
     let room = Room::new(TEXT_ROOM);
-    let changes: Vec<_> = order.iter().map(|&i| on_card(&cmp.sheets[i].changes, &room)).collect();
-    let changes: Vec<_> = changes.iter().map(Vec::as_slice).collect();
-    let pairs =
-        order.iter().map(|&i| Some([&base.sheets[places[i].0?], &other.sheets[places[i].1?]])).collect::<Vec<_>>();
-    let cut: Vec<_> = order.iter().map(|&i| cmp.over_limit.get(&cmp.sheets[i].id)).collect();
+    // The sheets' changes, then the workbook's own.
+    let of_sheets = order.iter().map(|&i| &cmp.sheets[i]);
+    let changes: Vec<&[Change]> = of_sheets.clone().map(|s| &s.changes[..]).chain([&cmp.objects[..]]).collect();
+    let cards: Vec<_> = changes.iter().map(|changes| on_card(changes, &room)).collect();
+    let cards: Vec<_> = cards.iter().map(Vec::as_slice).collect();
+    let pair = |&i: &usize| Some([&base.sheets[places[i].0?], &other.sheets[places[i].1?]]);
+    let pairs: Vec<_> = order.iter().map(pair).chain([None]).collect();
+    let cut: Vec<_> = of_sheets.map(|s| cmp.over_limit.get(&s.id)).chain([cmp.over_limit.get("")]).collect();
+    let mut sheets = sheet_data(&cards, &pairs, &cut, space.cut, [&fb, &fo]);
+    for (data, changes) in sheets.iter_mut().zip(changes) {
+        data.lost = lost(changes);
+    }
+    let workbook = sheets.pop().expect("the workbook's changes come last");
     let data = Data {
         kinds: words::KINDS.iter().copied().collect(),
         names: words::NAMES.iter().copied().collect(),
-        sheets: sheet_data(&changes, &pairs, &cut, space.cut, [&fb, &fo]),
-        objects: &on_card(&cmp.objects, &room),
+        sheets,
+        workbook,
     };
     let _ = write!(out, "<script type=\"application/json\" id=\"data\">{}</script>", json_for_script(&data));
     let _ = write!(out, "<script>{SCRIPT}</script></body></html>");
@@ -1720,8 +1786,8 @@ mod tests {
 
     use super::{
         COL_WIDTH, Lines, MAX_COL_WIDTH, SCRIPT, SCRIPT_HASH, STYLE, STYLE_HASH, SheetData, Slot, Space, alike,
-        composed, heading_number, notice, number_width, on_card, percent, reading_order, render_sheet, sheet_data,
-        sheet_number, slots, start, text_pairs, warning_list,
+        composed, heading_number, lost, notice, number_width, on_card, percent, reading_order, render_sheet,
+        sheet_data, sheet_number, slots, start, text_pairs, warning_list,
     };
     use crate::diff::{Axis, Change, Kind, Location, Place, Property, Status};
     use crate::limits::Room;
@@ -1926,6 +1992,47 @@ mod tests {
     }
 
     #[test]
+    fn only_what_excel_broke_is_said_to_be_so() {
+        let formula = |text: &str| Some(Location { formula: Some(text.to_owned()), ..Location::default() });
+        let of = |base: &str, other: &str, expected: &str, properties: Vec<Property>| Change {
+            base: formula(base),
+            other: formula(other),
+            expected: Some(expected.to_owned()),
+            ..change(Kind::Formula, properties)
+        };
+        let array = || vec![Property::new("arrayRange", "F2:F3", "F2:F4")];
+        let rule = |text: &str| format!("type=cellIs; operator=equal; formula={text}");
+        let changes = [
+            // A cell it read was deleted.
+            of("B2+B4", "B2+#REF!", "B2+#REF!", vec![]),
+            // A person has changed it since.
+            of("B2+B4", "B3+#REF!", "B2+#REF!", vec![]),
+            // Its rows moved, and a person made the array longer.
+            of("C3:C6*2", "C2:C5*2", "C2:C5*2", array()),
+            // Both.
+            of("C3*#REF!*2", "#REF!*#REF!*2", "#REF!*#REF!*2", array()),
+            // Of a rule's two changes, Excel made the second.
+            Change {
+                expected: Some(rule("#REF!")),
+                ..change(
+                    Kind::ConditionalFormat,
+                    vec![Property::new("ranges", "B2:B3", "B2:B4"), Property::new("rule", rule("B9"), rule("#REF!"))],
+                )
+            },
+            Change {
+                expected: Some(rule("B8")),
+                ..change(Kind::ConditionalFormat, vec![Property::new("rule", rule("B9"), rule("B8"))])
+            },
+        ];
+        assert_eq!(lost(&changes), ["0", "3", "4.1"]);
+        // Only the second doesn't say what it should.
+        let card = on_card(&changes, &Room::new(0));
+        let expected: Vec<_> = card.iter().map(|change| change.expected.as_deref()).collect();
+        assert_eq!(expected, [None, Some("B2+#REF!"), None, None, None, None]);
+        assert_eq!(&*card[4].properties[1].other, "셀 값 = #REF!");
+    }
+
+    #[test]
     fn a_formula_that_is_cut_has_no_marks() {
         let long = format!("SUM({})", "A1,".repeat(100));
         let mut space = Space { texts: Room::new(long.len()), ..Space::new() };
@@ -1982,6 +2089,8 @@ mod tests {
             ("매출 원가", "매출\u{a0}원가", Some("공백의 종류")),
             ("한국", nfd, Some("한글의 저장 방식")),
             ("합계", "합\u{200b}계", Some("보이지 않는 문자")),
+            // An isolate, a filler, and a variation selector.
+            ("합계", "\u{2067}합\u{3164}계\u{fe0e}", Some("보이지 않는 문자")),
             ("매출 원가", "매출  원가", Some("공백의 수")),
             // Two of these at once.
             ("매출 원가", "매출\u{a0}원가 ", Some("공백이나 보이지 않는 문자")),

@@ -33,40 +33,51 @@ DELETED = "참조하던 셀이 삭제되어 Excel이 자동으로 바꾼 것입�
 # the heading, the two sides set against each other, the notes, and the rows of
 # the table (a name, then one text over both columns or the two sides). Removed
 # words stand in [-…-] and added ones in {+…+}.
+RANGES, RULE = ["적용 범위", "B2:[-B3-]{+B4+}"], ["규칙", "수식 =B2>[-$B$4-]{+#REF!+}\n서식 굵게"]
 CARDS = [
     [
-        "1 조건부 서식 변경 B2:B3 메모 변경 B2",
+        "1 조건부 서식 변경 B2:B3 → B2:B4 메모 변경 B2",
         [],
-        [DELETED],
+        [],
         [
-            ["규칙", "수식 =B2>[-$B$4-]{+#REF!+}\n서식 굵게"],
+            RANGES,
+            RULE,
+            ["", DELETED],
             ["내용", "감사인:\n은행조회서 회신 대기 중", "감사인:\n은행조회서와 일치함"],
             ["표시", "1,204,500,000"],
         ],
     ],
     [
-        "2 입력값 변경 B3 1 조건부 서식 변경 B2:B3",
-        ["3,310,882,400", "3,298,382,400"],
-        [DELETED],
-        [["규칙", "수식 =B2>[-$B$4-]{+#REF!+}\n서식 굵게"]],
+        "2 데이터 유효성 변경 E2:E3",
+        [],
+        [],
+        [["규칙", '목록 "정상,담보{+,소송+}"\n공백 무시, 오류 메시지 표시, 설명 메시지 표시'], ["셀", "E2"]],
     ],
-    ["3 행 삭제 4행", [], [], []],
-    ["4 입력값 변경 D5 → D4", ["실사 완료", "실사 완료 "], ["글자는 같고 끝의 공백이나 줄 바꿈만 다릅니다."], []],
-    ["5 수식 변경 B6 → B5", ["=B2+B3+B4+B5", "=B2+B3+#REF!+B4"], [DELETED], [["표시", "6,418,282,400", "#REF!"]]],
-    ["6 수식 변경 B7 → B6", ["=B5*0.3", "=B4*0.5"], [], [["예상 수식", "=B4*0.3"], ["표시", "567,120,000", "945,200,000"]]],
     [
-        "7 데이터 유효성 변경 E2:E3",
+        "3 수식 변경 F2",
+        ["=C2:C5*0.1", "=C2:C4*0.1"],
         [],
-        [],
-        [["규칙", '목록 "정상,담보{+,소송+}"\n공백 무시, 오류 메시지 표시, 설명 메시지 표시']],
+        [["배열 수식 범위", "F2:[-F3-]{+F4+}"], ["표시", "98,030,000"]],
     ],
-    ["1 이름 정의 변경 중요성", [], [DELETED], [["참조 대상", "재무상태표!$B$4", "재무상태표!#REF!"]]],
+    [
+        "4 입력값 변경 B3 1 조건부 서식 변경 B2:B3 → B2:B4",
+        ["3,310,882,400", "3,298,382,400"],
+        [],
+        [RANGES, RULE, ["", DELETED]],
+    ],
+    ["5 입력값 변경 C3", ["2,987,001,200", "2,987,001,200"], [], [["데이터 형식", "숫자", "텍스트"]]],
+    ["6 행 삭제 4행", [], [], []],
+    ["7 입력값 변경 D5 → D4", ["실사 완료", "실사 완료 "], ["글자는 같고 끝의 공백이나 줄 바꿈만 다릅니다."], []],
+    ["8 수식 변경 B6 → B5", ["=B2+B3+B4+B5", "=B2+B3+#REF!+B4"], [DELETED], [["표시", "6,418,282,400", "#REF!"]]],
+    ["9 수식 변경 B7 → B6", ["=B5*0.3", "=B4*0.5"], [], [["예상 수식", "=B4*0.3"], ["표시", "567,120,000", "945,200,000"]]],
+    ["10 입력값 변경 B8 → B7", ["0.3", "0.3"], [], [["저장된 값", "0.3", "0.30000000000000004"]]],
+    ["1 이름 정의 변경 중요성", [], [], [["참조 대상", "재무상태표!$B$4", "재무상태표!#REF!"], ["", DELETED]]],
 ]
 # What else DRIVE finds: how many changes the sheet has to step through and how
 # many the sheet list counts, with the formulas' switch on and off; what a search
 # for an amount finds; the amounts that their columns cut; and what went wrong on
 # the way.
-REST = {"stops": ["1 / 7", "1 / 5"], "counts": ["11", "7"], "found": "1 / 2  이전 1, 이후 1", "cut": [], "wrong": []}
+REST = {"stops": ["1 / 10", "1 / 7"], "counts": ["14", "9"], "found": "1 / 2  이전 1, 이후 1", "cut": [], "wrong": []}
 # What a report writes that had no room for two formulas and an object: the sheet
 # list counts them too.
 LEFT = ('"sheets":[{', '"sheets":[{"left":{"0":1,"8":2},')

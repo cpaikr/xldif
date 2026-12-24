@@ -975,7 +975,7 @@ shipped with, so what is looser here helps only the releases after v0.4.1.
     formulas, so the card reads the cell's own from the grids, and the
     report's data adds each cell's `expected` and the word marks where they
     differ from the cell above. A number shows as its cell shows it; when the two
-    read alike the stored values follow.
+    read alike the stored values follow, and when one is text, both types.
   - A value change between two plain numbers also shows its difference
     and rate (2026-12-17): 차이, the comparison's `delta`, signed, in the
     other cell's number format (a percentage format's in `%p`, and in
