@@ -301,10 +301,14 @@ fn worksheet(inside: &str) -> String {
     format!(r#"<worksheet xmlns="{main}" xmlns:r="{rel}"><sheetData/>{inside}</worksheet>"#)
 }
 
-/// The part of a differential format that is as long as `text`. The names and
-/// words of one are short.
-fn gradient(text: &str) -> String {
-    format!(r#"<fill><gradientFill><stop position="{text}"/></gradientFill></fill>"#)
+/// The longest differential format there can be, in about 2,400 characters:
+/// each name and code in it has a limit, and a gradient is cut.
+fn longest_style() -> String {
+    let [name, code, color] = [256, 1_024, 64].map(|most| "가".repeat(most));
+    let stops = format!(r#"<stop position="1"><color rgb="{color}"/></stop>"#).repeat(20);
+    format!(
+        r#"<font><name val="{name}"/></font><numFmt numFmtId="170" formatCode="{code}"/><fill><gradientFill>{stops}</gradientFill></fill>"#
+    )
 }
 
 /// `n` links to one `address`, and `n` conditional formats of one `style`.
@@ -382,13 +386,13 @@ fn each_use_of_a_shared_text_counts_toward_the_limit() {
         read_bytes_with(book.to_vec(), &limits).map(|_| ()).map_err(|e| e.code)
     };
     // The first of 100 links is free, and the others are charged 750 records
-    // each for the address. The style is described in a few letters more. A
+    // each for the address, and 850 for the longest style there can be. A
     // place in the address that the link's own location follows is copied for
     // each link, the first too.
     let long = "가".repeat(2_000);
     let place = format!("a#{long}");
-    let style = gradient(&long);
-    let cases = [(&*long, "", 76_000), ("a", &*style, 77_000), (&*long, &*style, 151_000), (&place, "", 76_500)];
+    let style = longest_style();
+    let cases = [(&*long, "", 76_000), ("a", &*style, 86_000), (&*long, &*style, 160_000), (&place, "", 76_500)];
     for (address, style, enough) in cases {
         let book = sharing(100, address, style).build();
         assert_eq!(read(&book, enough), Ok(()));
@@ -493,7 +497,7 @@ fn a_difference_past_the_cut_is_said_of_the_text_it_is_in() {
             r#"<conditionalFormatting sqref="A1"><cfRule type="expression" dxfId="0"><formula>{formula}</formula></cfRule></conditionalFormatting>"#
         );
         let main = xldif_fixtures::raw::MAIN_NS;
-        let style = gradient(&long);
+        let style = longest_style();
         let styles = format!(r#"<styleSheet xmlns="{main}"><dxfs><dxf>{style}</dxf></dxfs></styleSheet>"#);
         let sheet = worksheet(&rule).replace("<sheetData/>", &format!("<sheetData>{rows}</sheetData>"));
         RawBook::new()
