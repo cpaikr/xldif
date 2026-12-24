@@ -32,27 +32,34 @@ pub enum Color {
     #[default]
     None,
     Auto,
-    /// `AARRGGBB`, upper-cased.
-    Rgb(String),
-    /// A theme color index with tint, empty for none.
+    /// `AARRGGBB`, upper-cased, with tint, empty for none.
+    Rgb {
+        rgb: String,
+        tint: String,
+    },
+    /// A theme color index with tint.
     Theme {
         index: u32,
         tint: String,
     },
-    /// An entry of the indexed palette (possibly overridden by `indexedColors`).
-    Indexed(u32),
+    /// An entry of the indexed palette (possibly overridden by
+    /// `indexedColors`) with tint.
+    Indexed {
+        index: u32,
+        tint: String,
+    },
 }
 
 impl fmt::Display for Color {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::None => f.write_str("none"),
-            Self::Auto => f.write_str("auto"),
-            Self::Rgb(rgb) => write!(f, "rgb:{rgb}"),
-            Self::Theme { index, tint } if tint.is_empty() => write!(f, "theme:{index}"),
-            Self::Theme { index, tint } => write!(f, "theme:{index} tint {tint}"),
-            Self::Indexed(i) => write!(f, "indexed:{i}"),
-        }
+        let tint = match self {
+            Self::None => return f.write_str("none"),
+            Self::Auto => return f.write_str("auto"),
+            Self::Rgb { rgb, tint } => write!(f, "rgb:{rgb}").map(|()| tint),
+            Self::Theme { index, tint } => write!(f, "theme:{index}").map(|()| tint),
+            Self::Indexed { index, tint } => write!(f, "indexed:{index}").map(|()| tint),
+        }?;
+        if tint.is_empty() { Ok(()) } else { write!(f, " tint {tint}") }
     }
 }
 
@@ -63,16 +70,16 @@ fn text(e: &Element, name: &str, most: usize) -> Result<String, Error> {
 }
 
 fn color(e: &Element) -> Result<Color, Error> {
+    let tint = Some(measure(&text(e, "tint", MAX_WORD)?));
+    let tint = tint.filter(|t| t.parse::<f64>().is_ok_and(|v| v != 0.0)).unwrap_or_default();
     let color = if switch(e, "auto", false) {
         Color::Auto
     } else if e.attr("rgb").is_some() {
-        Color::Rgb(text(e, "rgb", MAX_WORD)?.to_ascii_uppercase())
+        Color::Rgb { rgb: text(e, "rgb", MAX_WORD)?.to_ascii_uppercase(), tint }
     } else if let Some(index) = e.attr("theme").and_then(|t| t.parse().ok()) {
-        let tint = Some(measure(&text(e, "tint", MAX_WORD)?));
-        let tint = tint.filter(|t| t.parse::<f64>().is_ok_and(|v| v != 0.0)).unwrap_or_default();
         Color::Theme { index, tint }
-    } else if let Some(i) = e.attr("indexed").and_then(|t| t.parse().ok()) {
-        Color::Indexed(i)
+    } else if let Some(index) = e.attr("indexed").and_then(|t| t.parse().ok()) {
+        Color::Indexed { index, tint }
     } else {
         Color::None
     };
@@ -123,6 +130,8 @@ pub struct Fill {
     /// `solid`, `gray125`, `gradient:linear`, …; empty for none.
     pub pattern: String,
     pub fg: Color,
+    /// The color behind the pattern; none for a cell's solid fill, which
+    /// shows only `fg`.
     pub bg: Color,
     /// A gradient's angle, or the place it starts from, and its colors by
     /// where they are; empty for another fill.
@@ -570,7 +579,7 @@ fn read_alignment(e: &Element, unsaid: Alignment) -> Result<Alignment, Error> {
 /// A format with nothing in common with the one for the other `n`.
 fn unlike(n: bool) -> CellFormat {
     let word = || n.to_string();
-    let color = || Color::Indexed(n.into());
+    let color = || Color::Indexed { index: n.into(), tint: String::new() };
     let edge = || Edge { style: word(), color: color() };
     CellFormat {
         number_format: word(),
@@ -725,7 +734,14 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                 }
                 "fill" if section == "fills" => {
                     budget.take()?;
-                    styles.fills.push(read_fill(&mut p, Fill::default())?);
+                    let mut fill = read_fill(&mut p, Fill::default())?;
+                    // Excel writes a background that such a fill hides, and
+                    // other programs none. A rule's style has its color there
+                    // instead (`read_dxf`).
+                    if fill.pattern == "solid" {
+                        fill.bg = Color::None;
+                    }
+                    styles.fills.push(fill);
                 }
                 "border" if section == "borders" => {
                     budget.take()?;
@@ -830,7 +846,7 @@ mod tests {
         assert_eq!(fancy.number_format, r"#,##0;[Red]\(#,##0\)");
         assert!(fancy.font.bold && !fancy.font.italic);
         assert_eq!(fancy.font.underline, "single");
-        assert_eq!(fancy.font.color, Color::Rgb("FFFF0000".into()));
+        assert_eq!(fancy.font.color, Color::Rgb { rgb: "FFFF0000".into(), tint: String::new() });
         assert_eq!(fancy.fill.pattern, "solid");
         assert_eq!(fancy.fill.fg.to_string(), "theme:4 tint 0.4");
         assert_eq!(fancy.border.left.style, "thin");
@@ -952,6 +968,44 @@ mod tests {
                 "alignment.horizontal: none → center",
                 "alignment.vertical: none → top",
             ]
+        );
+    }
+
+    #[test]
+    fn a_tint_counts_on_any_color_that_has_one() {
+        let format = |color: &'static str| [r#"<sz val="9"/>"#, color, ""];
+        for (color, shown) in [
+            (r#"rgb="FF00B050""#, "rgb:FF00B050"),
+            (r#"indexed="17""#, "indexed:17"),
+            (r#"theme="4""#, "theme:4"),
+        ] {
+            let tinted: &'static str = format!(r#"{color} tint="0.79998168889431442""#).leak();
+            assert_eq!(compared(format(color), format(tinted)), [format!("fill.fg: {shown} → {shown} tint 0.8")]);
+            let untinted: &'static str = format!(r#"{color} tint="0""#).leak();
+            assert_eq!(compared(format(color), format(untinted)), [""; 0]);
+        }
+    }
+
+    #[test]
+    fn a_solid_fill_is_the_one_color_it_shows() {
+        let fills = |fill: &str| {
+            let xml = format!(
+                r"<styleSheet><fills><fill>{fill}</fill></fills><cellXfs><xf/></cellXfs><dxfs><dxf><fill>{fill}</fill></dxf></dxfs></styleSheet>"
+            );
+            let styles = parse(&xml, 1000).unwrap();
+            (styles.format(0).fill, styles.dxfs[0].to_string())
+        };
+        let pattern = |kind: &str, bg: &str| {
+            fills(&format!(r#"<patternFill patternType="{kind}"><fgColor rgb="FFFFFF00"/>{bg}</patternFill>"#))
+        };
+        let (excel, other) = (r#"<bgColor indexed="64"/>"#, r#"<bgColor rgb="FF00FF00"/>"#);
+        assert_eq!(pattern("solid", excel).0, pattern("solid", "").0);
+        assert_eq!(pattern("solid", excel).0.fg.to_string(), "rgb:FFFFFF00");
+        // Another pattern shows both, and a rule's solid fill the other one.
+        assert_ne!(pattern("gray125", excel).0, pattern("gray125", other).0);
+        assert_eq!(
+            pattern("solid", other).1,
+            "fill.pattern solid, fill.fg rgb:FFFFFF00, fill.bg rgb:FF00FF00"
         );
     }
 
