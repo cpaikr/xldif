@@ -607,10 +607,8 @@ pub struct AxisMap {
     pairs: Vec<(u32, u32)>,
     /// Moved items: their own destination, outside the ordered pairs.
     moves: Vec<(u32, u32)>,
-    /// For each move, which of the blocks that moved it belongs to: moves in
-    /// a row that kept their order, with nothing that has a counterpart
-    /// between them where they went.
-    blocks: Vec<u32>,
+    /// Finds moves by where they went.
+    destinations: Index,
     /// Base numbers whose item was deleted, sorted.
     deleted: Vec<u32>,
     /// Base numbers that are not blank but unpaired: deleted or moved away.
@@ -635,17 +633,8 @@ impl AxisMap {
         let mut other_taken: Vec<u32> = inserted.into_iter().chain(moves.iter().map(|m| m.1)).collect();
         base_taken.sort_unstable();
         other_taken.sort_unstable();
-        let mut matched: Vec<u32> = pairs.iter().chain(&moves).map(|p| p.1).collect();
-        matched.sort_unstable();
-        let mut blocks: Vec<u32> = Vec::with_capacity(moves.len());
-        for (i, &(_, to)) in moves.iter().enumerate() {
-            let next = |&block: &u32| {
-                let before = moves[i - 1].1;
-                block + u32::from(to < before || Self::between(&matched, before, to) > 0)
-            };
-            blocks.push(blocks.last().map_or(0, next));
-        }
-        Self { pairs, moves, blocks, deleted, base_taken, other_taken, max }
+        let destinations = Index::new(moves.iter().map(|m| m.1).collect());
+        Self { pairs, moves, destinations, deleted, base_taken, other_taken, max }
     }
 
     /// The identity: every number maps to itself.
@@ -672,17 +661,19 @@ impl AxisMap {
     }
 
     /// Where these rows or columns are when nothing happened around the first
-    /// and the last of them, as for most references: both are ordered pairs,
-    /// as far from the pair before and after them as they were.
+    /// and the last of them, as for most references: none of them moved, and
+    /// both are ordered pairs, as far from the pair before and after them as
+    /// they were.
     pub fn undisturbed(&self, (lo, hi): Span) -> Option<Span> {
         if self.is_whole((lo, hi)) {
             return Some((lo, hi));
         }
         let pair = |n: u32| self.pairs.binary_search_by_key(&n, |p| p.0).ok();
         let (first, last) = (pair(lo)?, pair(hi)?);
-        let edge = self.max.saturating_add(1);
-        let before = first.checked_sub(1).map_or((0, 0), |k| self.pairs[k]);
-        let after = self.pairs.get(last + 1).copied().unwrap_or((edge, edge));
+        if !within(&self.moves, (lo, hi)).is_empty() {
+            return None;
+        }
+        let [before, after] = self.around((lo, hi));
         let (first, last) = (self.pairs[first], self.pairs[last]);
         let same = |a: (u32, u32), b: (u32, u32)| b.0 - a.0 == b.1 - a.1;
         (same(before, first) && same(last, after)).then_some((first.1, last.1))
@@ -730,26 +721,61 @@ impl AxisMap {
         x.filter(|&x| x < end)
     }
 
-    /// The lines with a counterpart that `n` lies between, each with where it
-    /// went: the ordered pairs before and after it, where the sheet's edges
-    /// count as such, and the lines that moved, where one is nearer.
-    pub fn neighbours(&self, n: u32) -> [Option<(u32, u32)>; 4] {
-        let around = |sorted: &[(u32, u32)]| {
-            let before = sorted.partition_point(|p| p.0 < n);
-            let after = before + usize::from(sorted.get(before).is_some_and(|p| p.0 == n));
-            (before.checked_sub(1).map(|k| sorted[k]), sorted.get(after).copied())
-        };
-        let ((before, after), (moved_before, moved_after)) = (around(&self.pairs), around(&self.moves));
-        let edge = self.max.saturating_add(1);
-        let (before, after) = (before.unwrap_or((0, 0)), after.unwrap_or((edge, edge)));
-        [Some(before), Some(after), moved_before.filter(|m| m.0 > before.0), moved_after.filter(|m| m.0 < after.0)]
+    /// The nearest line with a counterpart before `n` and the nearest after it,
+    /// each with where it is on the other side. The sheet's edges count as such
+    /// lines.
+    pub fn neighbours(&self, n: u32) -> [(u32, u32); 2] {
+        let [before, after] = self.around((n, n));
+        let moved = within(&self.moves, (n, n));
+        let moved_before = moved.start.checked_sub(1).map(|k| self.moves[k]).filter(|m| m.0 > before.0);
+        let moved_after = self.moves.get(moved.end).copied().filter(|m| m.0 < after.0);
+        [moved_before.unwrap_or(before), moved_after.unwrap_or(after)]
     }
 
-    /// Whether any of `lines` is more than a blank one.
-    pub fn holds_any(&self, lines: std::ops::Range<u32>) -> bool {
-        lines.start < lines.end
-            && (self.ordered(lines.clone()).is_some()
-                || Self::between(&self.base_taken, lines.start.saturating_sub(1), lines.end) > 0)
+    /// The ordered pairs before and after these lines, where the sheet's edges
+    /// count as such.
+    pub fn around(&self, span: Span) -> [(u32, u32); 2] {
+        let edge = self.max.saturating_add(1);
+        let pairs = within(&self.pairs, span);
+        let before = pairs.start.checked_sub(1).map_or((0, 0), |k| self.pairs[k]);
+        [before, self.pairs.get(pairs.end).copied().unwrap_or((edge, edge))]
+    }
+
+    /// The first and last of these lines that moved to one of `there`.
+    pub fn moved(&self, span: Span, there: Span) -> Option<Span> {
+        let [first, last] = self.destinations.ends(within(&self.moves, span), there)?;
+        Some((self.moves[first].0, self.moves[last].0))
+    }
+
+    /// When none of these lines stayed, the two that moved to the first and the
+    /// last place, if nothing that stayed lies between those.
+    pub fn together(&self, span: Span) -> Option<[(u32, u32); 2]> {
+        let moved = within(&self.moves, span);
+        let there = self.destinations.extent(moved.clone())?;
+        let from = self.pairs.partition_point(|p| p.1 < there.0);
+        let apart = self.pairs.get(from).is_some_and(|p| p.1 < there.1);
+        if apart || !within(&self.pairs, span).is_empty() {
+            return None;
+        }
+        let [first, last] = [there.0, there.1].map(|n| self.destinations.ends(moved.clone(), (n, n)));
+        Some([self.moves[first?[0]], self.moves[last?[0]]])
+    }
+
+    /// How many of `lines` have no counterpart.
+    pub fn unmatched(&self, lines: std::ops::Range<u32>) -> u32 {
+        let Some(last) = lines.end.checked_sub(1).filter(|&last| last >= lines.start) else { return 0 };
+        let span = (lines.start, last);
+        let matched = within(&self.pairs, span).len() + within(&self.moves, span).len();
+        lines.end - lines.start - u32::try_from(matched).unwrap_or(u32::MAX)
+    }
+
+    /// The first and last of `lines` that are more than blank.
+    pub fn filled(&self, lines: std::ops::Range<u32>) -> Option<Span> {
+        let taken = &self.base_taken[..self.base_taken.partition_point(|&n| n < lines.end)];
+        let taken = &taken[taken.partition_point(|&n| n < lines.start)..];
+        let ordered = self.ordered(lines);
+        let first = taken.first().copied().into_iter().chain(ordered.map(|o| o[0].0)).min()?;
+        Some((first, taken.last().copied().into_iter().chain(ordered.map(|o| o[1].0)).max()?))
     }
 
     /// The first and last ordered pair among `lines`.
@@ -798,12 +824,8 @@ impl AxisMap {
     /// left it. A blank row that stays keeps no range: which one it is, only
     /// the rows around it say.
     fn left(&self, lo: u32, hi: u32) -> Option<(u32, u32)> {
-        let within =
-            |sorted: &[(u32, u32)]| sorted.partition_point(|p| p.0 < lo)..sorted.partition_point(|p| p.0 <= hi);
-        let moved = within(&self.moves);
-        if !moved.is_empty() && within(&self.pairs).is_empty() && self.blocks[moved.start] == self.blocks[moved.end - 1]
-        {
-            return Some((self.moves[moved.start].0, self.moves[moved.end - 1].0));
+        if let Some([first, last]) = self.together((lo, hi)) {
+            return Some((first.0, last.0));
         }
         Some((self.first_kept(lo, hi)?, self.last_kept(hi, lo)?))
     }
@@ -855,6 +877,88 @@ impl AxisMap {
     }
 }
 
+/// Which of `sorted` start with one of the numbers `lo..=hi`.
+fn within(sorted: &[(u32, u32)], (lo, hi): Span) -> std::ops::Range<usize> {
+    sorted.partition_point(|p| p.0 < lo)..sorted.partition_point(|p| p.0 <= hi)
+}
+
+/// Finds the first and last places in a list that hold a number from a range,
+/// without looking at each place in between.
+#[derive(Debug, Clone, Default)]
+struct Index {
+    /// The list, then the list with each two places in order, each four, and
+    /// so on.
+    levels: Vec<Vec<u32>>,
+}
+
+impl Index {
+    fn new(list: Vec<u32>) -> Self {
+        let (n, mut size) = (list.len(), 1);
+        let mut levels = vec![list];
+        while size < n {
+            size *= 2;
+            let mut next = levels[levels.len() - 1].clone();
+            // Merges two halves that are in order already.
+            next.chunks_mut(size).for_each(<[u32]>::sort);
+            levels.push(next);
+        }
+        Self { levels }
+    }
+
+    /// The largest block that starts at `at`, or ends there, with at most
+    /// `left` places: a power of two.
+    fn block(at: usize, left: usize) -> usize {
+        at.trailing_zeros().min(left.ilog2()) as usize
+    }
+
+    /// The least and the greatest number at `places`.
+    fn extent(&self, places: std::ops::Range<usize>) -> Option<Span> {
+        let (mut at, mut found) = (places.start, None::<Span>);
+        while at < places.end {
+            let level = Self::block(at, places.end - at);
+            let ends = (self.levels[level][at], self.levels[level][at + (1 << level) - 1]);
+            found = Some(found.map_or(ends, |f| (f.0.min(ends.0), f.1.max(ends.1))));
+            at += 1 << level;
+        }
+        found
+    }
+
+    /// The first and the last of `places` that hold one of the numbers
+    /// `lo..=hi`.
+    fn ends(&self, places: std::ops::Range<usize>, (lo, hi): Span) -> Option<[usize; 2]> {
+        let holds = |level: usize, at: usize| {
+            let numbers = &self.levels[level][at..(at + (1 << level)).min(self.levels[level].len())];
+            numbers.get(numbers.partition_point(|&x| x < lo)).is_some_and(|&x| x <= hi)
+        };
+        // Block by block, and in the one that holds such a number the half that
+        // does, down to one place.
+        let (mut first, mut last) = (places.start, places.end);
+        loop {
+            if first >= places.end {
+                return None;
+            }
+            let block = Self::block(first, places.end - first);
+            if holds(block, first) {
+                for half in (0..block).rev() {
+                    first += if holds(half, first) { 0 } else { 1 << half };
+                }
+                break;
+            }
+            first += 1 << block;
+        }
+        loop {
+            let block = Self::block(last, last - first);
+            if holds(block, last - (1 << block)) {
+                for half in (0..block).rev() {
+                    last -= if holds(half, last - (1 << half)) { 0 } else { 1 << half };
+                }
+                return Some([first, last - 1]);
+            }
+            last -= 1 << block;
+        }
+    }
+}
+
 /// How references to one base sheet's cells carry over to the other
 /// workbook.
 #[derive(Debug, Clone)]
@@ -883,7 +987,7 @@ impl SheetMap {
 
 #[cfg(test)]
 mod tests {
-    use super::{AxisMap, Point, Reference, SheetMap, Target, Token, map_cells, render, same, shift, tokenize};
+    use super::{AxisMap, Index, Point, Reference, SheetMap, Target, Token, map_cells, render, same, shift, tokenize};
     use crate::carry::{Carry, Ways};
     use crate::links::Naming;
 
@@ -1242,6 +1346,36 @@ mod tests {
             assert_eq!(inserted.map(2), Some(BLOCK + 2));
             in_time();
         }
+        // A ledger in another order, with a running total in each row.
+        let moves: Vec<(u32, u32)> = (0..40_000).map(|n| (n + 2, n * 7_919 % 40_000 + 2)).collect();
+        let last_above = moves.iter().rev().find(|m| m.1 <= 20_001).map(|m| m.0);
+        let sorted = AxisMap::new(vec![(1, 1)], moves, vec![], vec![], 1_048_576);
+        for n in 2..=40_001 {
+            assert_eq!(sorted.moved((2, n), (2, 40_001)), Some((2, n)));
+            assert_eq!(sorted.moved((2, 40_001), (2, 20_001)).map(|m| m.1), last_above);
+            assert!(sorted.together((2, n)).is_some());
+            in_time();
+        }
+    }
+
+    #[test]
+    fn an_index_finds_what_looking_at_each_place_does() {
+        for len in 0..=17 {
+            // Numbers in no order, none of them twice.
+            let list: Vec<u32> = (0..len).map(|n| n * 7 % 17).collect();
+            let index = Index::new(list.clone());
+            for (start, end) in (0..=list.len()).flat_map(|end| (0..=end).map(move |start| (start, end))) {
+                let there = &list[start..end];
+                let extent = there.iter().min().copied().zip(there.iter().max().copied());
+                assert_eq!(index.extent(start..end), extent, "{start}..{end} of {list:?}");
+                for (lo, hi) in (0..17).flat_map(|hi| (0..=hi).map(move |lo| (lo, hi))) {
+                    let holds = |n: &u32| (lo..=hi).contains(n);
+                    let ends = there.iter().position(holds).zip(there.iter().rposition(holds));
+                    let ends = ends.map(|(first, last)| [start + first, start + last]);
+                    assert_eq!(index.ends(start..end, (lo, hi)), ends, "{lo}..={hi} in {start}..{end} of {list:?}");
+                }
+            }
+        }
     }
 
     mod properties {
@@ -1303,6 +1437,49 @@ mod tests {
                             prop_assert_eq!(AxisMap::nth_free(taken, after, index), free.next(), "{} after {}", index, after);
                         }
                     }
+                }
+            }
+
+            #[test]
+            fn what_is_said_of_a_range_holds_for_its_rows(map in axis()) {
+                let edge = map.max + 1;
+                let among = |rows: &[(u32, u32)]| (0..=edge).map(|n| rows.iter().any(|r| r.0 == n)).collect::<Vec<_>>();
+                let (stayed, moved) = (among(&map.pairs), among(&map.moves));
+                let stayed = |n: &u32| stayed[*n as usize];
+                let moved = |n: &u32| moved[*n as usize];
+                let there: Vec<u32> = (0..=edge).map(|n| map.exact(n).unwrap_or(n)).collect();
+                let there = |n: u32| (n, there[n as usize]);
+                for (lo, hi) in (1..edge).flat_map(|hi| (1..=hi).map(move |lo| (lo, hi))) {
+                    let rows = || lo..=hi;
+                    let ends = |kept: &dyn Fn(&u32) -> bool| rows().find(kept).zip(rows().rev().find(kept));
+                    // The sheet's edges are where they were.
+                    let beside = |kept: &dyn Fn(&u32) -> bool| {
+                        [(1..lo).rev().find(kept).unwrap_or(0), (hi + 1..edge).find(kept).unwrap_or(edge)].map(there)
+                    };
+                    let has_other = |n: &u32| stayed(n) || moved(n);
+                    let around = beside(&stayed);
+                    prop_assert_eq!(map.around((lo, hi)), around, "around {}..={}", lo, hi);
+                    if lo == hi {
+                        prop_assert_eq!(map.neighbours(lo), beside(&has_other), "beside {}", lo);
+                    }
+                    let unmatched = rows().filter(|n| !has_other(n)).count();
+                    prop_assert_eq!(map.unmatched(lo..hi + 1) as usize, unmatched, "in {}..={}", lo, hi);
+                    let filled = |n: &u32| stayed(n) || map.base_taken.contains(n);
+                    prop_assert_eq!(map.filled(lo..hi + 1), ends(&filled), "in {}..={}", lo, hi);
+                    let ordered = ends(&stayed).map(|(first, last)| [first, last].map(there));
+                    prop_assert_eq!(map.ordered(lo..hi + 1), ordered, "in {}..={}", lo, hi);
+                    // Those that moved to the rows of the same numbers.
+                    let within = |n: &u32| moved(n) && rows().contains(&there(*n).1);
+                    prop_assert_eq!(map.moved((lo, hi), (lo, hi)), ends(&within), "in {}..={}", lo, hi);
+                    let mut now: Vec<(u32, u32)> = rows().filter(|n| moved(n)).map(there).collect();
+                    now.sort_unstable_by_key(|m| m.1);
+                    let apart = |m: &[(u32, u32)]| map.pairs.iter().any(|p| (m[0].1..m[m.len() - 1].1).contains(&p.1));
+                    let together = (ordered.is_none() && !now.is_empty() && !apart(&now)).then(|| [now[0], now[now.len() - 1]]);
+                    prop_assert_eq!(map.together((lo, hi)), together, "{}..={}", lo, hi);
+                    let far = |a: (u32, u32), b: (u32, u32)| b.0 - a.0 == b.1.wrapping_sub(a.1);
+                    let same = now.is_empty() && stayed(&lo) && stayed(&hi) && far(around[0], there(lo)) && far(there(hi), around[1]);
+                    let place = same.then(|| (there(lo).1, there(hi).1)).or(Some((lo, hi)).filter(|&all| map.is_whole(all)));
+                    prop_assert_eq!(map.undisturbed((lo, hi)), place, "{}..={}", lo, hi);
                 }
             }
         }

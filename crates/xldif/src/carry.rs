@@ -54,87 +54,121 @@ impl Ways {
 
 /// Where the rows (or columns) `lo..=hi` of a reference may be on the other
 /// side when nobody touched it, given the way there and back: where Excel's
-/// adjustment puts it, if that is one of them, and then the widest first.
-///
-/// Each end is where Excel's adjustment puts it, or as far from the nearest
-/// row that has a counterpart as it was: when it has none itself (it was
-/// deleted, or is blank), it was typed over there. Either end may also be on
-/// another row of the range, as far from the rows around the range as it was:
-/// its rows were put in another order, which Excel does not adjust it for.
-/// Whichever it is, the range takes in no row from outside it, keeps the rows
-/// that were at its ends, and leaves out nothing that Excel's adjustment
-/// would cover but blank rows.
-///
-/// It also keeps every row it can. Excel's adjustment leaves out a row that
-/// was moved to just past the others, and one inserted where the last one was
-/// deleted. If the range could cover that row, one that doesn't is a change:
-/// a total that misses a line is what a reader looks for.
+/// adjustment puts them, if that is one of the places, and then the widest
+/// first.
 fn elsewhere((lo, hi): Span, to: &AxisMap, back: &AxisMap) -> Vec<Span> {
     if let Some(place) = to.undisturbed((lo, hi)) {
         return vec![place];
     }
     let excel = to.adjust((lo, hi));
-    let holds = |map: &AxisMap, n: u32| map.holds_any(n..n + 1);
-    // The places of the end `n`, `outside` being which of its neighbours is
-    // not in the range.
-    let ends = |n: u32, excel: Option<u32>, outside: usize| {
-        let gone = to.exact(n).is_none();
-        let mut places: Vec<End> = Vec::new();
-        for (i, neighbour) in to.neighbours(n).into_iter().enumerate() {
-            let Some((was, is)) = neighbour else { continue };
-            let Some(at) = (is + n).checked_sub(was) else { continue };
-            let own = back.exact(at).is_some();
-            let found = if own {
-                // Put in another order: a row of the range is there instead.
-                i == outside
-            } else {
-                // Typed over: the place has the same neighbour there.
-                gone && back.neighbours(at)[i] == Some((is, was))
-            };
-            if found && places.iter().all(|p| p.at != at) {
-                places.push(End { at, own, replaced: !own && holds(to, n) && holds(back, at) });
+    let mut places: Vec<Span> = if lo == hi {
+        excel.into_iter().chain(replaced(lo, to, back).into_iter().map(|n| (n, n))).collect()
+    } else {
+        let (mut first, mut last) = match Kept::of((lo, hi), to, back) {
+            Some(kept) => kept.ends((lo, hi), to, back),
+            None => (replaced(lo, to, back), replaced(hi, to, back)),
+        };
+        if let Some((a, b)) = excel {
+            // What Excel's adjustment covers is covered, and what it leaves
+            // out may be left out, where that is only blank rows.
+            let from = first.iter().max().copied().unwrap_or(a);
+            let from = back.filled(a..from).map_or(from, |filled| filled.0);
+            let until = last.iter().min().copied().unwrap_or(b);
+            let until = back.filled(until + 1..b + 1).map_or(until, |filled| filled.1);
+            first.retain(|&n| n <= from);
+            last.retain(|&n| n >= until);
+            first.extend([Some(from), Some(a).filter(|&a| back.filled(from..a).is_none())].into_iter().flatten());
+            last.extend(
+                [Some(until), Some(b).filter(|&b| back.filled(b + 1..until + 1).is_none())].into_iter().flatten(),
+            );
+        }
+        let from_outside = |p: &(u32, u32)| !(lo..=hi).contains(&p.1);
+        let spans = first.iter().flat_map(|&a| last.iter().map(move |&b| (a, b)));
+        spans
+            .filter(|&(a, b)| a <= b && !back.ordered(a..b + 1).is_some_and(|ends| ends.iter().any(from_outside)))
+            .collect()
+    };
+    places.sort_unstable_by_key(|&(a, b)| (Some((a, b)) != excel, Reverse(b - a), a));
+    places.dedup();
+    places
+}
+
+/// Where a row that has no counterpart was typed over: as far from the nearest
+/// row before or after it that has one as it was.
+fn replaced(n: u32, to: &AxisMap, back: &AxisMap) -> Vec<u32> {
+    if to.exact(n).is_some() {
+        return Vec::new();
+    }
+    let place = |(side, (was, is)): (usize, (u32, u32))| {
+        let at = (is + n).checked_sub(was)?;
+        (back.exact(at).is_none() && back.neighbours(at)[side] == (is, was)).then_some(at)
+    };
+    to.neighbours(n).into_iter().enumerate().filter_map(place).collect()
+}
+
+/// The rows of a range that are still there: between the rows around it, or
+/// where they moved to together when none of them stayed.
+struct Kept {
+    /// The first and last of them.
+    from: Span,
+    /// The first and last row they are on now.
+    at: Span,
+    /// Whether they are in another order there.
+    sorted: bool,
+    /// The rows around the range, when these are still between them.
+    around: Option<[(u32, u32); 2]>,
+}
+
+impl Kept {
+    fn of(span: Span, to: &AxisMap, back: &AxisMap) -> Option<Self> {
+        let Some([first, last]) = to.ordered(span.0..span.1 + 1) else {
+            let [first, last] = to.together(span)?;
+            let from = to.moved(span, (first.1, last.1))?;
+            let sorted = from != (first.0, last.0);
+            return Some(Self { from, at: (first.1, last.1), sorted, around: None });
+        };
+        let around = to.around(span);
+        let over = |a: Span, b: Option<Span>| b.map_or(a, |b| (a.0.min(b.0), a.1.max(b.1)));
+        let moved = back.moved((around[0].1 + 1, around[1].1 - 1), span);
+        let at = over((first.1, last.1), moved);
+        let from = over((first.0, last.0), to.moved(span, at));
+        Some(Self { from, at, sorted: moved.is_some(), around: Some(around) })
+    }
+
+    /// Where the range may start and end: on these rows, or on new or blank
+    /// ones next to them.
+    ///
+    /// Those may have been typed over as many rows as the range lost at that
+    /// end, or, when its rows were put in another order, anywhere. Or the end
+    /// is as far from the row after the range as it was. But when no row was
+    /// lost there, and none is in another place, they were inserted beside the
+    /// range, which Excel doesn't extend it for: a range that covers them was
+    /// extended by hand. Unless the rows around it are as far apart as they
+    /// were: a range that is where it was has not been touched.
+    fn ends(&self, (lo, hi): Span, to: &AxisMap, back: &AxisMap) -> (Vec<u32>, Vec<u32>) {
+        let as_large = self.around.is_some_and(|[before, after]| after.0 - before.0 == after.1 - before.1);
+        let short = to.unmatched(lo..hi + 1).saturating_sub(back.unmatched(self.at.0..self.at.1 + 1));
+        // How many rows next to them it may cover, given how many rows without
+        // a counterpart it had at that end, how many there are now up to the
+        // next row with one, and how many more up to the row around the range
+        // than there were outside it.
+        let more = |intact: bool, lost: u32, room: u32, spare: u32| {
+            if intact && !self.sorted && !as_large {
+                return [0, 0];
             }
-        }
-        if let Some(at) = excel.filter(|&at| places.iter().all(|p| p.at != at)) {
-            places.push(End { at, own: back.exact(at).is_some(), replaced: false });
-        }
-        places
-    };
-    let within = |span: Span, n: Option<u32>| n.is_none_or(|n| (span.0..=span.1).contains(&n));
-    let fits = |a: u32, b: u32| {
-        (if lo == hi { a == b } else { a <= b })
-            && [a, b].iter().all(|&n| within((lo, hi), back.exact(n)))
-            && back.ordered(a..b + 1).is_none_or(|ends| ends.iter().all(|p| within((lo, hi), Some(p.1))))
-            && (excel.is_some_and(|e| e.0 == a) || within((a, b), to.exact(lo)))
-            && (excel.is_some_and(|e| e.1 == b) || within((a, b), to.exact(hi)))
-            && excel.is_none_or(|e| !back.holds_any(e.0..a) && !back.holds_any(b + 1..e.1 + 1))
-    };
-    let (first, last) = (ends(lo, excel.map(|e| e.0), 0), ends(hi, excel.map(|e| e.1), 1));
-    let pairs = first.iter().flat_map(|a| last.iter().map(move |b| (a, b)));
-    let forms: Vec<(&End, &End)> = pairs.filter(|(a, b)| fits(a.at, b.at)).collect();
-    let keeps_all = |(a, b): (&End, &End)| {
-        let wider = |(c, d): &&(&End, &End)| c.at <= a.at && b.at <= d.at;
-        !forms.iter().filter(wider).any(|(c, d)| a.misses(c) || b.misses(d))
-    };
-    let mut spans: Vec<Span> = forms.iter().filter(|form| keeps_all(**form)).map(|(a, b)| (a.at, b.at)).collect();
-    spans.sort_by_key(|&(a, b)| (Some((a, b)) != excel, Reverse(b - a)));
-    spans
-}
-
-/// Where the first or last row of a range may be on the other side.
-struct End {
-    at: u32,
-    /// Whether that is a row of the range.
-    own: bool,
-    /// Whether it took the place of the row at this end, which was deleted.
-    replaced: bool,
-}
-
-impl End {
-    /// Whether ending here leaves out a row the range had, which a range that
-    /// goes on to `further` still covers.
-    fn misses(&self, further: &Self) -> bool {
-        self.at != further.at && (further.own || further.replaced && !self.replaced)
+            [if self.sorted { short } else { lost }, spare].map(|n| n.min(room))
+        };
+        let [(above, _), _] = back.neighbours(self.at.0);
+        let [_, (below, _)] = back.neighbours(self.at.1);
+        let room = [self.at.0 - above - 1, below - self.at.1 - 1];
+        let spare = self.around.map_or(room, |[before, after]| {
+            let above = back.unmatched(before.1 + 1..self.at.0).saturating_sub(to.unmatched(before.0 + 1..lo));
+            let below = back.unmatched(self.at.1 + 1..after.1).saturating_sub(to.unmatched(hi + 1..after.0));
+            [above, below]
+        });
+        let up = more(self.from.0 == lo, to.unmatched(lo..self.from.0), room[0], spare[0]);
+        let down = more(self.from.1 == hi, to.unmatched(self.from.1 + 1..hi + 1), room[1], spare[1]);
+        (up.map(|n| self.at.0 - n).to_vec(), down.map(|n| self.at.1 + n).to_vec())
     }
 }
 
@@ -224,6 +258,10 @@ impl<'a> Carry<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use dif_core::align::longest_increasing;
+
     use super::{AxisMap, Span, elsewhere};
 
     /// Where the lines `span` of `base` may be in `other`. A character is a
@@ -233,7 +271,7 @@ mod tests {
     fn places(base: &str, other: &str, span: Span) -> Vec<Span> {
         let at = |lines: &str, c: char| lines.chars().position(|x| x == c).map(|n| n as u32 + 1);
         let alone = |lines: &str, there: &str| -> Vec<u32> {
-            lines.chars().filter(|&c| c != '.' && at(there, c).is_none()).filter_map(|c| at(lines, c)).collect()
+            (1..).zip(lines.chars()).filter(|&(_, c)| c != '.' && at(there, c).is_none()).map(|(n, _)| n).collect()
         };
         let axis = |from: &str, to: &str| {
             let (moves, pairs) = from
@@ -279,8 +317,13 @@ mod tests {
         assert_eq!(places("haBct", "hacBt", (3, 3)), [(4, 4)]);
         // Beside a line that moved.
         assert_eq!(places("hAxbct", "hbcAyt", (3, 3)), [(5, 5)]);
+        assert_eq!(places("hxAbct", "hbcyAt", (2, 2)), [(4, 4)]);
         assert_eq!(places("hAxBcdet", "hcdeAyBt", (2, 4)), [(5, 7)]);
         assert_eq!(places("hAxcdet", "hcdeAyt", (2, 3)), [(5, 6)]);
+        // One inserted below a section that moved is in its total only when
+        // the lines were put in another order, and may have been among them.
+        assert_eq!(places("hABcdet", "hcdeABnt", (2, 3)), [(5, 6)]);
+        assert_eq!(places("hABcdet", "hcdeBAnt", (2, 3)), [(5, 6), (5, 7)]);
     }
 
     #[test]
@@ -289,13 +332,17 @@ mod tests {
         assert_eq!(places("habCt", "hCabt", (2, 4)), [(2, 4)]);
         assert_eq!(places("hAbct", "hbcAt", (2, 4)), [(2, 4)]);
         assert_eq!(places("haBct", "hacBt", (2, 4)), [(2, 4)]);
-        assert_eq!(places("hAbct", "hnbcAt", (2, 4)), [(3, 5)]);
+        // With a line inserted beside it, which may be in it or not, as
+        // nobody can say whether it came before the others were reordered.
+        assert_eq!(places("hAbct", "hnbcAt", (2, 4)), [(2, 5), (3, 5)]);
+        assert_eq!(places("hAbct", "hbcAnt", (2, 4)), [(2, 5), (2, 4)]);
         // The one after it was deleted, or typed over.
         assert_eq!(places("haBcxt", "hacBt", (2, 5)), [(2, 4)]);
         assert_eq!(places("hAbcxt", "hbcAyt", (2, 5)), [(2, 5)]);
         // It was not in the range, or it left.
         assert_eq!(places("habtC", "hCabt", (2, 3)), [(3, 4)]);
         assert_eq!(places("hAbct", "hbctA", (2, 4)), [(2, 3)]);
+        assert_eq!(places("ghabCt", "gChabt", (3, 5)), [(4, 5)]);
     }
 
     #[test]
@@ -303,12 +350,107 @@ mod tests {
         // One was typed into the blank line above the total, and a blank one
         // inserted, or the other way round.
         assert_eq!(places("hab.t", "habc.t", (2, 4)), [(2, 5), (2, 4)]);
-        assert_eq!(places("hab.t", "habcd.t", (2, 4)), [(2, 6)]);
+        assert_eq!(places("hab.t", "habcd.t", (2, 4)), [(2, 6), (2, 5)]);
         assert_eq!(places("hab.t", "hacb.t", (2, 4)), [(2, 5)]);
         // The same above it.
         assert_eq!(places("h.abt", "hc.abt", (2, 4)), [(3, 5), (2, 5)]);
         // A blank line beside a deleted one was not typed over it.
         assert_eq!(places("h.xabt", "h.abt", (3, 5)), [(3, 4), (2, 4)]);
         assert_eq!(places("habx.t", "hab.t", (2, 4)), [(2, 3), (2, 4)]);
+        // One that was cleared looks like one deleted, with a blank inserted.
+        assert_eq!(places("habxt", "hab.t", (2, 4)), [(2, 3), (2, 4)]);
+        // Excel leaves out a blank line inserted beside the range, whatever
+        // the order of the lines in it is now.
+        assert_eq!(places("hAb.t", "h.bA.t", (2, 4)), [(3, 5), (2, 5)]);
+        assert_eq!(places("h.aBt", "h.Ba.t", (2, 4)), [(2, 4), (2, 5)]);
+        // One typed into the blank line and one inserted below it are covered.
+        assert_eq!(places("h.abt", "hnmabt", (2, 4)), [(2, 5)]);
+        // Only a blank line is left, or not even that.
+        assert_eq!(places("hx.t", "h.t", (2, 3)), [(2, 2)]);
+        assert_eq!(places("hx.t", "ht", (2, 3)), []);
+    }
+
+    #[test]
+    fn a_range_takes_in_no_line_that_was_outside_it() {
+        // Both its lines were typed over, and the line after them moved to
+        // the end with one of them beside it: the lines between were never in
+        // the range.
+        assert_eq!(places("habOtu", "hxtuwO", (2, 3)), []);
+        assert_eq!(places("habOt", "hxytO", (2, 3)), [(2, 3)]);
+        // The end was typed over, and a line from below the range was put
+        // among what is there now.
+        assert_eq!(places("habxwtO", "habyOzt", (2, 5)), [(2, 4)]);
+        assert_eq!(places("hxwabtO", "hyOzabt", (2, 5)), [(4, 6)]);
+    }
+
+    /// Every table one edit away from this one, with what Excel makes of the
+    /// range: a line inserted, typed over, or deleted, or two lines of the
+    /// range swapped.
+    fn edits(lines: &str, (lo, hi): Span) -> Vec<(String, Span)> {
+        let last = lines.len() as u32;
+        let mut tables = Vec::new();
+        let mut edit = |span: Span, change: &dyn Fn(&mut Vec<char>)| {
+            let mut table = lines.chars().collect();
+            change(&mut table);
+            tables.push((table.into_iter().collect(), span));
+        };
+        for n in 2..=last {
+            let at = n as usize - 1;
+            edit((lo + u32::from(n <= lo), hi + u32::from(n <= hi)), &|table| table.insert(at, 'n'));
+            if n < last {
+                edit((lo, hi), &|table| table[at] = 'n');
+                edit((lo - u32::from(n < lo), hi - u32::from(n <= hi)), &|table| {
+                    table.remove(at);
+                });
+            }
+            for with in (n + 1..=hi).filter(|_| n >= lo) {
+                edit((lo, hi), &|table| table.swap(at, with as usize - 1));
+            }
+        }
+        tables
+    }
+
+    /// Both tables with the lines that moved in capitals.
+    fn marked(base: &str, other: &str) -> [String; 2] {
+        let common: Vec<char> = other.chars().filter(|&c| c != '.' && base.contains(c)).collect();
+        let order: Vec<usize> = common.iter().filter_map(|&c| base.find(c)).collect();
+        let stayed: HashSet<char> = longest_increasing(&order).into_iter().map(|i| common[i]).collect();
+        let moved = |c: char| common.contains(&c) && !stayed.contains(&c);
+        [base, other].map(|lines| lines.chars().map(|c| if moved(c) { c.to_ascii_uppercase() } else { c }).collect())
+    }
+
+    #[test]
+    fn a_range_nobody_touched_is_told_from_one_that_lost_a_line() {
+        let tables = [("habct", (2, 4), 2), ("habcot", (2, 4), 2), ("hoabct", (3, 5), 2)];
+        // Which of two blank lines is new, nobody can say.
+        let with_blanks = [("hab.t", (2, 4), 1), ("h.abt", (2, 4), 1), ("ha.bt", (2, 4), 1), ("ha.t", (2, 3), 1)];
+        for (base, span, most) in tables.into_iter().chain(with_blanks) {
+            // Every table up to so many edits away, with what the range is
+            // there after the fewest.
+            let mut found = HashMap::from([(base.to_owned(), (0, HashSet::from([span])))]);
+            let mut latest = vec![(base.to_owned(), span)];
+            for count in 1..=most {
+                latest = latest.iter().flat_map(|(lines, span)| edits(lines, *span)).collect();
+                for (lines, span) in &latest {
+                    let (fewest, spans) = found.entry(lines.clone()).or_insert_with(|| (count, HashSet::new()));
+                    if *fewest == count {
+                        spans.insert(*span);
+                    }
+                }
+            }
+            for (other, (_, untouched)) in found {
+                let [from, to] = marked(base, &other);
+                let places = places(&from, &to, span);
+                let missing: Vec<Span> = untouched.into_iter().filter(|span| !places.contains(span)).collect();
+                assert!(missing.is_empty(), "{from} {span:?} as {to} is {places:?}, without {missing:?}");
+                for (lo, hi) in places {
+                    for (n, c) in (1..).zip(base.chars()).filter(|l| l.1 != '.') {
+                        let Some(at) = other.find(c).map(|at| at as u32 + 1) else { continue };
+                        let (was, is) = ((span.0..=span.1).contains(&n), (lo..=hi).contains(&at));
+                        assert_eq!(was, is, "{c}: {from} {span:?} as {to} {:?}", (lo, hi));
+                    }
+                }
+            }
+        }
     }
 }

@@ -52,9 +52,9 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     it, or in another form that is no change where the other workbook has
     that one. A row typed over aligns as one deleted and one inserted, so a
     reference to it may be as far from the rows around it as it was, and a
-    range whose rows were sorted may be where it was among the others. A
-    range that leaves out a row it had, where it could still cover it, is a
-    change;
+    range may take in new rows beside its own: as many as it lost at that
+    end, or in all where its rows were put in another order. A range that
+    leaves out a row it had, where it could still cover it, is a change;
   - [styles.rs](crates/xldif/src/styles.rs): cell formats from `styles.xml`,
     resolved into comparable properties with symbolic colors;
   - [numfmt.rs](crates/xldif/src/numfmt.rs): number format codes rendered

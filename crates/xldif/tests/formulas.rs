@@ -468,6 +468,11 @@ fn a_total_that_leaves_out_a_line_it_had_is_a_change() {
     for order in [[1, 2, 3, 0], [3, 0, 1, 2], [0, 2, 3, 1]] {
         assert!(listed(&lines, &order, "=SUM(B2:B5)|100").is_empty(), "{order:?}");
     }
+    // The same with a line inserted below, which the total may have or not.
+    let below = [1, 2, 3, 0, 5];
+    assert_eq!(listed(&lines, &below, "=SUM(B2:B4)|90"), ["SUM(B2:B6)"]);
+    assert!(listed(&lines, &below, "=SUM(B2:B5)|100").is_empty());
+    assert!(listed(&lines, &below, "=SUM(B2:B6)|655").is_empty());
     // The last line was typed over, also below a line inserted among them.
     assert!(listed(&lines, &[0, 1, 2, 4], "=SUM(B2:B5)|837").is_empty());
     assert_eq!(listed(&lines, &[0, 1, 2, 4], "=SUM(B2:B4)|60"), [""]);
@@ -511,11 +516,22 @@ fn a_range_on_rows_that_moved_together_goes_with_them() {
         &["Assets", "9", "12", "=SUM(D5:D7)|21"],
         &["Net", "", "", "=D8-SUM(D2:D3)|2"],
     ];
-    for (base, other) in [(base, other), (other, base)] {
+    // Its lines may have been put in another order, too.
+    let mut sorted = other.to_vec();
+    sorted.swap(1, 2);
+    sorted[1] = &["Bond", "2", "2", "=SUM(B2:C2)|4"];
+    sorted[2] = &["Bank loan", "7", "8", "=SUM(B3:C3)|15"];
+    for (base, other) in [(base, other), (other, base), (base, &sorted[..]), (&sorted[..], base)] {
         let c = run(&[("S", base)], &[("S", other)]);
         assert_eq!(c.summary.rows_moved, 3);
         assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
     }
+    // Then a total without the line that was put first has lost it.
+    sorted[3] = &["Loans", "9", "10", "=SUM(D3:D3)|15"];
+    let c = run(&[("S", base)], &[("S", &sorted)]);
+    let f = formulas(&c);
+    let listed: Vec<_> = f.iter().map(|c| (c.id.as_str(), c.expected.as_deref())).collect();
+    assert_eq!(listed, [("s0:formula:D9:D4", Some("SUM(D2:D3)"))]);
 }
 
 /// A sheet of labelled formulas (`label`, `formula`, cached result) in a
