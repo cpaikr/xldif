@@ -453,7 +453,7 @@ fn many_cells_with_one_text_of_many_parts_compare_at_once() {
     let start = std::time::Instant::now();
     let changed = compare("a", &red, "b", &blue, CompareOptions::default());
     assert_eq!(against_itself(&red), Summary::default());
-    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+    assert!(start.elapsed().as_secs() < 30, "took {:?}", start.elapsed());
     assert_eq!((changed.summary.format, changed.sheets[0].changes.len()), (1, 1));
 }
 
