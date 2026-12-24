@@ -172,16 +172,19 @@ fn malformed_parts_fail_with_stable_codes() {
 fn book_with_unread_content() -> Vec<u8> {
     let main = xldif_fixtures::raw::MAIN_NS;
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-    // Two pictures, an error as it is, and an error of a formula, which Excel
-    // may tell more of.
-    let pictures = r#"<c r="B1" t="e" vm="1"><v>#VALUE!</v></c><c r="C1" t="e" vm="2"><v>#VALUE!</v></c><c r="D1" t="e"><v>#VALUE!</v></c><c r="E1" t="e" vm="3"><f>F1:F9</f><v>#VALUE!</v></c>"#;
-    // A query that fills a table is related to the table, named here twice.
+    // Two pictures, two errors as they are, and an error of a formula, which
+    // Excel may tell more of.
+    let pictures = r#"<c r="B1" t="e" vm="1"><v>#VALUE!</v></c><c r="C1" t="e" vm="2"><v>#VALUE!</v></c><c r="D1" t="e"><v>#VALUE!</v></c><c r="E1" t="e" vm="3"><f>F1:F9</f><v>#VALUE!</v></c><c r="F1" t="e" vm="0"><v>#VALUE!</v></c>"#;
+    // A query that fills a table is related to the table, named here by two
+    // sheets, by one of them twice.
     let query = format!(
         r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/queryTable" Target="../queryTables/queryTable1.xml"/></Relationships>"#
     );
+    let table = query.replace("queryTable1", "table1").replace("queryTable", "table");
     RawBook::new()
         .workbook_before(r#"<workbookProtection lockStructure="1"/>"#)
         .part("xl/tables/_rels/table1.xml.rels", query.as_bytes())
+        .part("xl/worksheets/_rels/sheet2.xml.rels", table.as_bytes())
         // A link to a program's data, not to a workbook: it names no file.
         .workbook_rel("externalLink", "externalLinks/externalLink1.xml")
         .workbook_after(r#"<externalReferences><externalReference r:id="rIdX1"/></externalReferences>"#)
@@ -243,7 +246,7 @@ fn content_the_model_does_not_hold_is_named_in_one_warning() {
         "slicer caches (1)",
         "slicers (1)",
         "sparklines (1)",
-        "tables (3)",
+        "tables (4)",
         "timeline caches (1)",
         "timelines (1)",
         "workbook protection (1)",

@@ -256,6 +256,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         external_links.push(target);
     }
     let mut sheets = Vec::with_capacity(wb.sheets.len());
+    let mut tables = HashSet::new();
     for entry in &wb.sheets {
         let rel = rels.get(&entry.rel_id).filter(|r| !r.external);
         let kind = match rel.map(|r| r.kind.as_str()) {
@@ -295,9 +296,12 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                     kinds.for_each(|what| notes.kind(NOT_COMPARED, what));
                 };
                 unread(&sheet_rels);
-                // A query that fills a table is related to the table.
+                // A query that fills a table is related to the table. Each is
+                // looked at once, however many sheets name it.
                 for table in parts(&sheet_rels, "table") {
-                    unread(&pkg.relationships(table)?);
+                    if tables.insert(table.to_owned()) {
+                        unread(&pkg.relationships(table)?);
+                    }
                 }
             }
             (Some(_), Some(_)) => notes.kind(NOT_COMPARED, "chart sheets"),
