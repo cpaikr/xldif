@@ -483,9 +483,10 @@ fn headings_pair_the_columns_when_every_figure_changes() {
         (vec![words("500||"), words("2025|2024|2023")], amounts),
         (vec![words("46022 yyyy-mm-dd||"), words("46022 yyyy-mm-dd||"), words("2025|2024|2023")], amounts),
         (vec![words("당기|전기|전전기"), words("2025|2024|2023")], amounts),
-        // The days of a week and their weekdays, on which nothing depends.
+        // The days of a week and their weekdays, which come back every week.
         (vec![week("yyyy-mm-dd"), week("aaa")], amounts),
         (vec![week("ddd"), week("yyyy-mm-dd")], amounts),
+        (vec![words("1 aaa|2 aaa|3 aaa|4 aaa|5 aaa|6 aaa|7 aaa")], amounts),
         // Months and quarters.
         (vec![months.clone()], amounts),
         (vec![words("1|2|3|4")], amounts),
@@ -542,6 +543,34 @@ fn headings_pair_the_columns_when_every_figure_changes() {
                 (1..=last).filter(|c| *c != deleted).map(|c| (c, c - u32::from(c > deleted))).collect::<Vec<_>>();
             assert_eq!(pairs(&base, &fewer), left, "without {deleted} of {headings:?}");
         }
+    }
+}
+
+/// Two amounts beside each other can be as near as two years, but no year is
+/// written with a comma.
+#[test]
+fn an_amount_with_a_comma_is_no_year() {
+    let book = |amounts: [&str; 4], remark: bool| {
+        let row = |cells: [&str; 3]| {
+            let mut row = cells.map(str::to_owned).to_vec();
+            if remark {
+                row.insert(1, "비고".to_owned());
+            }
+            row
+        };
+        let [a, b, c, d] = amounts;
+        sheet_of(&[row(["", "당기", "전기"]), row(["매출", a, b]), row(["원가", c, d])])
+    };
+    for [a, b] in [["2025 #,##0", "2024 #,##0"], ["'2,025", "'2,024"]] {
+        let c = compare(
+            "a",
+            &book([a, b, "700", "650"], false),
+            "b",
+            &book(["810", "790", "720", "710"], true),
+            CompareOptions::default(),
+        );
+        let runs = &c.sheets[0].alignment.as_ref().unwrap().cols;
+        assert_eq!(runs, &[[1, 1, 1], [2, 3, 2]], "{a}");
     }
 }
 

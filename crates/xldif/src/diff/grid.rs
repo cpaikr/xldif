@@ -222,12 +222,12 @@ fn heads(numbers: &[(f64, bool)]) -> Option<fn(f64) -> bool> {
 
 /// The header texts of each column, from the top content rows, in row order.
 fn headers(rows: &[&Row], cols: &[(u32, Vec<(u32, &Cell)>)], formats: &Formats) -> HashMap<u32, Vec<String>> {
-    // A weekday comes back every week, so it tells no column from another.
+    // A date that shows only its weekday comes back every week, so it tells no
+    // column from another.
     let date = |c: &Cell| formats.iso_date(c.style, &c.value).filter(|_| !formats.only_weekday(c.style));
     let number = |c: &Cell| {
         let (n, shown) = match &c.value {
             Value::Number(_) if date(c).is_some() => return None,
-            Value::Number(_) if formats.only_weekday(c.style) => return Some(f64::NAN),
             Value::Number(n) => (*n, formats.shown(c.style, &c.value)),
             Value::Text(t) => (numeric_text(t)?, t.to_string()),
             _ => return None,
@@ -535,6 +535,7 @@ mod tests {
         for row in [&[1950.0, 1963.0][..], &[2000.0, 2000.0], &[2025.0]] {
             assert_eq!([heading(row, 0), heading(row, row.len())], [row.len(), 0], "{row:?}");
         }
+        assert_eq!(heading(&[1950.0, 1963.0], 1), 0);
 
         // Most months and days follow one another, also when one was deleted or
         // moved. Few of them have something above: a year, or their quarters.
@@ -547,6 +548,8 @@ mod tests {
             assert_eq!([heading(row, 1), heading(row, row.len().div_ceil(2))], [row.len(), 0], "{row:?}");
         }
         assert_eq!([heading(&months, 4), heading(&without_june, 4)], [12, 11]);
+        // The first months of two years, each under its year.
+        assert_eq!(heading(&[1.0, 2.0, 3.0, 1.0, 2.0, 3.0], 2), 6);
         assert_eq!([heading(&[1.0, 2.0, 4.0], 0), heading(&[3.0, 4.0, 7.0], 1)], [3, 0]);
         for row in
             [&[3.0, 4.0][..], &[3.0, 6.0, 9.0], &[31.0, 32.0, 33.0], &[1.0, 2.0, 3.0, 40.0, 50.0, 60.0], &[7.0], &[]]
