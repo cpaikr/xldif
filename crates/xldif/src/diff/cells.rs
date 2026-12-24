@@ -196,8 +196,9 @@ pub(super) fn sheet_changes(
     let to_base: HashMap<u32, u32> = col_al.pairs.iter().chain(&col_al.moves).map(|&(b, o)| (o, b)).collect();
     let mut edits: Vec<FormulaEdit> = Vec::new();
     let mut adjusted = 0;
-    let mut values = Vec::new();
-    // The cells of each value change, on each side.
+    // From here on, until the formula changes: the value changes, and the cells
+    // of each of them on each side.
+    let first_value = changes.len();
     let mut places = [Vec::new(), Vec::new()];
     // Moved rows get indexes far past the ordered pairs, so folding never
     // treats the last paired row and the first moved row as neighbours.
@@ -287,7 +288,7 @@ pub(super) fn sheet_changes(
             };
             places[0].push((rb, cb));
             places[1].push((ro, co));
-            values.push(Change {
+            changes.push(Change {
                 id: format!("{id}:value:{}:{}", cell_name(rb, cb), cell_name(ro, co)),
                 kind: Kind::Value,
                 status,
@@ -300,31 +301,41 @@ pub(super) fn sheet_changes(
             });
         }
     }
-    // Besides a cell with a formula on either side, Excel fills those of an
-    // array formula, a data table, or a pivot table.
+    // Besides a cell with a formula, Excel fills those of an array formula or a
+    // data table. One of them on either side is enough: where it went away, a
+    // formula change says so.
+    let values = &mut changes[first_value..];
     for (grid, places) in [gb, go].into_iter().zip(&places) {
-        let filled = covered(&computed_ranges(grid), places);
+        let filled = covered(&array_ranges(grid), places);
         values.iter_mut().zip(filled).for_each(|(change, filled)| change.computed |= filled);
     }
+    // A pivot table fills cells too, but nothing says when one goes away. So
+    // the value on each side has to be in one: otherwise somebody typed it.
+    let [base, other] = [(gb, &places[0]), (go, &places[1])].map(|(g, places)| covered(&g.sheet.pivots, places));
+    for (change, (base, other)) in values.iter_mut().zip(base.into_iter().zip(other)) {
+        change.computed |= match change.status {
+            Status::OnlyBase => base,
+            Status::OnlyOther => other,
+            _ => base && other,
+        };
+    }
     let computed = values.iter().filter(|change| change.computed).count();
-    changes.extend(values);
     changes.extend(fold_formula_edits(id, edits));
     changes.sort_by_key(order_key);
     (changes, adjusted, computed)
 }
 
-/// The ranges of a sheet's array formulas, data tables, and pivot tables, whose
-/// cells hold what Excel calculated and not a formula of their own. A
-/// single-cell array is left out: its one cell carries the formula itself.
-fn computed_ranges(g: &Grid) -> Vec<Range> {
-    let arrays = g
-        .sheet
+/// The ranges of a sheet's array formulas and data tables, whose cells hold
+/// what Excel calculated and not a formula of their own. A single-cell array is
+/// left out: its one cell carries the formula itself.
+fn array_ranges(g: &Grid) -> Vec<Range> {
+    g.sheet
         .cells()
         .filter_map(|(_, c)| c.formula.as_ref())
         .filter(|f| matches!(f.kind, FormulaKind::Array | FormulaKind::DataTable))
         .filter_map(|f| f.range.as_deref().and_then(Range::parse))
-        .filter(|r| (r.first_row, r.first_col) != (r.last_row, r.last_col));
-    arrays.chain(g.sheet.pivots.iter().copied()).collect()
+        .filter(|r| (r.first_row, r.first_col) != (r.last_row, r.last_col))
+        .collect()
 }
 
 /// Which of the cells, each a row and a column, are in one of the ranges. Goes

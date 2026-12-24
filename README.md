@@ -20,8 +20,9 @@ next.
 ## Commands
 
 - `xldif inspect BOOK` shows sheets (kind, visibility, used range, cell and
-  formula counts), defined names, calculation settings, the date system, and
-  the files external links name. It prints no cell contents.
+  formula counts), defined names, tables with their ranges and columns,
+  calculation settings, the date system, and the files external links name.
+  It prints no cell contents.
 - `xldif compare BASE OTHER [--summary] [--sheet NAME] [--kind value,formula,format,...]
   [--formats] [--computed] [--limit N] [--all] [--tolerance X] [--align content|position]` reports
   what changed. `--summary` counts the changes of each changed sheet by

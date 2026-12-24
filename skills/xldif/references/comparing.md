@@ -35,7 +35,7 @@ Start with the counts, then list only what matters:
    workbook; `--force` replaces an existing file, so use it only for a
    report this task wrote. The report's labels are in Korean. It filters
    each kind of cell change: 입력값 (typed values) and 수식 (formulas)
-   start on, 계산값 (values a formula recalculated) off, and 서식
+   start on, 계산값 (values a formula or a pivot table fills) off, and 서식
    (formats) off unless `--formats` was given; a comparison with none of
    the kinds it starts on opens on the kinds it has. Selecting a change between
    two numbers shows its difference (차이) and percentage change (증감률).
@@ -237,6 +237,8 @@ when Excel only wrote them another way:
   `valueComputed`, since a refresh writes them. The filter above it is a cell
   someone chose, and counts as typed. Where a refresh made it longer or
   shorter, the cells it filled before or fills now count as computed too.
+  Where it was pasted as values, moved, or removed, the figures that differ
+  count as typed. No other change says that it is gone, so say it.
 - Some things are left out without a warning, since every workbook has them
   or they change nothing in its cells: tab colours, frozen panes, other view
   settings (hidden zeros, shown formulas, zoom), custom views, outline groups,

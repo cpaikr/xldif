@@ -985,14 +985,15 @@ fn the_report_holds_what_the_details_show_for_each_side() {
 #[test]
 fn what_excel_fills_counts_as_computed() {
     let main = xldif_fixtures::raw::MAIN_NS;
-    // Two columns, the first with an array formula in it, and a filter in A1
-    // above the pivot table.
-    let book = |figures: [u32; 3], pivot: Option<&str>, array: bool| {
+    // An array formula in E3:E4, and a filter in A1 above the pivot table.
+    // Without a total its cells are empty, and there is a row more below.
+    let book = |filter: u32, total: Option<u32>, typed: u32, pivot: Option<&str>, array: bool| {
         let label = |at: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{at}</t></is></c>"#);
         let array = if array { r#"<f t="array" ref="E3:E4">A3:A4</f>"# } else { "" };
-        let [filter, total, typed] = figures;
+        let below = if total.is_none() { format!(r#"<row r="12">{}</row>"#, label("A12")) } else { String::new() };
+        let total = total.map(|total| format!("<v>{total}</v>")).unwrap_or_default();
         let rows = format!(
-            r#"<row r="1">{}<c r="B1"><v>{filter}</v></c></row><row r="3">{}<c r="B3"><v>{total}</v></c><c r="E3">{array}<v>1</v></c></row><row r="4">{}<c r="B4"><v>{total}</v></c><c r="E4"><v>{total}</v></c></row><row r="9">{}<c r="B9"><v>{typed}</v></c></row>"#,
+            r#"<row r="1">{}<c r="B1"><v>{filter}</v></c></row><row r="3">{}<c r="B3">{total}</c><c r="E3">{array}<v>1</v></c></row><row r="4">{}<c r="B4">{total}</c><c r="E4">{total}</c></row><row r="9">{}<c r="B9"><v>{typed}</v></c></row>{below}"#,
             label("A1"),
             label("A3"),
             label("A4"),
@@ -1016,14 +1017,22 @@ fn what_excel_fills_counts_as_computed() {
         typed
     };
     let pivot = Some("A3:B7");
-    let base = book([1, 10, 100], pivot, true);
-    assert_eq!(typed(&base, &book([2, 20, 200], pivot, true)), ["B1", "B9"]);
-    // Pasted as values on one of the two sides.
-    let pasted = book([2, 20, 200], None, false);
-    assert_eq!(typed(&base, &pasted), ["B1", "B9"]);
-    assert_eq!(typed(&pasted, &base), ["B1", "B9"]);
-    let pasted_before = book([1, 10, 100], None, false);
-    assert_eq!(typed(&pasted_before, &pasted), ["B1", "B3", "B4", "E4", "B9"]);
+    let base = book(1, Some(10), 100, pivot, true);
+    assert_eq!(typed(&base, &book(2, Some(20), 200, pivot, true)), ["B1", "B9"]);
+    // A refresh fills cells that were empty, or empties them.
+    let shorter = book(3, None, 300, Some("A3:A4"), true);
+    assert_eq!(typed(&shorter, &base), ["B1", "B9"]);
+    assert_eq!(typed(&base, &shorter), ["B1", "B9"]);
+    // Pasted as values, elsewhere now, or narrower, so typed over there. Where
+    // the array formula went away, a formula change says so.
+    for gone in [None, Some("G3:H7"), Some("A3:A7")] {
+        let other = book(2, Some(20), 200, gone, false);
+        for (from, to) in [(&base, &other), (&other, &base), (&shorter, &other), (&other, &shorter)] {
+            assert_eq!(typed(from, to), ["B1", "B3", "B4", "B9"], "{gone:?}");
+        }
+    }
+    let pasted = [book(1, Some(10), 100, None, false), book(2, Some(20), 200, None, false)];
+    assert_eq!(typed(&pasted[0], &pasted[1]), ["B1", "B3", "B4", "E4", "B9"]);
     // Only what the pivot table shows is compared.
     let named = &base.warnings[..];
     assert!(matches!(named, [w] if w.code == "not_compared" && w.message.ends_with(": pivot tables (1)")), "{named:?}");

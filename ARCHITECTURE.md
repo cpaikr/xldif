@@ -252,9 +252,11 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   stores values rounded to what they show. All but the last are said only of a
   workbook with formulas: typed numbers are rounded too.
 - **Who wrote a figure.** A value change counts as computed when the cell on
-  either side holds a formula or is one that Excel fills: in the range of an
-  array formula or a data table, or in a pivot table's `location`, the only
-  thing read of a pivot table. The rest was typed.
+  either side holds a formula or is in the range of an array formula or a data
+  table: where one of those went away, a formula change says so. Nothing says
+  that a pivot table went away. So its figures count as computed only when they
+  are in a pivot table's `location`, the only thing read of one, on each side
+  that has a value there. The rest was typed.
 - **Say what is not read.** Content the model has no place for (charts and
   other drawings, pictures in cells and linked data types, chart sheets,
   pivot tables, slicers, timelines, sparklines, scenarios, embedded
