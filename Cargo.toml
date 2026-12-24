@@ -41,6 +41,8 @@ too_many_lines = "allow"
 cast_possible_truncation = "allow"
 cast_precision_loss = "allow"
 similar_names = "allow"
+# Rust 1.89, which CI uses, reports `a..b + 1` even where a `Range` is needed.
+range_plus_one = "allow"
 
 [profile.release]
 codegen-units = 1

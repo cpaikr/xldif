@@ -73,3 +73,7 @@
   that drive Excel; `--excel` adds the private corpus to both checks (about
   five minutes).
 - Run it after any change to code, the skill, or fixtures.
+- CI runs it with Rust 1.89, the oldest version the workspace supports, whose
+  clippy refuses some code that newer ones accept. With that toolchain
+  installed, `RUSTUP_TOOLCHAIN=1.89.0 cargo clippy --workspace --all-targets
+  --locked -- -D warnings` says beforehand what CI will.

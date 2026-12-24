@@ -1471,7 +1471,7 @@ mod tests {
                     // Those that moved to the rows of the same numbers.
                     let within = |n: &u32| moved(n) && rows().contains(&there(*n).1);
                     prop_assert_eq!(map.moved((lo, hi), (lo, hi)), ends(&within), "in {}..={}", lo, hi);
-                    let mut now: Vec<(u32, u32)> = rows().filter(|n| moved(n)).map(there).collect();
+                    let mut now: Vec<(u32, u32)> = rows().filter(&moved).map(there).collect();
                     now.sort_unstable_by_key(|m| m.1);
                     let apart = |m: &[(u32, u32)]| map.pairs.iter().any(|p| (m[0].1..m[m.len() - 1].1).contains(&p.1));
                     let together = (ordered.is_none() && !now.is_empty() && !apart(&now)).then(|| [now[0], now[now.len() - 1]]);
