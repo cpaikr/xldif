@@ -965,8 +965,7 @@ fn a_long_amount_widens_its_column_in_both_grids() {
     for (b, o) in [(&b, &o), (&o, &b)] {
         let c = compare("a", b, "b", o, CompareOptions::default());
         let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), b, o, &[], true);
-        let columns =
-            "<col width=\"60\"><col span=\"1\" width=\"92\"><col span=\"1\" width=\"100\"><col span=\"1\" width=\"92\">";
+        let columns = "<col width=\"60\"><col span=\"1\" width=\"92\"><col span=\"1\" width=\"100\"><col span=\"1\" width=\"92\">";
         assert_eq!(html.matches(columns).count(), 2);
         assert_eq!(html.matches("<table class=\"grid\" width=\"344\">").count(), 2);
     }

@@ -22,6 +22,8 @@ use crate::model::{Cell, Sheet, Value, Workbook};
 use crate::numfmt::Formats;
 use crate::views::JsonValue;
 
+mod words;
+
 /// Rows with a change, plus this many neighbours, stay visible in
 /// "changes only" view.
 const CONTEXT_ROWS: usize = 2;
@@ -632,13 +634,15 @@ fn cell_row(sheet: &Sheet, row: u32) -> Option<&[Cell]> {
 /// The report's embedded data: every change, by sheet, for the card.
 #[derive(serde::Serialize)]
 struct Data<'a> {
+    /// What properties are called.
+    names: BTreeMap<&'static str, &'static str>,
     sheets: Vec<SheetData<'a>>,
-    objects: &'a [Change],
+    objects: &'a [Cow<'a, Change>],
 }
 
 #[derive(serde::Serialize)]
 struct SheetData<'a> {
-    changes: &'a [Change],
+    changes: &'a [Cow<'a, Change>],
     /// A change's two texts read as one, where they share enough for
     /// that to help: keyed by the change's index for its value or
     /// formula, and by `index.property` for one of its properties.
@@ -725,7 +729,7 @@ fn group_cells(
 /// The report's data for each sheet, in the order its sections come.
 /// `books` are the pair's sheets, where both workbooks have it.
 fn sheet_data<'a>(
-    sheets: &[&'a [Change]],
+    sheets: &[&'a [Cow<'a, Change>]],
     books: &[Option<[&Sheet; 2]>],
     formats: [&Formats; 2],
 ) -> Vec<SheetData<'a>> {
@@ -876,7 +880,7 @@ struct Pair<'a> {
 /// The pairs of texts of every sheet's changes, shortest first. Marking them
 /// shares one budget, so this order decides which it reaches: it is the same
 /// whichever file is the base.
-fn text_pairs<'a>(sheets: &[&'a [Change]]) -> Vec<Pair<'a>> {
+fn text_pairs<'a>(sheets: &[&'a [Cow<'a, Change>]]) -> Vec<Pair<'a>> {
     let mut pairs = Vec::new();
     for (sheet, changes) in sheets.iter().enumerate() {
         for (i, change) in changes.iter().enumerate() {
@@ -912,7 +916,7 @@ const SCRIPT: &str = include_str!("html/report.js");
 /// nor load anything. A test checks them, and prints the new ones after an
 /// edit.
 const STYLE_HASH: &str = "wsnlprri7eOEJb0EIjUg1lt2a2oh6w0gPGLpJhXI+0k=";
-const SCRIPT_HASH: &str = "02oWmXvmg+kaOuoCZ+h76Nme3eFedqE6FLd9L49rr0Q=";
+const SCRIPT_HASH: &str = "PmSlZeqvjedLl/lwt5yPm5OdOG9z6xEzbvzGZCsHpJg=";
 
 /// A plain number change's difference as the report writes it.
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -1177,10 +1181,18 @@ pub fn render_html(
         );
     }
     out.push_str("</div></main><div id=\"tip\" role=\"tooltip\" hidden></div><div id=\"desc\" hidden></div>");
-    let changes: Vec<&[Change]> = order.iter().map(|&i| &cmp.sheets[i].changes[..]).collect();
+    fn in_korean(changes: &[Change]) -> Vec<Cow<'_, Change>> {
+        changes.iter().map(words::reworded).collect()
+    }
+    let changes: Vec<_> = order.iter().map(|&i| in_korean(&cmp.sheets[i].changes)).collect();
+    let changes: Vec<_> = changes.iter().map(Vec::as_slice).collect();
     let pairs =
         order.iter().map(|&i| Some([&base.sheets[places[i].0?], &other.sheets[places[i].1?]])).collect::<Vec<_>>();
-    let data = Data { sheets: sheet_data(&changes, &pairs, [&fb, &fo]), objects: &cmp.objects };
+    let data = Data {
+        names: words::NAMES.iter().copied().collect(),
+        sheets: sheet_data(&changes, &pairs, [&fb, &fo]),
+        objects: &in_korean(&cmp.objects),
+    };
     let _ = write!(out, "<script type=\"application/json\" id=\"data\">{}</script>", json_for_script(&data));
     let _ = write!(out, "<script>{SCRIPT}</script></body></html>");
     out
@@ -1515,6 +1527,8 @@ fn sheet_name(sheet: &SheetComparison) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use dif_core::textdiff::Part;
     use sha2::Digest as _;
 
@@ -1543,8 +1557,12 @@ mod tests {
         }
     }
 
+    fn in_order<const N: usize>(changes: [Change; N]) -> [Cow<'static, Change>; N] {
+        changes.map(Cow::Owned)
+    }
+
     /// The report's data for these sheets' changes, without their workbooks.
-    fn data_of<'a>(sheets: &[&'a [Change]]) -> Vec<SheetData<'a>> {
+    fn data_of<'a>(sheets: &[&'a [Cow<'a, Change>]]) -> Vec<SheetData<'a>> {
         let styles = Styles::default();
         let formats = Formats::new(&styles, false);
         let books: Vec<Option<[&Sheet; 2]>> = vec![None; sheets.len()];
@@ -1553,7 +1571,7 @@ mod tests {
 
     #[test]
     fn a_changed_property_is_marked_under_its_own_key() {
-        let changes = [
+        let changes = in_order([
             change(Kind::Comment, vec![]),
             change(
                 Kind::Comment,
@@ -1562,7 +1580,7 @@ mod tests {
                     Property::new("text", "Agreed to the ledger at year end", "Agreed to the ledger at period end"),
                 ],
             ),
-        ];
+        ]);
         let data = data_of(&[&changes]);
         let marks = &data[0].marks;
         // The script looks a property's marks up as `change.property`.
@@ -1613,12 +1631,13 @@ mod tests {
         let texts =
             [("a loan from a bank", "a loan from the bank"), ("b", "a"), ("a", "b"), ("note", "note 2"), ("aa", "b")];
         let of = |swapped: bool| {
-            texts.map(|(base, other)| {
+            in_order(texts.map(|(base, other)| {
                 let (base, other) = if swapped { (other, base) } else { (base, other) };
                 change(Kind::Comment, vec![Property::new("text", base, other)])
-            })
+            }))
         };
-        let order = |changes: &[Change]| text_pairs(&[changes]).into_iter().map(|pair| pair.key).collect::<Vec<_>>();
+        let order =
+            |changes: &[Cow<'_, Change>]| text_pairs(&[changes]).into_iter().map(|pair| pair.key).collect::<Vec<_>>();
         assert_eq!(order(&of(false)), ["1.0", "2.0", "4.0", "3.0", "0.0"]);
         assert_eq!(order(&of(true)), order(&of(false)));
     }
@@ -1778,8 +1797,7 @@ mod tests {
         ];
         let of_formats = CellFormat::default().properties();
         for name in of_objects.into_iter().chain(of_formats.iter().map(|(name, _)| *name)) {
-            let named = if name.contains('.') { format!(" '{name}': '") } else { format!(" {name}: '") };
-            assert!(SCRIPT.contains(&named), "report.js has no name for {name}");
+            assert!(super::words::NAMES.iter().any(|(named, _)| *named == name), "no name for {name}");
         }
     }
 

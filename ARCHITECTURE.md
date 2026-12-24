@@ -92,7 +92,9 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     [diff_rules.rs](crates/xldif/src/diff_rules.rs): validations, conditional
     formats, and hyperlinks;
   - [html.rs](crates/xldif/src/html.rs): the self-contained side-by-side
-    report, built from a comparison listing and the two workbooks;
+    report, built from a comparison listing and the two workbooks, over
+    [html/words.rs](crates/xldif/src/html/words.rs) (what formats, rules, and
+    tables say, in Korean);
   - [diff.rs](crates/xldif/src/diff.rs): the comparison's result types and
     sheet pairing (by name without regard to case, then by content), over
     [diff/grid.rs](crates/xldif/src/diff/grid.rs) (a sheet's content rows
@@ -207,6 +209,11 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   names the one style and the one script by their hashes, so whatever a browser
   made of a workbook's text could neither run nor load anything. Neither an
   element's own `style` nor an inline handler works in it.
+- **Korean words never hide a difference.** Where two texts that differ would
+  read the same in Korean, the report shows them as the comparison wrote them,
+  and so any text that `words.rs` can't read to its end. Two texts of a
+  workbook that look alike (a space at the end, composed and decomposed Hangul)
+  get a line that says what differs.
 - **Swapped files mirror.** Each sheet pair is aligned in a fixed order,
   whichever file is the base, so the rows, columns, and values reported for
   `A B` are those for `B A` with the sides exchanged. Formula changes have

@@ -216,6 +216,10 @@ changed it because what it read was deleted. A line under two texts that look
 the same says what tells them apart (a space at the end, the form of a line
 break, 완성형 and 조합형).
 
+What a rule, a format, or a table says is put as Excel's Korean dialogs put
+it, a line each for the condition, the format, the messages, and the settings
+(`셀 값 > 0.3`, `서식 굵게, 채우기 배경색 #FFC7CE`, `공백 무시`).
+
 ### Number difference
 Under two plain numbers: 차이, signed, in the later cell's number format (a
 percentage format's difference in percentage points, `%p`), and 증감률, the
