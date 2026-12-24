@@ -671,6 +671,23 @@ impl AxisMap {
         span == (1, self.max)
     }
 
+    /// Where these rows or columns are when nothing happened around the first
+    /// and the last of them, as for most references: both are ordered pairs,
+    /// as far from the pair before and after them as they were.
+    pub fn undisturbed(&self, (lo, hi): Span) -> Option<Span> {
+        if self.is_whole((lo, hi)) {
+            return Some((lo, hi));
+        }
+        let pair = |n: u32| self.pairs.binary_search_by_key(&n, |p| p.0).ok();
+        let (first, last) = (pair(lo)?, pair(hi)?);
+        let edge = self.max.saturating_add(1);
+        let before = first.checked_sub(1).map_or((0, 0), |k| self.pairs[k]);
+        let after = self.pairs.get(last + 1).copied().unwrap_or((edge, edge));
+        let (first, last) = (self.pairs[first], self.pairs[last]);
+        let same = |a: (u32, u32), b: (u32, u32)| b.0 - a.0 == b.1 - a.1;
+        (same(before, first) && same(last, after)).then_some((first.1, last.1))
+    }
+
     /// Where `n` went when its own row or column was paired or moved; `None`
     /// for numbers the alignment only interpolates or deleted.
     pub fn exact(&self, n: u32) -> Option<u32> {

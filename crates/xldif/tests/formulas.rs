@@ -443,6 +443,48 @@ fn a_reference_to_a_row_typed_over_follows_its_place() {
 }
 
 #[test]
+fn a_total_that_leaves_out_a_line_it_had_is_a_change() {
+    // Excel's own adjustment leaves out a line that was moved past the
+    // others, and one inserted where the last one was deleted. The rows alone
+    // would not say that the total no longer has it.
+    const LINES: [[&str; 2]; 6] =
+        [["Rent", "10"], ["Wages", "20"], ["Fuel", "30"], ["Paper", "40"], ["Unrelated", "777"], ["Another", "555"]];
+    let sheet = |lines: &[usize], total: &'static str| -> Vec<Vec<&'static str>> {
+        let lines = lines.iter().map(|&i| LINES[i]);
+        [["Item", "Amount"]].into_iter().chain(lines).chain([["Total", total]]).map(Vec::from).collect()
+    };
+    let listed = |base: &[usize], other: &[usize], total: &'static str| {
+        let (base, other) = (sheet(base, "=SUM(B2:B5)|100"), sheet(other, total));
+        let (base, other): (Vec<&[&str]>, Vec<&[&str]>) =
+            (base.iter().map(Vec::as_slice).collect(), other.iter().map(Vec::as_slice).collect());
+        let c = run(&[("S", &base)], &[("S", &other)]);
+        formulas(&c).iter().map(|f| f.expected.clone().unwrap_or_default()).collect::<Vec<_>>()
+    };
+    let lines = [0, 1, 2, 3];
+    // The first line goes last, the last one first, and one between them last.
+    assert_eq!(listed(&lines, &[1, 2, 3, 0], "=SUM(B2:B4)|90"), [""]);
+    assert_eq!(listed(&lines, &[3, 0, 1, 2], "=SUM(B3:B5)|60"), [""]);
+    assert_eq!(listed(&lines, &[0, 2, 3, 1], "=SUM(B2:B4)|80"), [""]);
+    for order in [[1, 2, 3, 0], [3, 0, 1, 2], [0, 2, 3, 1]] {
+        assert!(listed(&lines, &order, "=SUM(B2:B5)|100").is_empty(), "{order:?}");
+    }
+    // The last line was typed over, also below a line inserted among them.
+    assert!(listed(&lines, &[0, 1, 2, 4], "=SUM(B2:B5)|837").is_empty());
+    assert_eq!(listed(&lines, &[0, 1, 2, 4], "=SUM(B2:B4)|60"), [""]);
+    assert_eq!(listed(&lines, &[0, 5, 1, 2, 4], "=SUM(B2:B5)|615"), ["SUM(B2:B6)"]);
+    // Either of two lines may be the one typed over it, and a line inserted
+    // below the last one was never in the total.
+    assert!(listed(&lines, &[0, 1, 2, 4, 5], "=SUM(B2:B5)|837").is_empty());
+    assert!(listed(&lines, &[0, 1, 2, 4, 5], "=SUM(B2:B6)|1392").is_empty());
+    assert!(listed(&lines, &[0, 1, 2, 3, 5], "=SUM(B2:B5)|100").is_empty());
+    // Every line was replaced: the total covers those there are now, or has
+    // lost its cells.
+    assert!(listed(&[0, 1, 2, 3], &[4, 5], "=SUM(B2:B3)|1332").is_empty());
+    assert_eq!(listed(&[0, 1, 2, 3], &[4, 5], "=SUM(B2:B2)|777"), ["SUM(B2:B3)"]);
+    assert_eq!(listed(&[0, 1, 2, 3], &[4, 5], "=SUM(#REF!)|0"), ["SUM(#REF!)"]);
+}
+
+#[test]
 fn a_range_on_rows_that_moved_together_goes_with_them() {
     // Loans, with a line of its own total, moved above the assets, and one
     // loan was repaid. What reads only those rows reads them there.

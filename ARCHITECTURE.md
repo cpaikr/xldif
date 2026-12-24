@@ -51,7 +51,9 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     it, or in another form that is no change where the other workbook has
     that one. A row typed over aligns as one deleted and one inserted, so a
     reference to it may be as far from the rows around it as it was, and a
-    range whose rows were sorted may be where it was among the others;
+    range whose rows were sorted may be where it was among the others. A
+    range that leaves out a row it had, where it could still cover it, is a
+    change;
   - [styles.rs](crates/xldif/src/styles.rs): cell formats from `styles.xml`,
     resolved into comparable properties with symbolic colors;
   - [numfmt.rs](crates/xldif/src/numfmt.rs): number format codes rendered
@@ -293,10 +295,11 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - [`crates/xldif/tests/formulas.rs`](crates/xldif/tests/formulas.rs) covers
   formulas adjusted by inserted rows and by other sheets' rows, renamed and
   deleted sheets, references lost with a deleted row or sheet, ranges on rows
-  that moved, rewrites with `expected`, formulas replaced by values, unchanged
-  text that reads a different cell after rows moved, references over a row
-  typed over, malformed formulas, folding down and across, external links
-  renumbered or pointed at another file, and defined names.
+  that moved, totals that leave out a line they had, rewrites with `expected`,
+  formulas replaced by values, unchanged text that reads a different cell
+  after rows moved, references over a row typed over, malformed formulas,
+  folding down and across, external links renumbered or pointed at another
+  file, and defined names.
 - [`crates/xldif/tests/objects.rs`](crates/xldif/tests/objects.rs) covers
   formats, layout, and every object kind on `rust_xlsxwriter` output,
   including an inserted row that every object must follow, and, on written

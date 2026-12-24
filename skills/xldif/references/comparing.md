@@ -95,7 +95,10 @@ two serial numbers: date cells are then compared by `date`, and their
 
 `summary.formulasAdjusted` counts formulas whose text differs only because
 Excel adjusted them for inserted, deleted, or moved rows; they are not
-listed and are not changes. One whose reference became `#REF!` is.
+listed and are not changes. Two kinds are listed all the same: one whose
+reference became `#REF!`, and a range that leaves out a line it covered
+before, because the line was moved past the others or another one was typed
+over it.
 
 ## Explain what matters
 
@@ -103,7 +106,7 @@ listed and are not changes. One whose reference became `#REF!` is.
   explain them, then formulas that were rewritten or replaced by typed
   values (`formula` `onlyBase`): those break a model silently.
 - A formula whose text did not change but now reads a different cell, or a
-  total that no longer covers an inserted row, is listed with `expected`;
+  total that does not cover an inserted row, is listed with `expected`;
   explain it as "Excel would have adjusted this to …, but it still reads …".
   The same goes for a validation, a conditional format, or a defined name
   with the same text on both sides.
@@ -122,8 +125,11 @@ listed and are not changes. One whose reference became `#REF!` is.
   workbook no longer links to that file at all.
 - A `moved` row or column is the same line in another place. What changed in
   it is listed as its own `value` and `formula` changes, whose base and other
-  cells then lie on different rows. The move itself changes no content;
-  mention it only when order matters.
+  cells then lie on different rows. A line that moved from one section to
+  another leaves the first total and enters the second, and neither formula
+  is listed when Excel adjusted it: list the totals with `--computed` and say
+  which figures the move changed. Otherwise mention a move only when order
+  matters.
 - Format-only changes are rarely material; when `--formats` was asked for,
   summarize them unless the user wants detail. Column widths that differ by
   a fraction of a character usually come from saving on another PC.
@@ -145,8 +151,8 @@ listed and are not changes. One whose reference became `#REF!` is.
   deletion plus an insertion. Check with `cells` before concluding a row
   was deleted.
 - Swapping BASE and OTHER mirrors the rows, columns, and values reported.
-  Formula changes do not mirror: a row inserted inside a total is a change,
-  the same row deleted is not.
+  Formula changes do not mirror: a total extended to a line added below it
+  is a change, and the same total without that line, deleted, is not.
 - Warnings about stale values mean the stored results may not match the
   formulas; say that figures come from the last save.
 - A `not_compared` warning names content xldif does not read in that

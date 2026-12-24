@@ -8,8 +8,11 @@
 //! rows that moved. Excel adjusts nothing for either. So a reference has more
 //! than one form that is no change ([`Ways::elsewhere`]), and the one the
 //! other workbook has decides ([`Carry::follow`], [`Carry::choose`],
-//! [`Carry::range`]).
+//! [`Carry::range`]). A form that leaves out a row the range had and could
+//! still cover is not one of them, even where it is what Excel's adjustment
+//! makes of it.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use crate::cellref::Range;
@@ -25,14 +28,16 @@ pub struct Ways {
 
 impl Ways {
     /// What an untouched reference to these cells is in the other workbook:
-    /// what Excel's adjustment makes of it, unless only another form of it is
-    /// `there`.
+    /// the form of it that is `there`, or else the likeliest one.
     fn settle(&self, start: &Point, end: Option<&Point>, there: impl Fn(&Target) -> bool) -> Target {
-        let excel = self.to.adjust(start, end).unwrap_or(Target::Gone);
-        if there(&excel) {
-            return excel;
+        let forms: Vec<Target> = self.elsewhere(start, end).collect();
+        if let Some(form) = forms.iter().find(|form| there(form)) {
+            return form.clone();
         }
-        self.elsewhere(start, end).find(there).unwrap_or(excel)
+        // Excel leaves nothing of a reference whose cells were all deleted,
+        // even if others were inserted where they were.
+        let lost = there(&Target::Gone) && self.to.adjust(start, end).is_none();
+        forms.into_iter().next().filter(|_| !lost).unwrap_or(Target::Gone)
     }
 
     /// Every form of an untouched reference to these cells, by where its
@@ -48,7 +53,8 @@ impl Ways {
 }
 
 /// Where the rows (or columns) `lo..=hi` of a reference may be on the other
-/// side when nobody touched it, given the way there and back.
+/// side when nobody touched it, given the way there and back: where Excel's
+/// adjustment puts it, if that is one of them, and then the widest first.
 ///
 /// Each end is where Excel's adjustment puts it, or as far from the nearest
 /// row that has a counterpart as it was: when it has none itself (it was
@@ -58,33 +64,44 @@ impl Ways {
 /// Whichever it is, the range takes in no row from outside it, keeps the rows
 /// that were at its ends, and leaves out nothing that Excel's adjustment
 /// would cover but blank rows.
+///
+/// It also keeps every row it can. Excel's adjustment leaves out a row that
+/// was moved to just past the others, and one inserted where the last one was
+/// deleted. If the range could cover that row, one that doesn't is a change:
+/// a total that misses a line is what a reader looks for.
 fn elsewhere((lo, hi): Span, to: &AxisMap, back: &AxisMap) -> Vec<Span> {
-    let excel = to.adjust((lo, hi));
-    if to.is_whole((lo, hi)) {
-        return excel.into_iter().collect();
+    if let Some(place) = to.undisturbed((lo, hi)) {
+        return vec![place];
     }
+    let excel = to.adjust((lo, hi));
+    let holds = |map: &AxisMap, n: u32| map.holds_any(n..n + 1);
     // The places of the end `n`, `outside` being which of its neighbours is
     // not in the range.
     let ends = |n: u32, excel: Option<u32>, outside: usize| {
         let gone = to.exact(n).is_none();
-        let mut places: Vec<u32> = excel.into_iter().collect();
+        let mut places: Vec<End> = Vec::new();
         for (i, neighbour) in to.neighbours(n).into_iter().enumerate() {
             let Some((was, is)) = neighbour else { continue };
             let Some(at) = (is + n).checked_sub(was) else { continue };
-            let found = match back.exact(at) {
-                // Typed over: the place has the same neighbour there.
-                None => gone && back.neighbours(at)[i] == Some((is, was)),
+            let own = back.exact(at).is_some();
+            let found = if own {
                 // Put in another order: a row of the range is there instead.
-                Some(_) => i == outside,
+                i == outside
+            } else {
+                // Typed over: the place has the same neighbour there.
+                gone && back.neighbours(at)[i] == Some((is, was))
             };
-            if found && !places.contains(&at) {
-                places.push(at);
+            if found && places.iter().all(|p| p.at != at) {
+                places.push(End { at, own, replaced: !own && holds(to, n) && holds(back, at) });
             }
+        }
+        if let Some(at) = excel.filter(|&at| places.iter().all(|p| p.at != at)) {
+            places.push(End { at, own: back.exact(at).is_some(), replaced: false });
         }
         places
     };
     let within = |span: Span, n: Option<u32>| n.is_none_or(|n| (span.0..=span.1).contains(&n));
-    let fits = |&(a, b): &Span| {
+    let fits = |a: u32, b: u32| {
         (if lo == hi { a == b } else { a <= b })
             && [a, b].iter().all(|&n| within((lo, hi), back.exact(n)))
             && back.ordered(a..b + 1).is_none_or(|ends| ends.iter().all(|p| within((lo, hi), Some(p.1))))
@@ -92,9 +109,33 @@ fn elsewhere((lo, hi): Span, to: &AxisMap, back: &AxisMap) -> Vec<Span> {
             && (excel.is_some_and(|e| e.1 == b) || within((a, b), to.exact(hi)))
             && excel.is_none_or(|e| !back.holds_any(e.0..a) && !back.holds_any(b + 1..e.1 + 1))
     };
-    let last = ends(hi, excel.map(|e| e.1), 1);
-    let first = ends(lo, excel.map(|e| e.0), 0);
-    first.iter().flat_map(|&a| last.iter().map(move |&b| (a, b))).filter(fits).collect()
+    let (first, last) = (ends(lo, excel.map(|e| e.0), 0), ends(hi, excel.map(|e| e.1), 1));
+    let pairs = first.iter().flat_map(|a| last.iter().map(move |b| (a, b)));
+    let forms: Vec<(&End, &End)> = pairs.filter(|(a, b)| fits(a.at, b.at)).collect();
+    let keeps_all = |(a, b): (&End, &End)| {
+        let wider = |(c, d): &&(&End, &End)| c.at <= a.at && b.at <= d.at;
+        !forms.iter().filter(wider).any(|(c, d)| a.misses(c) || b.misses(d))
+    };
+    let mut spans: Vec<Span> = forms.iter().filter(|form| keeps_all(**form)).map(|(a, b)| (a.at, b.at)).collect();
+    spans.sort_by_key(|&(a, b)| (Some((a, b)) != excel, Reverse(b - a)));
+    spans
+}
+
+/// Where the first or last row of a range may be on the other side.
+struct End {
+    at: u32,
+    /// Whether that is a row of the range.
+    own: bool,
+    /// Whether it took the place of the row at this end, which was deleted.
+    replaced: bool,
+}
+
+impl End {
+    /// Whether ending here leaves out a row the range had, which a range that
+    /// goes on to `further` still covers.
+    fn misses(&self, further: &Self) -> bool {
+        self.at != further.at && (further.own || further.replaced && !self.replaced)
+    }
 }
 
 /// What carries a base formula or range to the other workbook.
@@ -177,7 +218,7 @@ impl<'a> Carry<'a> {
             _ => None,
         };
         let Target::Cells { start, end } = Target::from(r) else { return None };
-        range(&self.this.settle(&start, end.as_ref(), |target| range(target).is_some_and(&there)))
+        range(&self.this.settle(&start, end.as_ref(), |target| range(target).is_none_or(&there)))
     }
 }
 
@@ -187,7 +228,8 @@ mod tests {
 
     /// Where the lines `span` of `base` may be in `other`. A character is a
     /// line: the same letter is the same line, a capital one moved, a dot is
-    /// blank, and any other letter was deleted or inserted.
+    /// blank, and any other letter was deleted or inserted. The likeliest
+    /// comes first.
     fn places(base: &str, other: &str, span: Span) -> Vec<Span> {
         let at = |lines: &str, c: char| lines.chars().position(|x| x == c).map(|n| n as u32 + 1);
         let alone = |lines: &str, there: &str| -> Vec<u32> {
@@ -202,18 +244,18 @@ mod tests {
             let numbers = |lines: Vec<(char, (u32, u32))>| lines.into_iter().map(|l| l.1).collect();
             AxisMap::new(numbers(pairs), numbers(moves), alone(from, to), alone(to, from), 100)
         };
-        let mut found = elsewhere(span, &axis(base, other), &axis(other, base));
-        found.sort_unstable();
-        found.dedup();
-        found
+        elsewhere(span, &axis(base, other), &axis(other, base))
     }
 
     #[test]
     fn a_range_whose_end_was_typed_over_ends_there_still() {
-        // Below an inserted line, and with one inserted inside it.
-        assert_eq!(places("habcxt", "hnabcyt", (2, 5)), [(3, 5), (3, 6)]);
-        assert_eq!(places("habcxt", "hanbcyt", (2, 5)), [(2, 5), (2, 6)]);
-        assert_eq!(places("hxabct", "hnyabct", (2, 5)), [(2, 6), (3, 6), (4, 6)]);
+        // Below an inserted line, and with one inserted inside it. Without
+        // the line typed over its end it would no longer cover all it did.
+        assert_eq!(places("habcxt", "hnabcyt", (2, 5)), [(3, 6)]);
+        assert_eq!(places("habcxt", "hanbcyt", (2, 5)), [(2, 6)]);
+        // Two lines are there now, and either may be the one typed over it.
+        assert_eq!(places("habcxt", "habcyzt", (2, 5)), [(2, 6), (2, 5)]);
+        assert_eq!(places("hxabct", "hnyabct", (2, 5)), [(2, 6), (3, 6)]);
         // The line after the last one, and the one before the first, are not
         // in the total.
         assert_eq!(places("habct", "habcyt", (2, 4)), [(2, 4)]);
@@ -238,17 +280,19 @@ mod tests {
         // Beside a line that moved.
         assert_eq!(places("hAxbct", "hbcAyt", (3, 3)), [(5, 5)]);
         assert_eq!(places("hAxBcdet", "hcdeAyBt", (2, 4)), [(5, 7)]);
-        assert_eq!(places("hAxcdet", "hcdeAyt", (2, 3)), [(5, 5), (5, 6)]);
+        assert_eq!(places("hAxcdet", "hcdeAyt", (2, 3)), [(5, 6)]);
     }
 
     #[test]
     fn a_range_whose_lines_were_put_in_another_order_covers_them_still() {
         // The line put first or last was in the range.
-        assert_eq!(places("habCt", "hCabt", (2, 4)), [(2, 4), (3, 4)]);
-        assert_eq!(places("hAbct", "hbcAt", (2, 4)), [(2, 3), (2, 4)]);
-        assert_eq!(places("hAbct", "hnbcAt", (2, 4)), [(3, 4), (3, 5)]);
-        // The one after it was deleted.
-        assert_eq!(places("haBcxt", "hacBt", (2, 5)), [(2, 3), (2, 4)]);
+        assert_eq!(places("habCt", "hCabt", (2, 4)), [(2, 4)]);
+        assert_eq!(places("hAbct", "hbcAt", (2, 4)), [(2, 4)]);
+        assert_eq!(places("haBct", "hacBt", (2, 4)), [(2, 4)]);
+        assert_eq!(places("hAbct", "hnbcAt", (2, 4)), [(3, 5)]);
+        // The one after it was deleted, or typed over.
+        assert_eq!(places("haBcxt", "hacBt", (2, 5)), [(2, 4)]);
+        assert_eq!(places("hAbcxt", "hbcAyt", (2, 5)), [(2, 5)]);
         // It was not in the range, or it left.
         assert_eq!(places("habtC", "hCabt", (2, 3)), [(3, 4)]);
         assert_eq!(places("hAbct", "hbctA", (2, 4)), [(2, 3)]);
@@ -258,8 +302,13 @@ mod tests {
     fn a_range_may_lose_a_blank_line_but_no_other() {
         // One was typed into the blank line above the total, and a blank one
         // inserted, or the other way round.
-        assert_eq!(places("hab.t", "habc.t", (2, 4)), [(2, 4), (2, 5)]);
+        assert_eq!(places("hab.t", "habc.t", (2, 4)), [(2, 5), (2, 4)]);
         assert_eq!(places("hab.t", "habcd.t", (2, 4)), [(2, 6)]);
         assert_eq!(places("hab.t", "hacb.t", (2, 4)), [(2, 5)]);
+        // The same above it.
+        assert_eq!(places("h.abt", "hc.abt", (2, 4)), [(3, 5), (2, 5)]);
+        // A blank line beside a deleted one was not typed over it.
+        assert_eq!(places("h.xabt", "h.abt", (3, 5)), [(3, 4), (2, 4)]);
+        assert_eq!(places("habx.t", "hab.t", (2, 4)), [(2, 3), (2, 4)]);
     }
 }

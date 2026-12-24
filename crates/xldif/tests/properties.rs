@@ -134,8 +134,9 @@ fn place(c: &Change, mirrored: bool) -> (&'static str, &'static str, String, Str
     (c.kind.as_str(), status.as_str(), base, other)
 }
 
-/// Every change but the formula ones, which have a direction: a row
-/// inserted inside a total is a change, the same row deleted is not.
+/// Every change but the formula ones, which have a direction: a total
+/// extended to a row added below it is a change, the same total without that
+/// row, deleted, is not.
 fn places(c: &Comparison, mirrored: bool) -> Vec<(&'static str, &'static str, String, String)> {
     let mut all: Vec<_> = c
         .sheets
