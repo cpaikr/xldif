@@ -46,6 +46,25 @@ fn size_bounds_are_enforced() {
     }
 }
 
+/// A pivot table's part is read once, however many sheets name it: read for
+/// each of them, a small file could ask for any amount of work.
+#[test]
+fn a_pivot_table_that_many_sheets_name_is_read_once() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let fields = "<pivotField/>".repeat(1_000);
+    let part = format!(
+        r#"<pivotTableDefinition xmlns="{main}" name="Pivot"><location ref="A3:B7"/><pivotFields>{fields}</pivotFields></pivotTableDefinition>"#
+    );
+    let mut book = RawBook::new().part("xl/pivotTables/pivotTable1.xml", part.as_bytes());
+    for n in 0..50 {
+        book = book.sheet(&format!("S{n}"), "").sheet_rel("pivotTable", "../pivotTables/pivotTable1.xml");
+    }
+    let mut limits = Limits::default();
+    limits.package.max_total_bytes = 20 * part.len() as u64;
+    let book = read_bytes_with(book.build(), &limits).unwrap();
+    assert!(book.sheets.iter().all(|sheet| sheet.pivots.len() == 1));
+}
+
 #[test]
 fn a_workbook_without_sheets_or_with_two_of_one_name_is_refused() {
     let message = |book: RawBook| {

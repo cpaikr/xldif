@@ -263,6 +263,8 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     let mut sheets = Vec::with_capacity(wb.sheets.len());
     // The parts of tables that were read, and the names of the tables.
     let (mut table_parts, mut table_names) = (HashSet::new(), HashSet::new());
+    // The cells of each pivot table that was read, by its part.
+    let mut pivots: HashMap<String, Option<Range>> = HashMap::new();
     for entry in &wb.sheets {
         let rel = rels.get(&entry.rel_id).filter(|r| !r.external);
         let kind = match rel.map(|r| r.kind.as_str()) {
@@ -318,9 +320,14 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                     }
                 }
                 for part in parts(&sheet_rels, "pivotTable") {
-                    if let Some(text) = part_text(pkg, part, "pivot tables", &mut notes)? {
-                        sheet.pivots.extend(pivot_cells(&text, part)?);
-                    }
+                    let cells = match pivots.entry(part.to_owned()) {
+                        hash_map::Entry::Occupied(read) => *read.get(),
+                        hash_map::Entry::Vacant(unread) => {
+                            let text = part_text(pkg, part, "pivot tables", &mut notes)?;
+                            *unread.insert(text.map_or(Ok(None), |text| pivot_cells(&text, part))?)
+                        }
+                    };
+                    sheet.pivots.extend(cells);
                 }
             }
             (Some(_), Some(_)) => notes.kind(NOT_COMPARED, "chart sheets"),
