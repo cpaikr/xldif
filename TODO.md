@@ -121,6 +121,9 @@ verified. See [PLAN.md](PLAN.md#risks-to-watch) for details:
 - a picture in a cell or a linked data type (`<c t="e" vm="1">` with the
   error `#VALUE!`), and the relationship kinds of the data model, query tables,
   data connections, slicer and timeline caches, and Python code;
+- whether Excel joins the two halves of a data bar when their ids differ in
+  letter case (xldif does), and how it writes a line break in the messages of
+  a validation (xldif reads `&#10;` and `_x000a_` as one);
 - `calcPr`'s `iterate` and `fullPrecision`, and `sheetProtection`'s defaults;
 - the `oleObject` and `control` relationship kinds named by the
   `not_compared` warning (`drawing`, `table`, `chartsheet`, `ctrlProp`, and

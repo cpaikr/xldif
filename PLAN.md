@@ -152,13 +152,22 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   removed and added. Of 67 kinds of invented schedules, 55 pair every column
   that way, also with one deleted, and 22 did before. 276 pairs of real
   workbooks and 2,400 random ones compare as before, in the same time.
+- Rules that newer Excel keeps elsewhere, and what a warning says. A drop-down
+  that takes its entries from another sheet, a data bar's border and axis, an
+  icon set of one's own, and a drop-down whose items hold commas are compared
+  like any other rule, in whichever list a version of Excel put them. So is
+  what a protected sheet still allows. `not_compared` names what is there by
+  what it is, and only when it is: 12 of 53 real workbooks have the warning,
+  where 41 had, 29 of them for the empty protection that openpyxl writes. It
+  names more too: data connections and the data model, query tables, scenarios,
+  pictures in cells, and Python. Two settings that decide what a figure is have
+  a warning: iterative calculation, and precision as displayed. Values,
+  formulas, and formats compare as before in 276 pairs of real workbooks and
+  2,400 random ones.
 
 **Next action:** the items of [TODO.md](TODO.md#audit-2026-12-24) in this
-order. 1, 2, 3, and 5 have landed, and 6 is begun.
+order. 1 to 5 have landed, and 6 is begun.
 
-4. The rules newer Excel keeps in the extension list
-   ([Features](TODO.md#features)), and what warnings and errors say: 18, 37,
-   43 to 45, 47, 48.
 6. The report: 27, 41, a bound on what it lists and writes (42), 46, 49, 51,
    its content security policy, runs over 20,000 rows; clean-ups and stale
    documents.
@@ -216,6 +225,9 @@ order. 1, 2, 3, and 5 have landed, and 6 is begun.
 - A date or time in the computer's own format (`[$-F800]`, `[$-F400]`) shows in
   ISO form, because the file doesn't say how Excel shows it. Alternative: as a
   Korean Windows does.
+- Whether a sheet's protection has a password is not said, because the file
+  keeps only a hash that is another one each time. Alternative: say that there
+  is one, or that there is none.
 
 **Waiting for Windows:**
 
