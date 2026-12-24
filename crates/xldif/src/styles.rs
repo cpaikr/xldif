@@ -14,14 +14,16 @@
 //! `applyX` flags are not consulted (unverified against files that rely on
 //! inheriting from the named style).
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
+use dif_core::align::fnv;
 use dif_core::xml::{Element, Event, Parser};
 
 use crate::Error;
-use crate::limits::{Budget, MAX_CODE, MAX_NAME, MAX_WORD, measure, short};
+use crate::limits::{Budget, MAX_CODE, MAX_NAME, MAX_WORD, cut, measure, short};
 
 /// A color as the file names it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -94,10 +96,13 @@ pub struct Font {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Fill {
-    /// `solid`, `gray125`, …; empty for none.
+    /// `solid`, `gray125`, `gradient:linear`, …; empty for none.
     pub pattern: String,
     pub fg: Color,
     pub bg: Color,
+    /// A gradient's angle, or the place it starts from, and its colors by
+    /// where they are; empty for another fill.
+    pub gradient: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -130,6 +135,11 @@ pub struct Alignment {
     pub indent: u32,
     pub rotation: u32,
     pub shrink: bool,
+    /// 0 for the order of the text itself, 1 for left to right, 2 for right to
+    /// left.
+    pub reading_order: u32,
+    /// Whether the last line of a distributed text is spread out too.
+    pub justify_last_line: bool,
 }
 
 /// Everything a person sees of one cell's format, plus its named style.
@@ -154,6 +164,12 @@ impl CellFormat {
         let edge = |e: &Edge| if e.style.is_empty() { "none".to_owned() } else { format!("{} {}", e.style, e.color) };
         let flag = |b: bool| if b { "yes" } else { "no" }.to_owned();
         let text = |s: &str| if s.is_empty() { "none".to_owned() } else { s.to_owned() };
+        let reading_order = match self.alignment.reading_order {
+            0 => "none".to_owned(),
+            1 => "leftToRight".to_owned(),
+            2 => "rightToLeft".to_owned(),
+            n => n.to_string(),
+        };
         let f = &self.font;
         vec![
             ("numberFormat", text(&self.number_format)),
@@ -168,6 +184,7 @@ impl CellFormat {
             ("fill.pattern", text(&self.fill.pattern)),
             ("fill.fg", self.fill.fg.to_string()),
             ("fill.bg", self.fill.bg.to_string()),
+            ("fill.gradient", text(&self.fill.gradient)),
             ("border.left", edge(&self.border.left)),
             ("border.right", edge(&self.border.right)),
             ("border.top", edge(&self.border.top)),
@@ -181,6 +198,8 @@ impl CellFormat {
             ("alignment.indent", self.alignment.indent.to_string()),
             ("alignment.rotation", self.alignment.rotation.to_string()),
             ("alignment.shrink", flag(self.alignment.shrink)),
+            ("alignment.readingOrder", reading_order),
+            ("alignment.justifyLastLine", flag(self.alignment.justify_last_line)),
             ("protection.locked", flag(self.locked)),
             ("protection.hidden", flag(self.hidden)),
             ("style", text(&self.style)),
@@ -406,6 +425,8 @@ fn read_font(p: &mut Parser<'_>, mut font: Font) -> Result<Font, Error> {
 }
 
 fn read_fill(p: &mut Parser<'_>, mut fill: Fill) -> Result<Fill, Error> {
+    let mut stops: Vec<String> = Vec::new();
+    let mut stop = String::new();
     let mut depth = 1;
     while depth > 0 {
         match p.next()? {
@@ -416,9 +437,13 @@ fn read_fill(p: &mut Parser<'_>, mut fill: Fill) -> Result<Fill, Error> {
                     "patternFill" => fill.pattern = text(&e, "patternType", MAX_WORD)?,
                     "fgColor" => fill.fg = color(&e)?,
                     "bgColor" => fill.bg = color(&e)?,
-                    // Gradient fills are rare; they compare by their type only.
-                    "gradientFill" if e.attr("type").is_none() => "gradient:linear".clone_into(&mut fill.pattern),
-                    "gradientFill" => fill.pattern = format!("gradient:{}", text(&e, "type", MAX_WORD)?),
+                    "gradientFill" => {
+                        let kind = text(&e, "type", MAX_WORD)?;
+                        fill.pattern = format!("gradient:{}", if kind.is_empty() { "linear" } else { &kind });
+                        fill.gradient = gradient_place(&e)?;
+                    }
+                    "stop" => stop = measure(&text(&e, "position", MAX_WORD)?),
+                    "color" => stops.push(format!("{stop} {}", color(&e)?)),
                     _ => {}
                 }
             }
@@ -430,7 +455,28 @@ fn read_fill(p: &mut Parser<'_>, mut fill: Fill) -> Result<Fill, Error> {
     if fill.pattern == "none" {
         fill.pattern.clear();
     }
+    if !stops.is_empty() {
+        fill.gradient += &stops.join(", ");
+        // Excel makes two or three stops. A program may write any number, and
+        // each change to a cell that has the fill says them again.
+        if let Cow::Owned(start) = cut(&fill.gradient, MAX_CODE) {
+            fill.gradient = format!("{start} #{:016x}", fnv(&[fill.gradient.as_bytes()]));
+        }
+    }
     Ok(fill)
+}
+
+/// Where a gradient starts or which way it goes, before its stops: `degree 90:
+/// `. Each of these is 0 when it is left out (ECMA-376 Part 1, 18.8.24).
+fn gradient_place(e: &Element) -> Result<String, Error> {
+    let mut place = Vec::new();
+    for name in ["degree", "left", "right", "top", "bottom"] {
+        let at = measure(&text(e, name, MAX_WORD)?);
+        if !matches!(at.as_str(), "" | "0") {
+            place.push(format!("{name} {at}"));
+        }
+    }
+    Ok(if place.is_empty() { String::new() } else { format!("{}: ", place.join(", ")) })
 }
 
 fn read_border(e: &Element, p: &mut Parser<'_>, mut border: Border) -> Result<Border, Error> {
@@ -501,6 +547,8 @@ fn read_alignment(e: &Element, unsaid: Alignment) -> Result<Alignment, Error> {
         indent: number("indent", unsaid.indent),
         rotation: number("textRotation", unsaid.rotation),
         shrink: switch(e, "shrinkToFit", unsaid.shrink),
+        reading_order: number("readingOrder", unsaid.reading_order),
+        justify_last_line: switch(e, "justifyLastLine", unsaid.justify_last_line),
     })
 }
 
@@ -521,7 +569,7 @@ fn unlike(n: bool) -> CellFormat {
             vert_align: word(),
             color: color(),
         },
-        fill: Fill { pattern: word(), fg: color(), bg: color() },
+        fill: Fill { pattern: word(), fg: color(), bg: color(), gradient: word() },
         border: Border {
             left: edge(),
             right: edge(),
@@ -538,6 +586,8 @@ fn unlike(n: bool) -> CellFormat {
             indent: n.into(),
             rotation: n.into(),
             shrink: n,
+            reading_order: n.into(),
+            justify_last_line: n,
         },
         locked: n,
         hidden: n,
@@ -553,7 +603,6 @@ fn unlike(n: bool) -> CellFormat {
 /// have nothing in common, and what both have then is what it sets.
 fn read_dxf(p: &mut Parser<'_>) -> Result<String, Error> {
     let mut formats = [unlike(false), unlike(true)];
-    let mut gradient = None;
     loop {
         let e = match p.next()? {
             Event::Start(e) => e,
@@ -562,10 +611,6 @@ fn read_dxf(p: &mut Parser<'_>) -> Result<String, Error> {
         };
         // Both read the same element, and the parser goes on after it.
         let inside = p.clone();
-        if e.name == "fill" {
-            let fill = inside.clone().describe_rest()?;
-            gradient = fill.starts_with("gradientFill").then_some(fill);
-        }
         for format in &mut formats {
             *p = inside.clone();
             match e.name.as_str() {
@@ -597,9 +642,7 @@ fn read_dxf(p: &mut Parser<'_>) -> Result<String, Error> {
     }
     let [a, b] = formats.map(|format| format.properties());
     let set = a.into_iter().zip(b).filter(|(a, b)| a == b).map(|(set, _)| set);
-    // Cell formats have only a gradient's type.
-    let gradient = gradient.map(|fill| ("fill.gradient", fill));
-    let described = set.chain(gradient).map(|(name, value)| {
+    let described = set.map(|(name, value)| {
         let plain = !value.contains([',', ';', '"']);
         if plain { format!("{name} {value}") } else { format!("{name} {value:?}") }
     });
@@ -842,6 +885,15 @@ mod tests {
         assert_eq!(font("", "<b/>"), "font.name none, font.bold yes");
         // One that sets what a cell has anyway still sets it.
         assert_eq!(dxf(r#"<alignment vertical="bottom"/>"#), "alignment.vertical none");
+        assert_eq!(
+            dxf(r#"<alignment readingOrder="2" justifyLastLine="1"/>"#),
+            "alignment.readingOrder rightToLeft, alignment.justifyLastLine yes"
+        );
+        let stops = r#"<stop position="0"><color auto="1"/></stop><stop position="1"><color rgb="FF00FF00"/></stop>"#;
+        assert_eq!(
+            dxf(&format!(r#"<fill><gradientFill degree="45">{stops}</gradientFill></fill>"#)),
+            r#"fill.pattern gradient:linear, fill.gradient "degree 45: 0 auto, 1 rgb:FF00FF00""#
+        );
     }
 
     /// Two formats, each given by its font, its fill's color, and its
@@ -886,6 +938,53 @@ mod tests {
                 "alignment.vertical: none → top",
             ]
         );
+    }
+
+    #[test]
+    fn a_gradient_is_its_place_and_its_stops() {
+        let fill = |xml: &str| {
+            let xml = format!("<styleSheet><fills><fill>{xml}</fill></fills><cellXfs><xf/></cellXfs></styleSheet>");
+            parse(&xml, 100_000).unwrap().format(0).fill
+        };
+        let stops = |second: &str| {
+            format!(r#"<stop position="0"><color rgb="FFFFFFFF"/></stop><stop position="1"><color {second}/></stop>"#)
+        };
+        let blue = stops(r#"theme="4""#);
+        let linear = fill(&format!(r#"<gradientFill degree="90">{blue}</gradientFill>"#));
+        assert_eq!(linear.pattern, "gradient:linear");
+        assert_eq!(linear.gradient, "degree 90: 0 rgb:FFFFFFFF, 1 theme:4");
+        // The same, with what it has anyway written out.
+        let same = format!(r#"<gradientFill type="linear" degree="90.0" left="0" top="0">{blue}</gradientFill>"#);
+        assert_eq!(fill(&same), linear);
+        let path = r#"<gradientFill type="path" left="0.5" right="0.5" top="0.5" bottom="0.5">"#;
+        let path = fill(&format!("{path}{}</gradientFill>", stops(r#"indexed="9""#)));
+        assert_eq!(path.pattern, "gradient:path");
+        assert_eq!(path.gradient, "left 0.5, right 0.5, top 0.5, bottom 0.5: 0 rgb:FFFFFFFF, 1 indexed:9");
+        assert_eq!(fill(&format!("<gradientFill>{blue}</gradientFill>")).gradient, "0 rgb:FFFFFFFF, 1 theme:4");
+
+        // One with any number of stops is cut, and still differs from another.
+        let many = |last: &str| fill(&format!("<gradientFill>{}{last}</gradientFill>", blue.repeat(10_000))).gradient;
+        let (one, other) = (many(""), many(&blue));
+        assert!(one.chars().count() < 1_100 && one != other, "{one}");
+        assert_ne!(many(&stops(r#"theme="5""#)), other);
+    }
+
+    #[test]
+    fn the_way_a_text_runs_is_part_of_a_format() {
+        let aligned = |alignment: &str| [r#"<sz val="9"/>"#, r#"theme="1""#, alignment].map(str::to_owned);
+        let changes = |base: &str, other: &str| {
+            let [base, other] = [aligned(base), aligned(other)];
+            compared(base.each_ref().map(String::as_str), other.each_ref().map(String::as_str))
+        };
+        let plain = r#"<alignment readingOrder="0" justifyLastLine="0"/>"#;
+        assert_eq!(changes("", plain), [""; 0]);
+        let turned = r#"<alignment readingOrder="2" justifyLastLine="1"/>"#;
+        assert_eq!(
+            changes(plain, turned),
+            ["alignment.readingOrder: none → rightToLeft", "alignment.justifyLastLine: no → yes"]
+        );
+        let left_to_right = r#"<alignment readingOrder="1"/>"#;
+        assert_eq!(changes("", left_to_right), ["alignment.readingOrder: none → leftToRight"]);
     }
 
     #[test]

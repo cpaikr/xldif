@@ -459,8 +459,9 @@ fn change_text(c: &Change) -> String {
     }
     let none = || "(none)".to_owned();
     if c.kind == diff::Kind::Formula {
-        let shown =
-            |l: Option<&Location>| l.and_then(|l| l.formula.as_deref()).map_or_else(none, |f| format!("={}", escape(f)));
+        let shown = |l: Option<&Location>| {
+            l.and_then(|l| l.formula.as_deref()).map_or_else(none, |f| format!("={}", escape(f)))
+        };
         let _ = write!(line, "\t{} → {}", shown(c.base.as_ref()), shown(c.other.as_ref()));
         if let Some(e) = &c.expected {
             let _ = write!(line, " (expected ={})", escape(e));

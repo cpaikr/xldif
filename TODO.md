@@ -30,9 +30,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: wrong or missing results
 
-17. **With `--formats`**, a change to a gradient fill's colours, the reading
-    order, or last-line justification (`justifyLastLine`) reports nothing,
-    and no document says so.
 18. **`-o DIR`** on a folder says it exists and to pass `--force`; with
     `--force` it says it is a folder. Check for a folder first.
 36. **Formatting of part of a cell's text** changes without a word. Report it

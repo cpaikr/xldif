@@ -35,7 +35,8 @@
   // What changed of a rule. Properties of a format keep their names.
   var PROP = {
     ranges: '적용 범위', rule: '규칙', priority: '우선순위',
-    resolved: '해결됨', arrayRange: '배열 수식 범위'
+    resolved: '해결됨', arrayRange: '배열 수식 범위', 'fill.gradient': '그라데이션',
+    'alignment.readingOrder': '텍스트 방향', 'alignment.justifyLastLine': '마지막 줄 균등 분할'
   };
   function propOf(p) { return PROP[p.name] || p.name; }
   var STATUS = { changed: '변경', onlyBase: '삭제', onlyOther: '추가', moved: '이동', same: '같음' };

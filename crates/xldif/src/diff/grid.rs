@@ -412,7 +412,9 @@ mod tests {
         assert_eq!(numeric_text("50%"), Some(0.5));
         assert_eq!(numeric_text("+1,234.50"), Some(1234.5));
         assert_eq!(numeric_text("-.5"), Some(-0.5));
-        for not in ["", "-", ".", "1-2", "abc", "12원", "1.2.3", "4,5", "4,5,6", "1,2345", "1234,567", ",123", "1.", "0.1,234"] {
+        for not in
+            ["", "-", ".", "1-2", "abc", "12원", "1.2.3", "4,5", "4,5,6", "1,2345", "1234,567", ",123", "1.", "0.1,234"]
+        {
             assert_eq!(numeric_text(not), None, "{not}");
         }
         // A note's number is no amount, and no heading either.

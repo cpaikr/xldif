@@ -1453,10 +1453,7 @@ fn resolving_a_thread_changes_its_comment() {
     };
     let open = book(&[("", "why?"), ("", "a timing difference")]);
     let resolved = book(&[(r#" done="1""#, "why?"), ("", "a timing difference")]);
-    assert_eq!(
-        both_ways(&open, &resolved),
-        [["comment Changed resolved no→yes"], ["comment Changed resolved yes→no"]]
-    );
+    assert_eq!(both_ways(&open, &resolved), [["comment Changed resolved no→yes"], ["comment Changed resolved yes→no"]]);
     let said = book(&[(r#" done="0""#, "why?"), (r#" done="false""#, "a timing difference")]);
     assert_eq!(objects(&open, &said), [""; 0]);
 }
