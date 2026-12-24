@@ -217,6 +217,19 @@ fn lost_alike(token: Token) -> Token {
     }
 }
 
+/// What a base formula should be in the other workbook, given as compared, as
+/// written for the cell `at`. A lost reference is written as the base has it,
+/// if that had lost it, or else as the other workbook does.
+fn expected(should: &[Token], at: (u32, u32), [was, now]: [&str; 2]) -> Vec<Token> {
+    let [was, now] = [was, now].map(formula::tokenize);
+    let lost = |token: &&Token| matches!(token, Token::Ref(r) if r.is_lost());
+    let written = |(i, token): (usize, Token)| {
+        let there = [&was, &now].map(|tokens| tokens.get(i).filter(lost));
+        Some(&token).filter(lost).and(there[BASE].or(there[OTHER])).cloned().unwrap_or(token)
+    };
+    read_at(should, HERE, at).into_iter().enumerate().map(written).collect()
+}
+
 /// A reference written for one cell as it reads for another.
 fn moved(token: &Token, from: (u32, u32), to: (u32, u32)) -> Token {
     read_at(std::slice::from_ref(token), from, to).remove(0)
@@ -316,7 +329,7 @@ pub fn filled(
     let reader = Reader { carry, at: written_for(&[on]), rows, cols };
     let should = reader.read(base, &|form| references.contains(form));
     let same = formula::same(&should, &now) && !formula::loses(&formula::tokenize(base), &now);
-    (same, read_at(&should, HERE, written_for(&[on_now])))
+    (same, expected(&should, written_for(&[on_now]), [base, other]))
 }
 
 /// How a reference reads wherever it is, given as for the cell [`HERE`].
@@ -582,7 +595,7 @@ impl<'a> Rules<'a> {
 
     /// The change of what a rule says. It should say what the base rule does
     /// on the cells that are left, where the formulas are not as they were.
-    fn says_now(&self, was: &Shown<'_>, now: &Shown<'_>, lost: bool) -> Change {
+    fn says_now(&self, was: &Shown<'_>, now: &Shown<'_>) -> Change {
         let (mut text, mut text_now) = (String::new(), String::new());
         for (piece, piece_now) in was.rule.rule.0.iter().zip(&now.rule.rule.0) {
             let (piece, piece_now) = apart(piece, piece_now, MAX_SHOWN);
@@ -593,13 +606,14 @@ impl<'a> Rules<'a> {
         let text_now = with_formulas(text_now, now.formulas.iter().cloned());
         let mut c = self.change(was, now, vec![Property::new("rule", text, text_now)]);
         let reader = self.reader(&was.rule.ranges);
-        let read = |f: &String| read_at(&reader.read(f, &|form| self.known(form)), HERE, written_for(&now.ranges));
-        let should: Vec<Vec<Token>> = was.rule.formulas.iter().map(read).collect();
+        let should = was.rule.formulas.iter().zip(0..).map(|(f, i)| {
+            let there = now.formulas.get(i).map_or("", String::as_str);
+            expected(&reader.read(f, &|form| self.known(form)), written_for(&now.ranges), [f, there])
+        });
+        let should: Vec<Vec<Token>> = should.collect();
         let as_it_was = |(should, was): (&Vec<Token>, &String)| formula::same(should, &formula::tokenize(was));
         if !should.iter().zip(&was.formulas).all(as_it_was) {
-            let written = |f: &Vec<Token>| self.carry.naming.written(f);
-            let should = if lost { now.formulas.clone() } else { should.iter().map(written).collect() };
-            c.expected = Some(rule_text(&was.rule.rule, should.into_iter()));
+            c.expected = Some(rule_text(&was.rule.rule, should.iter().map(|f| self.carry.naming.written(f))));
         }
         c
     }
@@ -650,7 +664,7 @@ impl<'a> Rules<'a> {
             }
             let lost_by_all = lost.len() == 1 && lost.values().all(|rules| rules.len() == l.rules.len());
             if !same_text || lost_by_all {
-                let mut c = self.says_now(&was, &now, lost_by_all);
+                let mut c = self.says_now(&was, &now);
                 c.properties.splice(0..0, properties);
                 out.push(c);
                 continue;
@@ -662,7 +676,7 @@ impl<'a> Rules<'a> {
                 let part = Group { rules, says: l.says };
                 let was = Shown::new(part.first(), part.ranges());
                 let now = Shown::new(now.rule, now_at(&was.ranges).unwrap_or_else(|| now.ranges.clone()));
-                out.push(self.says_now(&was, &now, true));
+                out.push(self.says_now(&was, &now));
             }
         }
         let [mut in_base, mut in_other] = [vec![false; left.len()], vec![false; right.len()]];

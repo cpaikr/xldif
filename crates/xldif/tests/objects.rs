@@ -1220,6 +1220,17 @@ fn a_rule_that_lost_a_reference_is_a_change() {
         assert!(found[0][0].as_ref().unwrap().ends_with("; formula=B2>$C$9"), "{found:?}");
         assert!(found[0][1].as_ref().unwrap().ends_with("; formula=B2>#REF!"), "{found:?}");
         assert_eq!(found[0][1], found[0][2]);
+        // The rule was changed too, or repaired since.
+        let ends = |other: &str, base: &str| {
+            let lost = ruled(kind, &shorter, &[("B2:B4", "B2&gt;#REF!")], LISTS);
+            let base = if base.is_empty() { lost } else { ruled(kind, &LINES, &[("B2:B4", base)], LISTS) };
+            let found = changes(&base, &ruled(kind, &shorter, &[("B2:B4", other)], LISTS));
+            assert_eq!(found.len(), 1);
+            found[0][2].as_ref().map(|text| text.rsplit_once("; formula=").unwrap().1.to_owned())
+        };
+        assert_eq!(ends("B2&gt;#REF!+1", "B2&gt;$C$9").as_deref(), Some("B2>#REF!"));
+        assert_eq!(ends("B2&gt;$C$8", "B2&gt;$C$9").as_deref(), Some("B2>#REF!"));
+        assert_eq!(ends("B2&gt;$C$8", ""), None);
         // Its sheet was deleted. Two rules that read two places of it say the
         // same now, and each is listed with what it said.
         let rules = [("B2:B4", "B2&gt;Lists!$A$2"), ("B6:B9", "B6&gt;Lists!$A$3")];
@@ -2173,6 +2184,24 @@ fn a_columns_formula_that_reads_something_else_is_listed() {
     let said = "columns: Amount = B2*$B$8 → Amount = B2*#REF! (expected Amount = B2*#REF!)";
     assert_eq!(table_changes(&base, &lost), [format!("changed A1:C5→A1:C5 {said}")]);
     assert_eq!(table_changes(&lost, &base), ["changed A1:C5→A1:C5 columns: Amount = B2*#REF! → Amount = B2*$B$8"]);
+    // It is still there, a row further down.
+    let lines: Vec<&str> = ["note"].into_iter().chain(TABLE_LINES).collect();
+    let part = table_part("Sales", "A2:C6", &["Item", "Qty", "Amount|=B3*#REF!"], "", STRIPED);
+    let said = "columns: Amount = B2*$B$8 → Amount = B3*#REF! (expected Amount = B3*$B$9)";
+    assert_eq!(table_changes(&base, &tabled(&lines, &[part], "")), [format!("changed A1:C5→A2:C6 {said}")]);
+    // Another sheet's first row had it, and that sheet is still named.
+    let on_sheet = |rates: &str, formula: &str| {
+        let book = xldif_fixtures::raw::RawBook::new().sheet("Data", &labelled(&TABLE_LINES));
+        let part = table("Sales", formula);
+        let book = book.sheet_rel("table", "../tables/table1.xml").part("xl/tables/table1.xml", part.as_bytes());
+        read_bytes(book.sheet("Rates", &labelled(&rates.split(' ').collect::<Vec<_>>())).build()).unwrap()
+    };
+    let base = on_sheet("low mid high top", "B2*Rates!$B$1");
+    let lost = on_sheet("mid high top", "B2*Rates!#REF!");
+    let said = "columns: Amount = B2*Rates!$B$1 → Amount = B2*Rates!#REF! (expected Amount = B2*Rates!#REF!)";
+    assert_eq!(table_changes(&base, &lost), [format!("changed A1:C5→A1:C5 {said}")]);
+    let said = "columns: Amount = B2*Rates!#REF! → Amount = B2*Rates!$B$1";
+    assert_eq!(table_changes(&lost, &base), [format!("changed A1:C5→A1:C5 {said}")]);
 }
 
 #[test]
