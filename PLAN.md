@@ -104,22 +104,36 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   sound workbook gains too: 120,000 formulas over sheets with Korean names
   take 1.3 s instead of 2.4 s. Real workbooks compare as before, except that
   sheets pair whatever the case of their names.
+- Moved rows and columns, and the references to them. A line that moved is
+  reported as moved whatever changed in it, with each figure that changed. A
+  range follows its rows when they moved together, and a reference to a line
+  typed over is judged by its place. A formula or name that lost what it read,
+  and a total that leaves out a line it had, are listed. One edit filled over a
+  table is one change. On 276 pairs of real workbooks, 8 lines that read as
+  removed and added are moved lines, 54 formula changes are 18, 156 rules on
+  lines typed over are no longer listed, and 24 removed links that nothing
+  mentioned are. Of 600 random pairs with moved rows 4 differ from what was
+  done, 86 before. A ledger of 100,000 rows with its blocks reordered takes
+  2.2 s instead of 3.6 s and leaves no row unpaired, where 33,195 on each side
+  were.
 
 **Next action:** the items of [TODO.md](TODO.md#audit-2026-12-24) in this
-order.
+order. The first has landed.
 
-1. Moved rows and columns, and references lost to a deletion: 21, 28 to 31.
 2. Rules and objects on the cells both workbooks have: 6 (its rules), 7, 22,
-   29, 32 to 35.
-3. What a cell and a format say: 3, 5, 6 (its formats), 8, 9, 17, 18, 36 to
-   38.
+   29, 30, 32 to 35.
+3. What a cell and a format say: 3, 5, 6 (its formats), 8, 9, 17, 36, 38, 54,
+   55.
 4. The rules newer Excel keeps in the extension list
-   ([Features](TODO.md#features)).
-5. The shared CLI crate, with 39, the release workflow, and licence notices.
-6. The report: 27, 41, a bound on what it lists and writes (42), its content
-   security policy, runs over 20,000 rows; clean-ups and stale documents.
+   ([Features](TODO.md#features)), and what warnings and errors say: 18, 37,
+   43 to 45, 47, 48.
+5. The shared CLI crate, with 39 and 53, the release workflow, and licence
+   notices.
+6. The report: 27, 41, a bound on what it lists and writes (42), 46, 49, 51,
+   its content security policy, runs over 20,000 rows; clean-ups and stale
+   documents.
 7. Weak tests, by a sample of mutations (`cargo-mutants`).
-8. Tables, and row labels from dates ([Features](TODO.md#features)).
+8. Tables, and row labels from dates ([Features](TODO.md#features)); 50.
 
 **Assumed for the owner** (tell the next run to change any of these):
 
@@ -136,6 +150,13 @@ order.
 - Rules that list millions of ranges between them (2,000 rules of 2,000
   ranges each) are refused. Alternative: a higher bound, and more memory for
   a damaged file.
+- A formula or a name that lost a reference to a deleted row, column, or
+  sheet is listed as a change, though nobody typed it. Alternative: count it
+  as adjusted, as before, and list only the deleted row.
+- A total that leaves out a line it had, and could still cover, is listed,
+  though Excel's own adjustment makes it so when that line was moved past the
+  others or deleted with another inserted in its place. Alternative: count it
+  as adjusted, and list only the row.
 
 **Waiting for Windows:**
 
@@ -146,9 +167,30 @@ order.
   ranges (xldif takes the top left of the box around them);
 - what becomes of a rule that reads the row above when the first row it
   covers is deleted, and of `B1<>B1048576` on a whole column;
-- the text Excel shows for the weekday codes `aaa` and `aaaa`.
+- the text Excel shows for the weekday codes `aaa` and `aaaa`;
+- what Insert Cut Cells does to a range: that it gets shorter when only its
+  first or last row is moved away (reported for
+  [cut and paste](https://techcommunity.microsoft.com/discussions/excelgeneral/in-excel-cut-and-paste-may-change-the-cell-range-set-in-a-formula/4465923)),
+  that it follows its rows when all of them are moved, even without a blank
+  row at its edge, and that it gets longer when rows are inserted between them
+  where they went;
+- that a reference to a deleted sheet reads `#REF!B2`.
 
-**For the owner to look at:** nothing yet.
+**For the owner to look at:** Excel for Mac is installed on this Mac, and
+some of these questions need Excel but not Windows: what a range does under
+Insert Cut Cells, which cell a rule with several ranges is written for, what
+becomes of a rule that reads the row above, and what `aaa` and `aaaa` show. A
+few minutes by hand would settle them. The run does not open or drive programs
+on the owner's screen.
+
+**When pptdif and docdif take dif-core** (both still have a copy of `align`):
+
+- `Alignment::moves` holds items whose content changed too. pptdif reports a
+  moved paragraph without comparing it (`Status::Moved` in its `diff.rs`), so
+  an edit in one would go unreported: compare every moved pair first.
+- An item whose label or content occurs once on each side pairs with that one
+  or with none, no longer with what took its place.
+- Large inputs in another order reach `alignment_fallback` less often.
 
 **Checking on this Mac:** `check.py` runs Python with `-I`, which hides
 packages in the user folder. Use a virtual environment, and make it again after
@@ -396,10 +438,10 @@ There is one `kind` vocabulary, shared by `--kind` and the output: `value`,
   table they named the wrong thing, so they were removed. `labels` was
   always optional, so readers already handled its absence and the contract
   version stays 1. Row text still keys alignment; it is never reported.
-- **Folding:** a rectangular block of cells that share the same property
-  change becomes a single change with a range. This applies to formats and
-  to formulas adjusted by structure, so restyling a 50k-cell table is one
-  entry.
+- **Folding:** a rectangular block of cells that share the same change
+  becomes a single change with a range. This applies to formats and to
+  formulas, so restyling a 50k-cell table is one entry, and so is an edit
+  filled over 12 months and 3 lines.
 - **Limits:** `--limit` (default 100) caps the listed changes and is
   shared across sheets and kinds (see the decision above), so a first
   listing samples every sheet and the workbook objects, the most material
@@ -465,17 +507,31 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
      tolerance sized for amounts would all be one token. Two numbers on
      either side of an edge differ as tokens; their row then pairs on the
      rest of its content.
-5. **Moves.** Unpaired items with the same key and the same tokens, unique
-   on each side, are moves (`rowMoves`, `colMoves`). A row with a label
-   and nothing else (a heading) can move too; one with neither cannot.
+5. **Moves.** An unpaired item may have moved, whatever changed in it
+   (`rowMoves`, `colMoves`). In turn:
+   - its label, or its whole content, occurs once in each whole sheet. Such an
+     item pairs with that counterpart or with none, so what took its place is
+     not mistaken for it;
+   - its content is equal to that of one unpaired item on the other side;
+   - the two are each other's first choice by the values they share, and share
+     at least half;
+   - it is as far from a moved item on both sides, and similar enough to pair:
+     it moved along.
+
+   A row with a label and nothing else (a heading) can move too; one with
+   neither cannot. Of several longest runs in order, one that most often keeps
+   its distance stays, so what lies between two rows that swap places has not
+   moved. The price is a line replaced by another of the same name elsewhere,
+   which reads as one that moved and changed (2026-12-24).
 6. **Determinism and symmetry.** Hashes are fixed (FNV-1a) and every tie
    breaks by index, never by hash order. Ties broken by index would depend
    on which file is the base, so each sheet pair is aligned in a fixed
    order (by a hash of the two sheets' content) and the result turned round
    when that is not the order given: swapping the files mirrors the rows,
    columns, and values reported. Formula changes have a direction and do
-   not mirror: a row inserted inside a total is a change, the same row
-   deleted is not. Property tests over random workbooks hold both this and
+   not mirror: a total extended to a line added below it is a change, and
+   the same total without that line, deleted, is not. Property tests over
+   random workbooks hold both this and
    "a workbook against itself shows nothing, in JSON and in the report"
    (`crates/xldif/tests/properties.rs`); `scripts/check.py` counts the same
    on the private corpus.
@@ -521,32 +577,35 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
     into other-side coordinates, then compare token streams with the other
     formula.
   - When the base formula's text differs from the other formula's but the
-    rewritten one matches, Excel adjusted it for an insertion or deletion.
-    That is not reported by default. It is folded into a
-    `formula`/`adjusted` change that `--kind formula` with `--all` shows.
+    rewritten one matches, Excel adjusted it for an insertion, a deletion, or
+    a move. It is counted in `summary.formulasAdjusted` and not listed.
   - A real rewrite reports the base and other formulas plus `expected`.
-  - As built in M2, adjusted formulas are counted in
-    `summary.formulasAdjusted` and never listed. A deleted range corner
-    moves inward to the nearest surviving row, as Excel shrinks a range; a
-    deleted single reference becomes `#REF!`. References to other sheets
-    follow those sheets' alignments, and a renamed sheet is renamed
-    wherever a formula names it: before cells, a sheet-scoped name
-    (`Calc!Rate`), or `#REF!`, and at either end of a 3-D span. Row
+  - A deleted range corner moves inward to the nearest surviving row, as Excel
+    shrinks a range, and a range whose rows moved together goes with them.
+    References to other sheets follow those sheets' alignments, and a renamed
+    sheet is renamed wherever a formula names it: before cells, a sheet-scoped
+    name (`Calc!Rate`), or `#REF!`, and at either end of a 3-D span. Row
     alignment reads formulas the same way. A formula that still names the
     old sheet is a change: Excel would have renamed it.
+  - A single reference to a deleted row, column, or sheet becomes `#REF!`.
+    Nobody typed that, but the formula is broken, so it is listed, with
+    `expected` equal to the text the other workbook has (2026-12-24).
   - Array formulas compare by their anchor text; the spill range itself is
     not compared yet, and dynamic-array metadata is not read.
-  - Unchanged text is a change when Excel would have widened one of its
-    ranges over inserted rows or columns (a total no longer covering a new
-    line), when a cell it referred to still exists under another address,
-    or when its address now holds a cell that came from another row or
-    column (a deleted row's place taken by the row below). A range is
-    judged by its ends, and an end that stays inside the range does not
-    count: rows reordered within a total leave it unchanged. Otherwise the
-    unchanged text wins: a row edited in place can align as deleted plus
-    inserted, and the formula was not touched.
-  - `#REF!` (and `Sheet!#REF!`) from a deleted reference is an adjustment.
-    3-D references (`Jan:Dec!B5`), external ones (`[1]Prices!A1`), and those
+  - The alignment can't tell everything: a row typed over in place looks
+    deleted with another one inserted, and rows sorted within a total look
+    moved, while Excel adjusts nothing for either. So a reference has a few
+    forms that are no change, and the one the other workbook has decides. Each
+    end is where Excel's adjustment puts it, or as far as it was from the
+    nearest rows that have a counterpart, or on another row of the same range.
+    Text left as written is one case of this.
+  - A range takes in no row from outside it, and leaves out no row it had and
+    could still cover. So these are changes: a total that does not cover a
+    line inserted among its own, one that lost its first or last line when
+    that line was moved past the others or another was typed over it, and
+    unchanged text whose cell still exists under another address or now holds
+    one that came from elsewhere.
+  - 3-D references (`Jan:Dec!B5`), external ones (`[1]Prices!A1`), and those
     to a deleted sheet (`#REF!A1`) shift in shared formulas but never follow
     this workbook's alignment.
   - An external reference is compared by the file its number names, not by

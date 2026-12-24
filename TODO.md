@@ -103,6 +103,44 @@ Numbers are never reused; a missing one has landed.
 38. **More codes of the kind of 8:** under `[$-412]`, `ddd`, `dddd`, `mmmm`,
     and `AM/PM` show English; `[$-F800]` shows an English long date; `e` for
     the year shows the letter.
+43. **A drop-down whose items hold commas** compares by a flattened copy. Excel
+    keeps the list as typed in `<mc:Choice><x12ac:list>` and a copy without
+    its quotes in `<mc:Fallback><formula1>`, which is what xldif reads, so
+    `"1,000",2` against `1,"000,2"` is no change. (The element is from
+    [MS-XLSX] 2.4.66, not seen in a saved file.)
+44. **Warnings for nothing.** `not_compared` names an empty
+    `<workbookProtection/>`, which openpyxl writes into every workbook: in 29
+    of 53 real workbooks it is the only thing named. It names
+    `<sheetProtection sheet="0"/>` too. `full_calc_on_load` and
+    `manual_calculation` warn about a workbook without a formula (8 of 53).
+45. **Sheet protection** is named by `not_compared` and could be compared.
+47. **Calculation settings that decide what a figure is** say nothing:
+    iterative calculation (`calcPr iterate="1"`: circular references are
+    calculated, and Excel no longer reports them) and precision as displayed
+    (`fullPrecision="0"`: stored values are rounded to what the format shows).
+48. **A picture placed in a cell, or a linked data type,** can be swapped
+    without a word, and `not_compared` does not name it. (Such a cell is
+    `<c t="e" vm="1"><v>#VALUE!</v>` with its content in `xl/richData`: from
+    memory, not seen in a saved file.)
+50. **A refreshed pivot table's figures count as typed** (`valueInput`, 입력값
+    in the report), since its cells are plain values. Decided: a value change
+    inside a pivot table's `location` is computed, as one inside an array
+    formula's range is.
+53. **A missing argument is not named.** `xldif compare a.xlsx` answers "the
+    following required arguments were not provided:" and stops there, since
+    `main.rs` keeps the first line of clap's text. pptdif and docdif do the
+    same, so it goes with the shared CLI crate below.
+54. **Columns under plain numbers.** Month headings that are the numbers 1 to
+    12 name no column, so when a column is inserted and every figure in them
+    changed, all twelve read as removed and added.
+55. **An amount passes for a year.** A number from 1900 to 2100 among the top
+    ten rows becomes part of its column's heading (`grid.rs::header_text`), so
+    a column under `1월` whose first amount went from 1,950 to 1,963 no longer
+    has the heading it had. With a column inserted and every figure changed,
+    all twelve months read as removed and added; with amounts from 11,950 on
+    they pair. Decided for 54 and 55: a number is a heading only in a row whose
+    numbers are all whole and step by at most one from cell to cell (years, or
+    1 to 12), or alone in its row with nothing above it in its column.
 
 ### Reproduced: time and memory
 
@@ -124,6 +162,15 @@ Numbers are never reused; a missing one has landed.
     and takes 1.4 GB. Decided: as with adjusted formulas, texts are whole
     while there is room and then their start, and past a number of changes
     the list says how many it leaves out. The counts stay whole.
+46. **The card strikes out what did not change.** With a memo changed on an
+    amount, `표시` shows the amount struck out and then the same amount in
+    bold. And an amount of ten digits or more is cut in the grids, because
+    every column has one width.
+49. **Two texts that read alike.** One that differs only in a trailing space, a
+    no-break space, the form of a line break, or composed against decomposed
+    Hangul shows in the card as the same word twice, struck out and bold.
+51. **Cells inserted within rows** ("shift cells down") read as a value change
+    on every row below, and comparing.md does not say how to recognize that.
 
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.
