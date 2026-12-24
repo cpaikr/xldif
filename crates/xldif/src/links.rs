@@ -20,7 +20,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 
 use crate::diff::{Change, Kind, Location, Property, Status};
-use crate::formula::{Reference, Token, render};
+use crate::formula::{Reference, Target, Token, render};
 use crate::limits::{MAX_NAME, MAX_SHOWN, Room, apart, cut};
 
 /// The most bytes of adjusted formulas one comparison writes.
@@ -234,18 +234,24 @@ fn replace_names(
     new_table: impl Fn(&str) -> Option<String>,
 ) -> Cow<'_, [Token]> {
     let mut out = Cow::Borrowed(tokens);
+    // A table's name with its columns (`Sales[Amount]`) or alone. Before a
+    // bracket it would be a function's.
+    let table = |i: usize, text: &str| {
+        let (name, columns) = text.split_at(text.find('[').unwrap_or(text.len()));
+        let called = matches!(tokens.get(i + 1), Some(Token::Text(next)) if next == "(");
+        new_table(name).filter(|_| !called).map(|new| format!("{new}{columns}"))
+    };
     for (i, token) in tokens.iter().enumerate() {
         let new = match token {
+            // `[0]` is the workbook itself.
+            Token::Ref(Reference { sheet: Some(own), target: Target::Name(text) }) if own == "[0]" => {
+                let named = |name| Reference { sheet: Some(own.clone()), target: Target::Name(name) };
+                table(i, text).map(|name| Token::Ref(named(name)))
+            }
             Token::Ref(Reference { sheet: Some(old), target }) => new_sheet(old)
                 .filter(|new| new != old)
                 .map(|sheet| Token::Ref(Reference { sheet: Some(sheet), target: target.clone() })),
-            // A table's name with its columns (`Sales[Amount]`) or alone. Before
-            // a bracket it would be a function's.
-            Token::Text(text) => {
-                let (name, columns) = text.split_at(text.find('[').unwrap_or(text.len()));
-                let called = matches!(tokens.get(i + 1), Some(Token::Text(next)) if next == "(");
-                new_table(name).filter(|_| !called).map(|new| Token::Text(format!("{new}{columns}")))
-            }
+            Token::Text(text) => table(i, text).map(Token::Text),
             _ => None,
         };
         if let Some(new) = new {

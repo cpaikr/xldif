@@ -2295,6 +2295,7 @@ fn formulas_read_a_renamed_table_under_its_new_name() {
         "SUM(Sales[It'[em]*2)",
         "COUNT(Sales[],\"Sales\",Sales(1))",
         "SUM(Sales[Amount])+[1]!Sales[Amount]+[1]!Sales",
+        "SUM([0]!Sales[Amount])+[0]!Sales(1)",
     ] {
         let base = tabled(&TABLE_LINES, &[table("Sales", "A1:C5")], formula);
         let renamed = formula.replacen("Sales", "Costs", 1).replacen("sales", "Costs", 1);
