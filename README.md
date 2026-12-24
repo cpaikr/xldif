@@ -53,7 +53,9 @@ next.
   filter for a kind it lacks is greyed out. A change between two plain
   numbers shows its difference and percentage change.
   Each change on the open sheet has a number, the same on both grids, and
-  `/` searches the cells the report draws.
+  `/` searches the cells the report draws. `--limit` does not apply to a
+  report. It lists up to 20,000 changes, which a browser still opens, and says
+  of each sheet how many of which kind it leaves out; the counts stay whole.
 - `xldif cells BOOK [--sheet NAME] [--range A1:F40] [--limit N]` lists cells
   with a value or formula: address, type, stored value, formula text, the
   text the cell shows when its number format changes it (`display`),

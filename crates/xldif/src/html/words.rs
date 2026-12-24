@@ -9,6 +9,26 @@ use std::borrow::Cow;
 
 use crate::diff::{Change, Kind, Property};
 
+/// What a kind of change is called, by the key `Counts` has it under.
+pub const KINDS: &[(&str, &str)] = &[
+    ("value", "입력값"),
+    ("valueComputed", "계산값"),
+    ("formula", "수식"),
+    ("format", "서식"),
+    ("row", "행"),
+    ("column", "열"),
+    ("merge", "병합"),
+    ("comment", "메모"),
+    ("validation", "데이터 유효성"),
+    ("conditionalFormat", "조건부 서식"),
+    ("hyperlink", "하이퍼링크"),
+    ("table", "표"),
+    ("sheet", "시트"),
+    ("name", "이름 정의"),
+    ("theme", "테마"),
+    ("externalLink", "외부 연결"),
+];
+
 /// What a change's properties are called; where a kind of change has its own
 /// name for one, under `kind:property`. The names of a row's or column's own
 /// format, which begin with `style.`, are a cell's after that.
@@ -201,7 +221,7 @@ const OPERATORS: &[(&str, &str)] = &[
     ("lessThanOrEqual", "<="),
 ];
 
-fn find(table: &[(&str, &'static str)], word: &str) -> Option<&'static str> {
+pub fn find(table: &[(&str, &'static str)], word: &str) -> Option<&'static str> {
     table.iter().find(|(en, _)| *en == word).map(|(_, ko)| *ko)
 }
 

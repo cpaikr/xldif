@@ -166,11 +166,12 @@ Reading the result:
   with --computed: one edit can recalculate thousands of cells and push the
   edits themselves past --limit. They are still counted in
   summary.valueComputed and in omitted as valueComputed, and computedListed
-  says whether they are listed. An HTML report holds every change behind
-  filters: typed values and formulas shown at first, values a formula
+  says whether they are listed. An HTML report holds every kind of change
+  behind filters: typed values and formulas shown at first, values a formula
   fills hidden, formatting shown only with --formats. Its stdout result
   counts formatting either way (formatsCompared is true), since the report
-  holds it.")]
+  holds it. --limit does not apply to it: it lists up to 20,000 changes, and
+  says which sheets and kinds have more.")]
     Compare {
         /// The earlier workbook (left side).
         base: PathBuf,
@@ -192,7 +193,7 @@ Reading the result:
         #[arg(long)]
         computed: bool,
         /// The most changes to list, shared across sheets and kinds; 0
-        /// lists every change the other options ask for.
+        /// lists every change the other options ask for. Not for a report.
         #[arg(long, default_value_t = 100)]
         limit: usize,
         /// Count changes by sheet and kind without listing them. Not with

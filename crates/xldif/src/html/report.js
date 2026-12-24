@@ -31,11 +31,10 @@
   // A row near a change the view shows.
   function near(tr) { return tr.classList.contains('x') || filters.some(function (f) { return (mask & f.bit) && tr.classList.contains('y' + f.bit); }); }
 
-  var KIND = { value: '값', formula: '수식', format: '서식', row: '행', column: '열', merge: '병합', comment: '메모', validation: '데이터 유효성', conditionalFormat: '조건부 서식', hyperlink: '하이퍼링크', table: '표', sheet: '시트', name: '이름 정의', theme: '테마', externalLink: '외부 연결' };
   // What a change's property is called (html/words.rs).
   function propOf(c, p) { return data.names[c.kind + ':' + p.name] || data.names[p.name.replace(/^style\./, '')] || p.name; }
   var STATUS = { changed: '변경', onlyBase: '삭제', onlyOther: '추가', moved: '이동', same: '같음' };
-  function kindOf(c) { return c.kind === 'value' ? (c.computed ? '계산값' : '입력값') : KIND[c.kind] || c.kind; }
+  function kindOf(c) { return data.kinds[c.kind === 'value' && c.computed ? 'valueComputed' : c.kind] || c.kind; }
   function statusOf(c) { return c.status === 'onlyBase' ? 'removed' : c.status === 'onlyOther' ? 'added' : c.status === 'moved' ? 'moved' : 'changed'; }
   // A change's tone: formatting has its own, as on the grid.
   function toneOf(c, s, i) { return s >= 0 && fmt[s] && fmt[s][i] ? 'fmt' : statusOf(c); }
@@ -519,7 +518,13 @@
   // stops wrap around this one.
   // A link's `data-t`: 0 the same, 1 changed whatever the filters, 2
   // changed in a view that shows one of its changes.
-  function count(s) { var n = 0, cs = data.sheets[s] ? data.sheets[s].changes : []; for (var i = 0; i < cs.length; i++) if (shown(s, i)) n++; return n; }
+  function count(s) {
+    var n = 0, sheet = data.sheets[s] || {}, cs = sheet.changes || [], left = sheet.left || {};
+    for (var i = 0; i < cs.length; i++) if (shown(s, i)) n++;
+    // And those the report had no room for.
+    Object.keys(left).forEach(function (bit) { if (bit === '0' || (mask & bit)) n += left[bit]; });
+    return n;
+  }
   function changed(s) { var t = links[s].getAttribute('data-t'); return t === '1' || (t === '2' && count(s) > 0); }
   // The links' counts and the sheets changed, for the view.
   var nsheets = document.getElementById('nsheets');

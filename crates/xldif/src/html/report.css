@@ -408,7 +408,8 @@ body.only.fmt .grid tbody tr.y1, body.only.res .grid tbody tr.y2, body.only.inp 
 .off-title { flex: none; margin: 14px 0 6px; font-size: 13px; font-weight: 600; }
 ul.off { flex: none; max-height: 30vh; overflow: auto; list-style: none; margin: 0; padding: 5px; display: grid; gap: 6px; align-content: start; scrollbar-width: thin; }
 section.wb ul.off { flex: 1; max-height: none; max-width: 880px; }
-ul.off li { padding: 7px 10px; border: 1px solid var(--edge); border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; cursor: pointer; }
+/* Only the items in view are laid out, as there may be tens of thousands. */
+ul.off li { padding: 7px 10px; border: 1px solid var(--edge); border-radius: 6px; font-size: 13px; overflow-wrap: anywhere; cursor: pointer; content-visibility: auto; contain-intrinsic-size: auto 36px; }
 ul.off li .tag { margin-right: 8px; }
 ul.off li b { margin-right: 6px; font-weight: 600; }
 ul.off li .status { margin-left: 8px; color: var(--c); font-weight: 600; }

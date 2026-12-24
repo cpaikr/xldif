@@ -152,7 +152,10 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   where Excel allows 8,192 characters, is compared as it is written. In the
   report, a sheet's object changes together mark at most as many cells as a
   grid may have (250,000), the narrowest first; the others are listed under
-  the grids. Alignment work is capped per gap; a gap beyond the cap, with
+  the grids. A report lists at most 20,000 changes, draws at most 1,000,000
+  cells, and writes long texts whole up to 16 MB in its grids and as much
+  again in its changes, then only their start. It says what it leaves out, by
+  sheet and kind, and its counts stay whole. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
   diagonal, or paired by position, each with an `alignment_fallback`
   warning: the best alignment may have been missed. The same goes for sheets
@@ -325,7 +328,9 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   For `--format html` that result always counts formatting
   (`formatsCompared: true`), because the report holds it behind a filter
   whatever `--formats` says, so it can name a sheet whose only changes are
-  formatting where `--summary` without `--formats` would not.
+  formatting where `--summary` without `--formats` would not. `--limit` does
+  not apply to a report, which has a limit of its own (see "Bounds"), shared in
+  the same way: past it, `listed` is below the sum of the counts.
   A sheet's `counts` and `objectCounts` count every change by kind,
   whatever a listing leaves out, with value changes on cells a formula or a
   pivot table fills apart as `valueComputed`. `omitted` uses the same keys,

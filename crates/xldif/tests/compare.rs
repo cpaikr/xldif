@@ -3,9 +3,11 @@
 #![allow(clippy::format_collect, clippy::format_push_string)]
 
 use xldif::cellref::col_name;
-use xldif::diff::{AlignMode, Change, CompareOptions, Comparison, Filter, Kind, SheetComparison, Status, compare};
+use xldif::diff::{
+    AlignMode, Change, CompareOptions, Comparison, Filter, Kind, Listing, SheetComparison, Status, compare,
+};
 use xldif::read_bytes;
-use xldif_fixtures::grid_book;
+use xldif_fixtures::{Workbook, formula, grid_book};
 
 type Grid<'a> = &'a [&'a [&'a str]];
 
@@ -951,6 +953,59 @@ fn the_report_draws_a_small_changed_sheet_whole() {
     // not.
     assert!(html.contains("<section class=\"sheet changed\" data-s=\"0\"><h2>"));
     assert_eq!(html.matches("</h2><template>").count(), 1);
+}
+
+#[test]
+fn a_report_says_which_changes_it_has_no_room_for() {
+    // Ten amounts, a formula, a row's height, and a name in the workbook.
+    let book = |k: u32| {
+        let mut book = Workbook::new();
+        let sheet = book.add_worksheet();
+        for row in 0..10 {
+            sheet.write_string(row, 0, format!("line {row}")).unwrap();
+            sheet.write_number(row, 1, row * 7 + k).unwrap();
+        }
+        sheet.write_formula(10, 1, formula(&format!("=SUM(B1:B10)*{k}"), &k.to_string())).unwrap();
+        sheet.set_row_height(5, 20 + k).unwrap();
+        book.define_name("Rate", &format!("=Sheet1!$B${k}")).unwrap();
+        read_bytes(book.save_to_buffer().unwrap()).unwrap()
+    };
+    let (b, o) = (book(1), book(2));
+    let compared = || compare("a", &b, "b", &o, CompareOptions::default());
+    let list = |limit, kinds: &[Kind]| {
+        compared().list(&Filter { limit, all: true, kinds: kinds.to_vec(), ..Filter::default() })
+    };
+    let whole = list(Some(100), &[]);
+    let all = whole.listed;
+    assert!(whole.over_limit.is_empty());
+    // What another option leaves out is not for want of room.
+    assert!(list(Some(100), &[Kind::Name]).over_limit.is_empty());
+    let html = |listing: &Listing| xldif::html::render_html(listing, &b, &o, &[], true);
+    assert!(!html(&whole).contains("건만 담았습니다"));
+
+    let cut = list(Some(6), &[]);
+    let left = &cut.over_limit[&cut.sheets[0].id];
+    let missing: usize = left.values().sum();
+    assert_eq!((cut.listed, missing), (6, all - 6));
+    assert!(
+        left["value"] == 10 - cut.sheets[0].changes.iter().filter(|c| c.kind == Kind::Value && !c.computed).count()
+    );
+    let html = html(&cut);
+    assert!(html.contains(&format!("변경이 너무 많아 {all}건 가운데 6건만 담았습니다.")), "{html}");
+    let listed = cut.sheets[0].changes.len();
+    let on_sheet = listed + missing;
+    let note = format!("이 시트의 변경 {on_sheet}건 가운데 {listed}건만 담았습니다. 표에도 목록에도 없는 변경: ");
+    assert!(html.contains(&note) && html.contains(&format!("입력값 {}건", left["value"])), "{html}");
+    // The sheet list counts them all, and so does the script.
+    assert!(html.contains(&format!("<span class=\"k\">{on_sheet}</span>")), "{html}");
+    assert!(html.contains(&format!("\"left\":{{\"4\":{}}}", left["value"])), "{html}");
+    // An amount that changed would read as one that did not, so the grids show
+    // only what is near a change they mark.
+    assert!(html.contains("보고서가 커서 바뀐 행과 그 앞뒤 행만 그렸습니다."));
+
+    // The workbook's own changes count too.
+    let none = compared().list(&Filter { limit: Some(0), all: true, ..Filter::default() });
+    assert_eq!(none.over_limit[""], [("name", 1)].into());
 }
 
 #[test]

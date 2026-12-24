@@ -1011,7 +1011,13 @@ shipped with, so what is looser here helps only the releases after v0.4.1.
     to five rows at each end and one row that counts the rest. The folded
     rows' content is not in the report.
   - A sheet whose drawn rows still exceed 250,000 cells has no grid; its
-    changes are listed.
+    changes are listed. Neither has one that would bring the whole report
+    over 1,000,000.
+  - A report lists at most 20,000 changes, shared among sheets and kinds as
+    `--limit` shares a listing, and writes long texts whole up to 16 MB in its
+    grids and as much again in its changes (2026-12-24). It says for each
+    sheet and kind what it leaves out. 300,000 scattered changes gave 67 MB
+    before.
   - Each sheet waits in a `<template>` and is laid out when first opened.
 
 ## Agent skill

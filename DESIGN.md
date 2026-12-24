@@ -238,6 +238,10 @@ sheet, and goes on from the open sheet when the reader has moved; the 변경
 ### Warnings
 In Korean over the grids, each naming the workbook it is about; one both
 workbooks give is said once (두 파일 모두). The original is the tooltip.
+First, where there is any, what the report has no room for: how many changes it
+holds of how many, and how to get the rest. Each sheet that lacks some says so
+over its own grids, by kind, and the counts in the header and the sheet list
+include them.
 
 ### Motion
 pptdif's two: the current change's ring closes in from 12px over 260ms,

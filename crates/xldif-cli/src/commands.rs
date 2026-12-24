@@ -128,12 +128,13 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 })
                 .collect();
             if format == CompareFormat::Html {
-                // The report shows every change and every sheet; a limit would
-                // silently hide changes from a reader who cannot see it.
-                // It always holds formatting, behind a toggle that starts
-                // in the state --formats asks for.
+                // The report shows every sheet, and every change that a browser
+                // can take: --limit does not apply, and the report says what it
+                // has no room for. It always holds formatting, behind a toggle
+                // that starts in the state --formats asks for.
+                let limit = Some(xldif::html::MAX_CHANGES);
                 let (listing, mut overview) =
-                    comparison.list_with_overview(&Filter { sheet, kinds, all: true, ..Filter::default() });
+                    comparison.list_with_overview(&Filter { sheet, kinds, limit, all: true, ..Filter::default() });
                 // stdout names every sheet that differs (every sheet with
                 // --all), not every sheet the report draws. Its counts include
                 // formatting, which the report holds, so formatsCompared is

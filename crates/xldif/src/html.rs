@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use dif_core::textdiff::{Marker, Marks};
 
 use crate::cellref::{Range, cell_name, col_name};
-use crate::diff::{Axis, Change, Kind, Listing, Location, SheetComparison, Status};
+use crate::diff::{Axis, Change, Counts, Kind, Listing, Location, SheetComparison, Status};
 use crate::formula;
 use crate::limits::Room;
 use crate::model::{Cell, Sheet, Value, Workbook};
@@ -34,6 +34,22 @@ const FULL_GRID_CELLS: usize = 20_000;
 /// Above this many drawn cells, a sheet has no grid and its changes are
 /// listed instead.
 const MAX_GRID_CELLS: usize = 250_000;
+/// The most changes a report lists: two versions of an audit file differ in
+/// hundreds, and a browser takes four to five seconds to open 50,000. The
+/// caller limits the listing to it, so that every sheet and kind keeps its
+/// share, and the report says what is missing.
+pub const MAX_CHANGES: usize = 20_000;
+/// The most cells the grids of a whole report draw. The sheets that come after
+/// that have no grid.
+const REPORT_CELLS: usize = 4 * MAX_GRID_CELLS;
+/// The most bytes of long texts and formulas that the grids write whole, and
+/// that the changes do. A file holds a long text once, whatever number of cells
+/// have it.
+const TEXT_ROOM: usize = 1 << 24;
+/// How many characters of a long text are left then: in a cell, which shows no
+/// more of it, and in a change. A shorter text takes no room.
+const CELL_START: usize = 30;
+const CHANGE_START: usize = 100;
 /// A column's width in pixels: wide enough for an amount of nine digits.
 /// Columns as wide as their longest text left few of them on screen.
 const COL_WIDTH: usize = 92;
@@ -68,6 +84,111 @@ fn esc(s: &str) -> String {
 /// escaped so the data can never close the script element.
 fn json_for_script<T: serde::Serialize>(v: &T) -> String {
     serde_json::to_string(v).expect("report data serializes").replace('<', "\\u003c")
+}
+
+/// What the grids of a report may still take, so that a browser opens it
+/// whatever the workbooks hold. An ordinary report never comes near this.
+struct Space {
+    cells: usize,
+    texts: Room,
+    /// Whether a formula was cut.
+    cut: bool,
+}
+
+impl Space {
+    const fn new() -> Self {
+        Self { cells: REPORT_CELLS, texts: Room::new(TEXT_ROOM), cut: false }
+    }
+
+    fn cell(&self, text: String) -> String {
+        if text.len() <= CELL_START || self.texts.take(text.len()) {
+            text
+        } else {
+            start(&text, CELL_START).into_owned()
+        }
+    }
+
+    fn formula<'a>(&mut self, formula: &'a str) -> Cow<'a, str> {
+        if formula.len() <= CHANGE_START || self.texts.take(formula.len()) {
+            return Cow::Borrowed(formula);
+        }
+        self.cut = true;
+        start(formula, CHANGE_START)
+    }
+}
+
+/// A text that there is no room for: its first characters, and how many it has.
+fn start(text: &str, most: usize) -> Cow<'_, str> {
+    match text.char_indices().nth(most) {
+        None => Cow::Borrowed(text),
+        Some((end, _)) => {
+            let all = grouped(&text.chars().count().to_string());
+            Cow::Owned(format!("{}… (이하 생략, 모두 {all}자)", &text[..end]))
+        }
+    }
+}
+
+/// The changes as the card shows them: in Korean, and with their texts whole
+/// while there is room for them.
+fn on_card<'a>(changes: &'a [Change], room: &Room) -> Vec<Cow<'a, Change>> {
+    let text_of = |loc: &Location| {
+        let value = if let Some(JsonValue::Text(text)) = &loc.value { text.len() } else { 0 };
+        value + [&loc.display, &loc.formula, &loc.text].into_iter().flatten().map(String::len).sum::<usize>()
+    };
+    let size = |c: &Change| {
+        let places = [&c.base, &c.other].into_iter().flatten().map(text_of).sum::<usize>();
+        let properties = c.properties.iter().map(|p| p.base.len() + p.other.len()).sum::<usize>();
+        places + properties + c.expected.as_ref().map_or(0, String::len)
+    };
+    let fitted = |change: Cow<'a, Change>| {
+        let size = size(&change);
+        if size <= CHANGE_START || room.take(size) { change } else { Cow::Owned(starts(&change)) }
+    };
+    changes.iter().map(|change| fitted(words::reworded(change))).collect()
+}
+
+/// A change with only the start of its long texts. Two that differ further on
+/// say so, or they would read as one that did not change.
+fn starts(change: &Change) -> Change {
+    let mut change = change.clone();
+    let mut known: Vec<(String, String)> = Vec::new();
+    let mut cut = |text: &str| {
+        let mut said = start(text, CHANGE_START).into_owned();
+        while known.iter().any(|(whole, start)| *start == said && whole != text) {
+            said.push_str(" (생략한 뒤쪽이 서로 다름)");
+        }
+        known.push((text.to_owned(), said.clone()));
+        said
+    };
+    for loc in [&mut change.base, &mut change.other].into_iter().flatten() {
+        if let Some(JsonValue::Text(text)) = &mut loc.value {
+            *text = cut(text).into();
+        }
+        for text in [&mut loc.display, &mut loc.formula, &mut loc.text].into_iter().flatten() {
+            *text = cut(text);
+        }
+    }
+    for text in change.properties.iter_mut().flat_map(|p| [&mut p.base, &mut p.other]) {
+        *text = cut(text).into();
+    }
+    change.expected = change.expected.map(|text| cut(&text));
+    change
+}
+
+/// Which filter shows the changes a [`Counts`] key counts.
+fn filter_of_key(key: &str) -> u8 {
+    match key {
+        "format" => FORMATS,
+        "valueComputed" => RESULTS,
+        "value" => INPUTS,
+        "formula" => FORMULAS,
+        _ => 0,
+    }
+}
+
+/// How many changes of a sheet, or of all, the report had no room for.
+fn missing<'a>(counts: impl IntoIterator<Item = &'a Counts>) -> usize {
+    counts.into_iter().flat_map(Counts::values).sum()
 }
 
 /// One position in an aligned axis: the base number, the other number, or
@@ -315,14 +436,17 @@ fn change_ids(ids: &[usize]) -> String {
 /// One sheet pair's two grids and its per-cell change index, inside the
 /// `<template>` its section holds. `formats` are the base and other
 /// workbooks' number formats: cells show their text as Excel would.
-/// `files` are the two file names, which label the panes.
+/// `files` are the two file names, which label the panes. `cut` says how many
+/// of the sheet's changes the report has no room for, and `space` what its
+/// grids still have.
 fn render_sheet(
     out: &mut String,
     s: &SheetComparison,
-    base: Option<&Sheet>,
-    other: Option<&Sheet>,
+    [base, other]: [Option<&Sheet>; 2],
     formats: [&Formats; 2],
     files: [&str; 2],
+    cut: Option<&Counts>,
+    space: &mut Space,
 ) {
     let Some(axes) = &s.axes else {
         let file = if s.status == Status::OnlyBase { files[0] } else { files[1] };
@@ -405,8 +529,20 @@ fn render_sheet(
     // but does not lay out; the script moves it into the page when the
     // sheet is opened.
     out.push_str("<template>");
+    if let Some(cut) = cut {
+        let (listed, kinds) = (s.changes.len(), words::KINDS.iter());
+        let kinds: Vec<String> =
+            kinds.filter_map(|(key, name)| Some(format!("{name} {}건", grouped(&cut.get(key)?.to_string())))).collect();
+        let _ = write!(
+            out,
+            "<p class=\"warn\">이 시트의 변경 {}건 가운데 {}건만 담았습니다. 표에도 목록에도 없는 변경: {}.</p>",
+            grouped(&(listed + missing([cut])).to_string()),
+            grouped(&listed.to_string()),
+            kinds.join(", ")
+        );
+    }
     if !near.iter().any(|n| *n) {
-        let what = if s.changes.is_empty() {
+        let what = if s.changes.is_empty() && cut.is_none() {
             "이 시트는 바뀐 곳이 없습니다."
         } else {
             "이 시트의 변경은 셀 밖에 있어 아래 목록에 모았습니다."
@@ -414,7 +550,10 @@ fn render_sheet(
         let _ = write!(out, "<p class=\"lone\" data-nogrid=\"1\">{what}</p></template>");
         return;
     }
-    let trimmed = rows.len() * cols.len().max(1) > FULL_GRID_CELLS;
+    let size = |rows: usize| rows * cols.len().max(1);
+    let large = size(rows.len()) > FULL_GRID_CELLS;
+    // Beside changes that the report lacks, a row would read as unchanged.
+    let trimmed = large || cut.is_some() || size(rows.len()) > space.cells;
     let mut draw: Vec<bool> = near.iter().map(|n| !trimmed || *n).collect();
     // The first row a fold hides → how many it hides.
     let mut folds: HashMap<usize, usize> = HashMap::new();
@@ -434,17 +573,21 @@ fn render_sheet(
         i = j;
     }
     let drawn = draw.iter().filter(|d| **d).count();
-    if drawn * cols.len().max(1) > MAX_GRID_CELLS {
+    if size(drawn) > MAX_GRID_CELLS.min(space.cells) {
+        let why =
+            if size(drawn) > MAX_GRID_CELLS { "바뀐 범위가 너무 넓어" } else { "보고서가 너무 커서" };
         let _ = write!(
             out,
-            "<p class=\"warn\" data-nogrid=\"1\">바뀐 범위가 너무 넓어 표를 그리지 않았습니다({}행 × {}열). 변경은 모두 아래 목록에 있습니다.</p></template>",
+            "<p class=\"warn\" data-nogrid=\"1\">{why} 표를 그리지 않았습니다({}행 × {}열). 변경은 아래 목록에 있습니다.</p></template>",
             drawn,
             cols.len()
         );
         return;
     }
+    space.cells -= size(drawn);
     if trimmed {
-        out.push_str("<p class=\"warn\">큰 시트라 바뀐 행과 그 앞뒤 행만 그렸습니다.</p>");
+        let why = if large { "큰 시트라" } else { "보고서가 커서" };
+        let _ = write!(out, "<p class=\"warn\">{why} 바뀐 행과 그 앞뒤 행만 그렸습니다.</p>");
     }
     // A sheet whose changes all sit behind filters says which to turn on,
     // in a view that turns none of them on.
@@ -555,7 +698,7 @@ fn render_sheet(
                     continue;
                 };
                 let cell = cell_value(sheet, row, col);
-                let text = cell.map(|c| formats[side].shown(c.style, &c.value)).unwrap_or_default();
+                let text = cell.map(|c| space.cell(formats[side].shown(c.style, &c.value))).unwrap_or_default();
                 let ids = on_cell[side].get(&(row, col));
                 let mut class = String::from(col_class(c).trim());
                 if let Some(ids) = ids {
@@ -593,7 +736,8 @@ fn render_sheet(
                 // browser's tooltip, which would cover it.
                 let title = cell
                     .and_then(|c| c.formula.as_ref())
-                    .map(|f| format!(" {}=\"={}\"", if ids.is_some() { "data-f" } else { "title" }, esc(&f.text)))
+                    .map(|f| (if ids.is_some() { "data-f" } else { "title" }, space.formula(&f.text)))
+                    .map(|(attribute, formula)| format!(" {attribute}=\"={}\"", esc(&formula)))
                     .unwrap_or_default();
                 let _ = write!(out, "{title}>{}</td>", esc(&text));
             }
@@ -634,7 +778,8 @@ fn cell_row(sheet: &Sheet, row: u32) -> Option<&[Cell]> {
 /// The report's embedded data: every change, by sheet, for the card.
 #[derive(serde::Serialize)]
 struct Data<'a> {
-    /// What properties are called.
+    /// What kinds of change and properties are called.
+    kinds: BTreeMap<&'static str, &'static str>,
     names: BTreeMap<&'static str, &'static str>,
     sheets: Vec<SheetData<'a>>,
     objects: &'a [Cow<'a, Change>],
@@ -643,6 +788,10 @@ struct Data<'a> {
 #[derive(serde::Serialize)]
 struct SheetData<'a> {
     changes: &'a [Cow<'a, Change>],
+    /// How many more changes the sheet has that the report has no room for, by
+    /// the filter that would show them (0 for none).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    left: BTreeMap<u8, usize>,
     /// A change's two texts read as one, where they share enough for
     /// that to help: keyed by the change's index for its value or
     /// formula, and by `index.property` for one of its properties.
@@ -687,11 +836,13 @@ struct GroupCells {
 }
 
 /// [`GroupCells`] of a folded formula change whose cells the grids mark, if
-/// there is any; `first` holds its first cell's marks.
+/// there is any; `first` holds its first cell's marks. Where the grids have a
+/// formula cut (`cut`), marks would be those of another text, so there are none.
 fn group_cells(
     change: &Change,
     sheets: [&Sheet; 2],
     first: Option<&Marks>,
+    cut: bool,
     marker: &mut Marker,
     room: &Room,
 ) -> Option<GroupCells> {
@@ -713,7 +864,7 @@ fn group_cells(
         let text = |side: usize, (row, col)| {
             cell_value(sheets[side], row, col)?.formula.as_ref().map(|f| format!("={}", f.text))
         };
-        marker.marks(&text(0, base)?, &text(1, other)?)
+        if cut { None } else { marker.marks(&text(0, base)?, &text(1, other)?) }
     };
     let mut last = first.cloned();
     for (n, &cell) in cells.iter().enumerate().skip(1) {
@@ -727,17 +878,30 @@ fn group_cells(
 }
 
 /// The report's data for each sheet, in the order its sections come.
-/// `books` are the pair's sheets, where both workbooks have it.
+/// `books` are the pair's sheets, where both workbooks have it, `cut` says what
+/// the report has no room for of each, and `formulas_cut` whether that is so of
+/// a formula in the grids.
 fn sheet_data<'a>(
     sheets: &[&'a [Cow<'a, Change>]],
     books: &[Option<[&Sheet; 2]>],
+    cut: &[Option<&Counts>],
+    formulas_cut: bool,
     formats: [&Formats; 2],
 ) -> Vec<SheetData<'a>> {
+    let by_filter = |cut: &Counts| {
+        let mut left = BTreeMap::new();
+        for (key, n) in cut {
+            *left.entry(filter_of_key(key)).or_default() += n;
+        }
+        left
+    };
     let mut data: Vec<SheetData<'_>> = sheets
         .iter()
         .zip(books)
-        .map(|(&changes, sheets)| SheetData {
+        .zip(cut)
+        .map(|((&changes, sheets), cut)| SheetData {
             changes,
+            left: cut.map(by_filter).unwrap_or_default(),
             marks: BTreeMap::new(),
             alike: BTreeMap::new(),
             fmt: changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
@@ -770,7 +934,7 @@ fn sheet_data<'a>(
     for (sheet, i) in groups {
         let Some(books) = books[sheet] else { continue };
         let first = data[sheet].marks.get(&i.to_string());
-        if let Some(cells) = group_cells(&sheets[sheet][i], books, first, &mut marker, &room) {
+        if let Some(cells) = group_cells(&sheets[sheet][i], books, first, formulas_cut, &mut marker, &room) {
             data[sheet].cells.insert(i, cells);
         }
     }
@@ -915,8 +1079,8 @@ const SCRIPT: &str = include_str!("html/report.js");
 /// else: whatever a browser made of a workbook's text, it could neither run
 /// nor load anything. A test checks them, and prints the new ones after an
 /// edit.
-const STYLE_HASH: &str = "wsnlprri7eOEJb0EIjUg1lt2a2oh6w0gPGLpJhXI+0k=";
-const SCRIPT_HASH: &str = "PmSlZeqvjedLl/lwt5yPm5OdOG9z6xEzbvzGZCsHpJg=";
+const STYLE_HASH: &str = "oJw7g1OM2mz+t+JOHZN4aVP0wrtYaZHRFpN1QxaWUa0=";
+const SCRIPT_HASH: &str = "VD1UtjyiCQNs195tncgdRP43gomHrR0rLC8nz/IffBI=";
 
 /// A plain number change's difference as the report writes it.
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -989,14 +1153,19 @@ fn percent(p: f64) -> String {
     }
     let digits = format!("{size:.places$}");
     let (int, frac) = digits.split_once('.').unwrap_or((&digits, ""));
-    let mut grouped = String::new();
-    for (k, ch) in int.chars().enumerate() {
-        if k > 0 && (int.len() - k) % 3 == 0 {
-            grouped.push(',');
+    format!("{}{}.{frac}%", if p < 0.0 { '-' } else { '+' }, grouped(int))
+}
+
+/// Digits with thousands separators.
+fn grouped(digits: &str) -> String {
+    let mut out = String::new();
+    for (k, digit) in digits.chars().enumerate() {
+        if k > 0 && (digits.len() - k).is_multiple_of(3) {
+            out.push(',');
         }
-        grouped.push(ch);
+        out.push(digit);
     }
-    format!("{}{grouped}.{frac}%", if p < 0.0 { '-' } else { '+' })
+    out
 }
 
 /// A sheet's status class and word: its tone in the list and its heading.
@@ -1094,8 +1263,8 @@ fn hidden_in(cmp: &Listing, sheet: &SheetComparison, view: u8) -> bool {
 }
 
 /// The report for a comparison of `base` and `other`: every sheet and
-/// change in `cmp` (the caller chooses its filters; a limit would hide
-/// changes from the report).
+/// change in `cmp`. The caller chooses its filters, and limits it to
+/// [`MAX_CHANGES`]; the report says how many the limit left out, and where.
 ///
 /// `warnings` are the comparison's, shown over the grids in Korean (see
 /// [`notice`]): a reader of the report has no envelope to find them in.
@@ -1152,15 +1321,13 @@ pub fn render_html(
     sheet_list(&mut out, cmp, &order, &places, initial);
     key_list(&mut out);
     out.push_str("</div><div id=\"work\">");
-    if !warnings.is_empty() {
-        warning_list(&mut out, warnings);
-    }
+    warning_list(&mut out, no_room(cmp).as_deref(), warnings);
 
     let (fb, fo) = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
+    let mut space = Space::new();
     for (k, &i) in order.iter().enumerate() {
         let sheet = &cmp.sheets[i];
-        let b = places[i].0.map(|p| &base.sheets[p]);
-        let o = places[i].1.map(|p| &other.sheets[p]);
+        let pair = [places[i].0.map(|p| &base.sheets[p]), places[i].1.map(|p| &other.sheets[p])];
         let (class, word) = sheet_status(sheet);
         let _ = write!(
             out,
@@ -1170,7 +1337,7 @@ pub fn render_html(
             esc(&sheet_name(sheet)),
             if sheet.status == Status::Same { String::new() } else { format!(" tone {class}") }
         );
-        render_sheet(&mut out, sheet, b, o, [&fb, &fo], files);
+        render_sheet(&mut out, sheet, pair, [&fb, &fo], files, cmp.over_limit.get(&sheet.id), &mut space);
         out.push_str("<ul class=\"off\" hidden></ul></section>");
     }
     if !cmp.objects.is_empty() {
@@ -1181,17 +1348,17 @@ pub fn render_html(
         );
     }
     out.push_str("</div></main><div id=\"tip\" role=\"tooltip\" hidden></div><div id=\"desc\" hidden></div>");
-    fn in_korean(changes: &[Change]) -> Vec<Cow<'_, Change>> {
-        changes.iter().map(words::reworded).collect()
-    }
-    let changes: Vec<_> = order.iter().map(|&i| in_korean(&cmp.sheets[i].changes)).collect();
+    let room = Room::new(TEXT_ROOM);
+    let changes: Vec<_> = order.iter().map(|&i| on_card(&cmp.sheets[i].changes, &room)).collect();
     let changes: Vec<_> = changes.iter().map(Vec::as_slice).collect();
     let pairs =
         order.iter().map(|&i| Some([&base.sheets[places[i].0?], &other.sheets[places[i].1?]])).collect::<Vec<_>>();
+    let cut: Vec<_> = order.iter().map(|&i| cmp.over_limit.get(&cmp.sheets[i].id)).collect();
     let data = Data {
+        kinds: words::KINDS.iter().copied().collect(),
         names: words::NAMES.iter().copied().collect(),
-        sheets: sheet_data(&changes, &pairs, [&fb, &fo]),
-        objects: &in_korean(&cmp.objects),
+        sheets: sheet_data(&changes, &pairs, &cut, space.cut, [&fb, &fo]),
+        objects: &on_card(&cmp.objects, &room),
     };
     let _ = write!(out, "<script type=\"application/json\" id=\"data\">{}</script>", json_for_script(&data));
     let _ = write!(out, "<script>{SCRIPT}</script></body></html>");
@@ -1269,7 +1436,7 @@ fn toggles(out: &mut String, initial: u8, present: u8) {
     out.push_str("<div class=\"filters\" role=\"group\" aria-label=\"표시할 변경\">");
     for (id, bit, title, key) in [
         ("inpck", INPUTS, "셀에 직접 입력한 값의 변경 표시 (V)", 'V'),
-        ("resck", RESULTS, "수식이 다시 계산한 값의 변경 표시 (C)", 'C'),
+        ("resck", RESULTS, "수식이나 피벗 테이블이 계산한 값의 변경 표시 (C)", 'C'),
         ("frmck", FORMULAS, "수식의 변경 표시 (X)", 'X'),
         ("fmtck", FORMATS, "서식의 변경 표시 (F)", 'F'),
     ] {
@@ -1322,7 +1489,9 @@ fn sheet_list(out: &mut String, cmp: &Listing, order: &[usize], places: &[Place]
             let count = if matches!(sheet.status, Status::OnlyBase | Status::OnlyOther) {
                 String::new()
             } else {
-                let n = sheet.changes.iter().filter(|c| shows(filter_of(c), initial)).count();
+                let left = cmp.over_limit.get(&sheet.id).into_iter().flatten();
+                let n = sheet.changes.iter().filter(|c| shows(filter_of(c), initial)).count()
+                    + left.filter(|(key, _)| shows(filter_of_key(key), initial)).map(|(_, n)| n).sum::<usize>();
                 format!("<span class=\"k\">{}</span>", if n == 0 { String::new() } else { n.to_string() })
             };
             let _ = write!(
@@ -1367,10 +1536,24 @@ fn key_list(out: &mut String) {
     out.push_str("</dl><dl class=\"cues\"><dt><span class=\"cue v\">12</span></dt><dd>값 변경</dd><dt><span class=\"cue f\">12</span></dt><dd>수식 변경</dd><dt><span class=\"cue m\">12</span></dt><dd>서식 변경</dd><dt><span class=\"cue o\">12</span></dt><dd>메모, 유효성 등 개체 변경</dd></dl></div>");
 }
 
-/// The warnings over the grids, in Korean, each naming the workbook it is
-/// about; one that both workbooks give is said once. The originals are the
+/// That the report has no room for all of the changes, if that is so.
+fn no_room(cmp: &Listing) -> Option<String> {
+    let left = Some(missing(cmp.over_limit.values())).filter(|left| *left > 0)?;
+    Some(format!(
+        "변경이 너무 많아 {}건 가운데 {}건만 담았습니다. 시트와 종류마다 앞에서부터 나누어 담았고, 빠진 건수는 시트마다 적었습니다. 위의 건수는 빠진 것까지 센 것입니다. compare에 --sheet나 --kind를 주면 그 시트나 종류를 더 담습니다.",
+        grouped(&(cmp.listed + left).to_string()),
+        grouped(&cmp.listed.to_string())
+    ))
+}
+
+/// What a reader must know first, over the grids: what the report leaves out,
+/// then the comparison's warnings in Korean, each naming the workbook it is
+/// about. One that both workbooks give is said once. The originals are the
 /// tooltips.
-fn warning_list(out: &mut String, warnings: &[crate::model::Warning]) {
+fn warning_list(out: &mut String, no_room: Option<&str>, warnings: &[crate::model::Warning]) {
+    if no_room.is_none() && warnings.is_empty() {
+        return;
+    }
     let notes: Vec<(Option<usize>, String, &str)> = warnings
         .iter()
         .map(|w| {
@@ -1380,6 +1563,9 @@ fn warning_list(out: &mut String, warnings: &[crate::model::Warning]) {
         .collect();
     let mut said = vec![false; notes.len()];
     out.push_str("<div class=\"warns\">");
+    if let Some(text) = no_room {
+        let _ = write!(out, "<p class=\"warn\">{text}</p>");
+    }
     for (i, (side, text, original)) in notes.iter().enumerate() {
         if said[i] {
             continue;
@@ -1533,11 +1719,12 @@ mod tests {
     use sha2::Digest as _;
 
     use super::{
-        COL_WIDTH, Lines, MAX_COL_WIDTH, SCRIPT, SCRIPT_HASH, STYLE, STYLE_HASH, SheetData, Slot, alike, composed,
-        heading_number, notice, number_width, percent, reading_order, sheet_data, sheet_number, slots, text_pairs,
-        warning_list,
+        COL_WIDTH, Lines, MAX_COL_WIDTH, SCRIPT, SCRIPT_HASH, STYLE, STYLE_HASH, SheetData, Slot, Space, alike,
+        composed, heading_number, notice, number_width, on_card, percent, reading_order, render_sheet, sheet_data,
+        sheet_number, slots, start, text_pairs, warning_list,
     };
     use crate::diff::{Axis, Change, Kind, Location, Place, Property, Status};
+    use crate::limits::Room;
     use crate::model::{Sheet, Warning};
     use crate::numfmt::Formats;
     use crate::styles::{CellFormat, Styles};
@@ -1566,7 +1753,7 @@ mod tests {
         let styles = Styles::default();
         let formats = Formats::new(&styles, false);
         let books: Vec<Option<[&Sheet; 2]>> = vec![None; sheets.len()];
-        sheet_data(sheets, &books, [&formats, &formats])
+        sheet_data(sheets, &books, &vec![None; sheets.len()], false, [&formats, &formats])
     }
 
     #[test]
@@ -1669,6 +1856,109 @@ mod tests {
         // The other side has none of them, and columns are asked for apart.
         assert!(Lines::new(&changes, Kind::Row, 0).at(Some(5)).is_empty());
         assert!(Lines::new(&changes, Kind::Column, 1).at(Some(5)).is_empty());
+    }
+
+    #[test]
+    fn a_change_without_room_keeps_the_start_of_its_texts() {
+        let long = "가".repeat(200);
+        let ends = |end: &str| format!("{long}{end}");
+        let texts = [("author", "Kim".to_owned(), "Lee".to_owned()), ("text", ends("끝"), ends("End"))];
+        let text = |s: &str| Some(s.to_owned());
+        let changes: Vec<Change> = (0..3)
+            .map(|_| Change {
+                expected: Some(ends("!")),
+                other: Some(Location { text: text(&ends("End")), ..Location::default() }),
+                ..change(Kind::Comment, texts.iter().map(|(n, b, o)| Property::new(n, &**b, &**o)).collect())
+            })
+            .collect();
+        // Room for one of them.
+        let room = Room::new(3_000);
+        let shown = on_card(&changes, &room);
+        assert_eq!(*shown[0], changes[0]);
+        for cut in &shown[1..] {
+            let [author, text] = &cut.properties[..] else { panic!("{cut:?}") };
+            assert_eq!((&*author.base, &*author.other), ("Kim", "Lee"));
+            let start = format!("{}… (이하 생략, 모두 ", "가".repeat(100));
+            assert_eq!(*text.base, format!("{start}201자)"));
+            assert_eq!(*text.other, format!("{start}203자)"));
+            // The same text is the same again, and one that differs is not.
+            assert_eq!(cut.other.as_ref().unwrap().text.as_deref(), Some(&*text.other));
+            let expected = cut.expected.as_deref().unwrap();
+            assert_eq!(expected, format!("{start}201자) (생략한 뒤쪽이 서로 다름)"));
+        }
+    }
+
+    #[test]
+    fn a_report_without_room_draws_less() {
+        let book = |v: &str| {
+            let rows: Vec<[String; 2]> =
+                (0..40).map(|r| [format!("item {r}"), format!("{r}{}", "x".repeat(60))]).collect();
+            let mut rows: Vec<Vec<&str>> = rows.iter().map(|r| r.iter().map(String::as_str).collect()).collect();
+            rows[20][1] = v;
+            let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+            crate::read_bytes(xldif_fixtures::grid_book(&[("S", &rows)])).unwrap()
+        };
+        let (base, other) = (book("a"), book("b"));
+        let c = crate::diff::compare("a", &base, "b", &other, crate::diff::CompareOptions::default());
+        let styles = Styles::default();
+        let formats = Formats::new(&styles, false);
+        let draw = |space: &mut Space| {
+            let mut out = String::new();
+            let sheets = [Some(&base.sheets[0]), Some(&other.sheets[0])];
+            render_sheet(&mut out, &c.sheets[0], sheets, [&formats, &formats], ["a", "b"], None, space);
+            out
+        };
+        let rows = |html: &str| html.matches("<tr class=\"r").count();
+        let whole = draw(&mut Space::new());
+        assert!(rows(&whole) == 2 * 40 && !whole.contains("이하 생략") && !whole.contains("보고서가"));
+        // 40 rows of two columns don't fit, the changed row and its context do.
+        let mut space = Space { cells: 79, ..Space::new() };
+        let trimmed = draw(&mut space);
+        assert!(rows(&trimmed) == 2 * 5 && trimmed.contains("보고서가 커서 바뀐 행과 그 앞뒤 행만"), "{trimmed}");
+        assert_eq!(space.cells, 79 - 5 * 2);
+        let none = draw(&mut Space { cells: 9, ..Space::new() });
+        assert!(rows(&none) == 0 && none.contains("보고서가 너무 커서 표를 그리지 않았습니다(5행 × 2열)"), "{none}");
+        // The first long text fits, and the short ones always do.
+        let cut = draw(&mut Space { texts: Room::new(80), ..Space::new() });
+        assert_eq!(cut.matches(&"x".repeat(60)).count(), 1);
+        assert_eq!(cut.matches("xxx… (이하 생략, 모두 ").count(), 2 * 39 - 1);
+        assert!(cut.contains(">a</td>") && cut.contains(">item 39</td>"));
+    }
+
+    #[test]
+    fn a_formula_that_is_cut_has_no_marks() {
+        let long = format!("SUM({})", "A1,".repeat(100));
+        let mut space = Space { texts: Room::new(long.len()), ..Space::new() };
+        assert!(space.formula(&long) == long && !space.cut);
+        assert!(space.formula("A1*2") == "A1*2" && !space.cut);
+        assert_eq!(space.formula(&long), start(&long, 100));
+        assert!(space.cut);
+
+        // Formulas filled over two rows, where the second row number gains a
+        // digit and so has marks of its own.
+        let book = |factor: u32| {
+            let mut book = xldif_fixtures::Workbook::new();
+            let sheet = book.add_worksheet();
+            for row in 0..12 {
+                let formula = xldif_fixtures::formula(&format!("=SUM(A{0}:B{0})+ROUND(A{0}/{factor},0)", row + 1), "1");
+                sheet.write_string(row, 0, format!("item {row}")).unwrap();
+                sheet.write_formula(row, 2, formula).unwrap();
+            }
+            crate::read_bytes(book.save_to_buffer().unwrap()).unwrap()
+        };
+        let (base, other) = (book(3), book(4));
+        let c = crate::diff::compare("a", &base, "b", &other, crate::diff::CompareOptions::default());
+        let changes: Vec<_> = c.sheets[0].changes.iter().map(Cow::Borrowed).collect();
+        let styles = Styles::default();
+        let formats = Formats::new(&styles, false);
+        let marks = |cut| {
+            let books = [Some([&base.sheets[0], &other.sheets[0]])];
+            let data = sheet_data(&[&changes], &books, &[None], cut, [&formats, &formats]);
+            assert!(changes.len() == 1 && data[0].marks.contains_key("0"));
+            data[0].cells[&0].marks.clone()
+        };
+        assert!(marks(false).iter().all(|(_, marks)| marks.is_some()));
+        assert_eq!(marks(true), [(1, None)]);
     }
 
     #[test]
@@ -1878,6 +2168,7 @@ mod tests {
         let mut out = String::new();
         warning_list(
             &mut out,
+            None,
             &[
                 warn("full_calc_on_load", "base: the workbook asks Excel to recalculate every formula when it opens"),
                 warn("full_calc_on_load", "other: the workbook asks Excel to recalculate every formula when it opens"),

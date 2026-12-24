@@ -30,10 +30,16 @@ Start with the counts, then list only what matters:
    whenever a person asks to see or be told what changed (see the skill's
    routing). Write it beside the workbooks unless the user named a place,
    as `xldif_<base>_vs_<other>.html` from the two file names' distinguishing
-   parts (their `_YYMMDD_HHMM` stamps when they have them). The report shows
-   every change regardless of `--limit` and never replaces a compared
-   workbook; `--force` replaces an existing file, so use it only for a
-   report this task wrote. The report's labels are in Korean. It filters
+   parts (their `_YYMMDD_HHMM` stamps when they have them). The report never
+   replaces a compared workbook; `--force` replaces an existing file, so use
+   it only for a report this task wrote. `--limit` does not apply to it. It
+   lists up to 20,000 changes, shared as a listing's are. Where there are
+   more, `listed` in the result is below the sum of the counts, and the report
+   says which sheets and kinds have more: tell the user, and write another
+   one with `--sheet` or `--kind` for the part they need. The report's labels
+   are in Korean, and so is what it says of rules, formats, and tables
+   (`목록 "정상,담보"` where the JSON says `type=list; formula="정상,담보"`), so
+   quote that wording to someone who reads the report. It filters
    each kind of cell change: 입력값 (typed values) and 수식 (formulas)
    start on, 계산값 (values a formula or a pivot table fills) off, and 서식
    (formats) off unless `--formats` was given; a comparison with none of

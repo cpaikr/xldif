@@ -106,6 +106,13 @@ impl Room {
         Self(Cell::new(bytes))
     }
 
+    /// Takes so many bytes of the room, if it has them.
+    pub fn take(&self, bytes: usize) -> bool {
+        let left = self.0.get().checked_sub(bytes);
+        self.0.set(left.unwrap_or(self.0.get()));
+        left.is_some()
+    }
+
     /// The text while there is room for it, no longer than a cell's, and then
     /// only its first hundred characters.
     pub fn place(&self, text: String) -> String {
@@ -114,9 +121,7 @@ impl Room {
             Cow::Owned(start) => Some(start),
         };
         let text = start.unwrap_or(text);
-        let Some(left) = self.0.get().checked_sub(text.len()) else { return cut(&text, 100).into_owned() };
-        self.0.set(left);
-        text
+        if self.take(text.len()) { text } else { cut(&text, 100).into_owned() }
     }
 }
 

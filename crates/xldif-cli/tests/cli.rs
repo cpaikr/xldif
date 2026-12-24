@@ -1110,6 +1110,26 @@ fn amounts_book(sheets: &[(&str, u32, f64, &str)], rate: Option<&str>) -> Vec<u8
     book.save_to_buffer().unwrap()
 }
 
+/// A browser can't take any number of changes, so a report has a limit of its
+/// own, whatever `--limit` says, and says what is past it.
+#[test]
+fn a_report_lists_as_many_changes_as_a_browser_takes() {
+    let work = Work::new();
+    let sheets = |shift| amounts_book(&[("Many", 20_005, shift, ""), ("Few", 3, shift, "")], None);
+    let (base, other) = (work.file("a.xlsx", &sheets(0.0)), work.file("b.xlsx", &sheets(0.5)));
+    let report = work.0.join("r.html");
+    let env =
+        ok(&xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report), "--limit", "1"]), "compare");
+    let r = &env["result"];
+    assert_eq!((&r["listed"], &r["summary"]["value"]), (&20_000.into(), &20_008.into()));
+    assert_eq!(counted(&r["sheets"], "value"), 20_008);
+    let html = std::fs::read_to_string(&report).unwrap();
+    for said in ["변경이 너무 많아 20,008건 가운데 20,000건만 담았습니다.", "이 시트의 변경 20,005건 가운데 19,997건만"]
+    {
+        assert_eq!(html.matches(said).count(), 1, "{said}");
+    }
+}
+
 /// `counts` summed over `sheets`, for one key.
 fn counted(sheets: &Value, key: &str) -> u64 {
     sheets.as_array().unwrap().iter().filter_map(|s| s["counts"][key].as_u64()).sum()

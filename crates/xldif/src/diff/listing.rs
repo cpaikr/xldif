@@ -161,6 +161,11 @@ pub struct Listing {
     /// name them apart; JSON readers have `computedListed`.
     #[serde(skip)]
     pub computed_unlisted: usize,
+    /// Of the omitted changes, those that only the limit left out, by sheet id
+    /// (the workbook's under an empty one) and kind, a row's or column's layout
+    /// as `format`: what a report has no room for, and says.
+    #[serde(skip)]
+    pub over_limit: BTreeMap<String, Counts>,
     /// Every workbook-level change by kind, listed or not.
     pub object_counts: Counts,
     pub sheets: Vec<SheetComparison>,
@@ -319,6 +324,12 @@ impl Comparison {
         };
 
         let (mut listed, mut computed_unlisted) = (0, 0);
+        let mut over_limit: BTreeMap<String, Counts> = BTreeMap::new();
+        let mut cut = |sheet: &str, change: &Change| {
+            let kind = if change.is_formatting() { Kind::Format } else { change.kind };
+            let counts = over_limit.entry(sheet.to_owned()).or_default();
+            *counts.entry(count_key(kind, change.computed)).or_default() += 1;
+        };
         let mut omitted: BTreeMap<String, BTreeMap<&'static str, usize>> = BTreeMap::new();
         let object_counts = counts(&self.objects);
         let mut sheets = Vec::new();
@@ -342,11 +353,14 @@ impl Comparison {
                 // `omitted` uses the keys `counts` does, so for every sheet
                 // and key what is listed plus what is omitted is the count,
                 // whichever filter or the limit left a change out.
-                if filter.wants(named, &change) && fits(&change, place) {
+                let wanted = filter.wants(named, &change);
+                if wanted && fits(&change, place) {
                     listed += 1;
                     kept.push(change);
                 } else {
-                    if filter.asks(named, &change) && filter.without_computed && change.computed {
+                    if wanted {
+                        cut(&sheet.id, &change);
+                    } else if filter.asks(named, &change) && filter.without_computed && change.computed {
                         computed_unlisted += 1;
                     }
                     let key = count_key(change.kind, change.computed);
@@ -360,10 +374,14 @@ impl Comparison {
         }
         let mut objects = Vec::new();
         for change in self.objects {
-            if filter.wants(objects_named, &change) && fits(&change, workbook) {
+            let wanted = filter.wants(objects_named, &change);
+            if wanted && fits(&change, workbook) {
                 listed += 1;
                 objects.push(change);
             } else {
+                if wanted {
+                    cut("", &change);
+                }
                 let key = count_key(change.kind, change.computed);
                 *omitted.entry("(workbook)".to_owned()).or_default().entry(key).or_default() += 1;
             }
@@ -377,6 +395,7 @@ impl Comparison {
             listed,
             omitted,
             computed_unlisted,
+            over_limit,
             object_counts,
             sheets,
             objects,

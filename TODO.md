@@ -61,15 +61,6 @@ Numbers are never reused; a missing one has landed.
     between unrelated workbooks: turning the order round changes 18 of 276 real
     pairs, all of that kind.
 
-### Reproduced: the report
-
-42. **Nothing bounds what a report writes.** It lists every change, about 1 KB
-    each, and writes a text again for each cell that has it: one text of
-    30,000 characters in 2,000 cells (a file of 23 KB) gives 561 MB of HTML
-    and takes 1.4 GB. Decided: as with adjusted formulas, texts are whole
-    while there is room and then their start, and past a number of changes
-    the list says how many it leaves out. The counts stay whole.
-
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.
 Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
