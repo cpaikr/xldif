@@ -461,19 +461,35 @@ fn many_cells_with_one_text_of_many_parts_compare_at_once() {
 /// not: 100,000,000 ranges here, of which 1.6 GB were kept.
 #[test]
 fn rules_on_one_list_of_ranges_place_it_once() {
-    let ruled = |n: u32, add: u32| {
+    let listed = |n: u32, rule: &dyn Fn(u32) -> String| {
         let ranges: Vec<String> = (1..=n).map(|r| format!("A{}", r * 2)).collect();
+        (ranges.join(" "), (1..=n).map(rule).collect::<String>())
+    };
+    let build = |rules: &str| RawBook::new().sheet_part("S", &worksheet(rules)).build();
+    let ruled = |n: u32, add: u32| {
         let rule = |i| format!(r#"<cfRule type="expression"><formula>B2&gt;{i}+{add}</formula></cfRule>"#);
-        let rules: String = (1..=n).map(rule).collect();
-        let rules = format!(r#"<conditionalFormatting sqref="{}">{rules}</conditionalFormatting>"#, ranges.join(" "));
-        RawBook::new().sheet_part("S", &worksheet(&rules)).build()
+        let (ranges, rules) = listed(n, &rule);
+        build(&format!(r#"<conditionalFormatting sqref="{ranges}">{rules}</conditionalFormatting>"#))
+    };
+    // The extension list writes the ranges after the rules.
+    let extended = |n: u32| {
+        let rule = |i| format!(r#"<cfRule type="expression" priority="{i}"><f>B2&gt;{i}</f></cfRule>"#);
+        let (ranges, rules) = listed(n, &rule);
+        let rules = format!("<conditionalFormatting>{rules}<sqref>{ranges}</sqref></conditionalFormatting>");
+        build(&format!("<extLst><ext><conditionalFormattings>{rules}</conditionalFormattings></ext></extLst>"))
     };
     let unlimited = Limits { max_records: usize::MAX, ..Limits::default() };
-    let book = read_bytes_with(ruled(10_000, 1), &unlimited).unwrap();
-    assert_eq!(against_itself(&book), Summary::default());
+    for book in [ruled(10_000, 1), extended(10_000)] {
+        let book = read_bytes_with(book, &unlimited).unwrap();
+        assert_eq!(book.sheets[0].conditional_formats.len(), 10_000);
+        assert_eq!(against_itself(&book), Summary::default());
+    }
     // A change to a rule lists its ranges, so what every rule could write is
     // limited: this is a 15 KB file.
-    assert_eq!(code(read_bytes(ruled(2_000, 1))), ErrorCode::InvalidArchive);
+    for book in [ruled(2_000, 1), extended(2_000)] {
+        assert_eq!(code(read_bytes(book)), ErrorCode::InvalidArchive);
+    }
+    assert!(read_bytes(extended(1_000)).is_ok());
     let (base, other) = (read_bytes(ruled(1_000, 1)).unwrap(), read_bytes(ruled(1_000, 2)).unwrap());
     let changed = xldif::diff::compare("a", &base, "b", &other, xldif::diff::CompareOptions::default());
     assert_eq!(changed.summary.objects, 1_000);
