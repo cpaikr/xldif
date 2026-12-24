@@ -32,6 +32,9 @@
   function near(tr) { return tr.classList.contains('x') || filters.some(function (f) { return (mask & f.bit) && tr.classList.contains('y' + f.bit); }); }
 
   var KIND = { value: '값', formula: '수식', format: '서식', row: '행', column: '열', merge: '병합', comment: '메모', validation: '데이터 유효성', conditionalFormat: '조건부 서식', hyperlink: '하이퍼링크', sheet: '시트', name: '이름 정의', theme: '테마', externalLink: '외부 연결' };
+  // What changed of a rule. Properties of a format keep their names.
+  var PROP = { ranges: '적용 범위', rule: '규칙', priority: '우선순위' };
+  function propOf(p) { return PROP[p.name] || p.name; }
   var STATUS = { changed: '변경', onlyBase: '삭제', onlyOther: '추가', moved: '이동', same: '같음' };
   function kindOf(c) { return c.kind === 'value' ? (c.computed ? '계산값' : '입력값') : KIND[c.kind] || c.kind; }
   function statusOf(c) { return c.status === 'onlyBase' ? 'removed' : c.status === 'onlyOther' ? 'added' : c.status === 'moved' ? 'moved' : 'changed'; }
@@ -191,13 +194,13 @@
       var parts = marks[i + '.' + k];
       if (parts) {
         var tr = el('tr'), td = el('td');
-        tr.appendChild(el('th', null, p.name));
+        tr.appendChild(el('th', null, propOf(p)));
         td.colSpan = 2;
         td.appendChild(merged(String(p.base), String(p.other), parts));
         tr.appendChild(td);
         table.appendChild(tr);
       } else {
-        prop(table, p.name, p.base, p.other);
+        prop(table, propOf(p), p.base, p.other);
       }
     });
     if (c.expected && c.kind !== 'value' && c.kind !== 'formula') prop(table, '예상', '', c.expected);
@@ -305,7 +308,7 @@
   // The list of changes with no place in a cell, under the grids, numbered
   // on from the grid's `first` stops. Returns its items in order.
   function line(c, i, s, n) {
-    var detail = s < 0 ? (c.properties || []).map(function (p) { return p.name + ': ' + p.base + ' → ' + p.other; }).join('; ') || val(c.other) || val(c.base) : '';
+    var detail = s < 0 ? (c.properties || []).map(function (p) { return propOf(p) + ': ' + p.base + ' → ' + p.other; }).join('; ') || val(c.other) || val(c.base) : '';
     return '<li class="tone ' + toneOf(c, s, i) + '" data-x="' + i + '"><span class="tag">' + n + '</span><b>' + esc(kindOf(c)) + '</b>' + esc(s < 0 ? c.id : span(c)) + '<span class="status">' + esc(STATUS[c.status] || c.status) + '</span>' + (detail ? '<span class="detail">' + esc(detail) + '</span>' : '') + '</li>';
   }
   function offList(s, first) {

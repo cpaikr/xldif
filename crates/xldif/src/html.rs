@@ -1408,6 +1408,16 @@ mod tests {
     }
 
     #[test]
+    fn what_changed_of_a_rule_reads_in_korean() {
+        for named in ["ranges: '적용 범위'", "rule: '규칙'", "priority: '우선순위'"] {
+            assert!(super::SCRIPT.contains(named), "{named}");
+        }
+        // The card, its marked words, and the list all say it.
+        assert_eq!(super::SCRIPT.matches("propOf(p)").count(), 4);
+        assert_eq!(super::SCRIPT.matches("p.name").count(), 2);
+    }
+
+    #[test]
     fn warnings_read_in_korean_and_keep_the_original() {
         assert_eq!(
             notice(
