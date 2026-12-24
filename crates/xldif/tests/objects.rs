@@ -1404,3 +1404,27 @@ fn merges_and_notes_stay_on_a_row_that_was_typed_over() {
     assert_eq!((notes.len(), notes[0].status), (1, Status::Changed), "{notes:?}");
     assert_eq!((&*notes[0].properties[0].base, &*notes[0].properties[0].other), ("checked", "agreed"));
 }
+
+#[test]
+fn resolving_a_thread_changes_its_comment() {
+    let book = |entries: &[(&str, &str)]| {
+        let entry = |(done, text): &(&str, &str)| {
+            format!(r#"<threadedComment ref="A2" personId="p"{done}><text>{text}</text></threadedComment>"#)
+        };
+        let threads: String = entries.iter().map(entry).collect();
+        let bytes = xldif_fixtures::raw::RawBook::new()
+            .sheet("S", &labelled(&["cash", "loans"]))
+            .sheet_rel("threadedComment", "threads.xml")
+            .part("xl/worksheets/threads.xml", format!("<ThreadedComments>{threads}</ThreadedComments>").as_bytes())
+            .build();
+        read_bytes(bytes).unwrap()
+    };
+    let open = book(&[("", "why?"), ("", "a timing difference")]);
+    let resolved = book(&[(r#" done="1""#, "why?"), ("", "a timing difference")]);
+    assert_eq!(
+        both_ways(&open, &resolved),
+        [["comment Changed resolved no→yes"], ["comment Changed resolved yes→no"]]
+    );
+    let said = book(&[(r#" done="0""#, "why?"), (r#" done="false""#, "a timing difference")]);
+    assert_eq!(objects(&open, &said), [""; 0]);
+}

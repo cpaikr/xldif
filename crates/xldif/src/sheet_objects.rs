@@ -237,7 +237,7 @@ pub fn legacy_comments(text: &str, part: &str, budget: &mut Budget) -> Result<Ve
                 let author = e.attr("authorId").and_then(|a| a.parse::<usize>().ok()).and_then(|a| authors.get(a));
                 let author = author.map_or_else(|| Ok(Arc::default()), |a| budget.share(a))?;
                 let text = decode_xstring(&p.text_of("t", PHONETIC)?);
-                out.push(Comment { row, col, author, text });
+                out.push(Comment { row, col, author, text, resolved: false });
             }
             Event::Eof => return Ok(out),
             _ => {}
@@ -269,7 +269,8 @@ pub fn persons(text: &str, part: &str, budget: &mut Budget) -> Result<People, Er
 
 /// Reads threaded comments into `threads`, one [`Comment`] for each cell:
 /// the first author, and every entry as `author: text` on its own line, in
-/// file order.
+/// file order. `done` says that a thread is resolved (from [MS-XLSX] 2.6.205,
+/// unverified; Excel is expected to write it on the first entry).
 pub fn threaded_comments(
     text: &str,
     part: &str,
@@ -290,11 +291,14 @@ pub fn threaded_comments(
                 let author = e.attr("personId").and_then(|id| people.get(id));
                 let author = author.map_or_else(|| Ok(Arc::default()), |a| budget.share(a))?;
                 let line = format!("{author}: {}", decode_xstring(&p.text_of("text", &[])?));
+                let resolved = truthy(e.attr("done"));
                 match threads.entry((row, col)) {
-                    Entry::Vacant(entry) => _ = entry.insert(Comment { row, col, author, text: line }),
+                    Entry::Vacant(entry) => _ = entry.insert(Comment { row, col, author, text: line, resolved }),
                     Entry::Occupied(mut entry) => {
-                        entry.get_mut().text.push('\n');
-                        entry.get_mut().text.push_str(&line);
+                        let thread = entry.get_mut();
+                        thread.text.push('\n');
+                        thread.text.push_str(&line);
+                        thread.resolved |= resolved;
                     }
                 }
             }

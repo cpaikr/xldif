@@ -7,7 +7,7 @@ use dif_core::align::fnv;
 
 use super::axis::Aligned;
 use super::grid::{Grid, numeric_text, value_bytes};
-use super::{Change, CompareOptions, Kind, Location, Place, Status};
+use super::{Change, CompareOptions, Kind, Location, Place, Property, Status};
 use crate::carry::Carry;
 use crate::cellref::{Range, cell_name, col_name};
 use crate::formula::{self, Token};
@@ -41,7 +41,34 @@ pub(super) enum FormulaDiff {
         moved: Option<Vec<Token>>,
         base: Option<String>,
         other: Option<String>,
+        /// The cells the two fill, when these are not the same: an array
+        /// formula fills more than its own.
+        array: Option<Property>,
     },
+}
+
+/// The cells an array formula or a data table fills. A formula of another kind
+/// fills its own cell, and one entered as an array there does not work the
+/// same: it reads whole ranges where the other takes one cell of each.
+fn filled(f: &Formula) -> Option<Range> {
+    let of_array = matches!(f.kind, FormulaKind::Array | FormulaKind::DataTable);
+    f.range.as_deref().filter(|_| of_array).and_then(Range::parse)
+}
+
+fn array_tokens(range: Range) -> Vec<Token> {
+    formula::tokenize(&range.name())
+}
+
+/// How the cells two formulas fill differ, once the base ones are carried to
+/// the other workbook.
+fn array_range(fb: &Formula, fo: &Formula, carry: Carry<'_>) -> Option<Property> {
+    let ranges = [fb, fo].map(filled);
+    let same = match ranges.map(|r| r.map(array_tokens)) {
+        [Some(from), Some(to)] => formula::same(&carry.follow(&from, &to), &to),
+        [from, to] => from == to,
+    };
+    let [base, other] = ranges.map(|r| r.map_or_else(|| "none".to_owned(), |r| r.name()));
+    (!same).then(|| Property::new("arrayRange", base, other))
 }
 
 pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: Carry<'_>) -> FormulaDiff {
@@ -52,7 +79,7 @@ pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: C
     match (usable(fb), usable(fo)) {
         (None, None) => FormulaDiff::Same,
         (b, o) if b.is_none() || o.is_none() => {
-            FormulaDiff::Changed { expected: None, moved: None, base: text(b), other: text(o) }
+            FormulaDiff::Changed { expected: None, moved: None, base: text(b), other: text(o), array: None }
         }
         (Some(fb), Some(fo)) => {
             let (stored, to) = (formula::tokenize(&fb.text), formula::tokenize(&fo.text));
@@ -63,9 +90,10 @@ pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: C
             // The adjusted base formula is what the other side should read.
             let moved = carry.follow(&read, &to);
             let adjusted = formula::same(&moved, &to);
+            let array = array_range(fb, fo, carry);
             // A reference that the adjustment lost is a change nobody typed,
             // but the formula is broken by it.
-            if adjusted && !formula::loses(&read, &moved) {
+            if adjusted && array.is_none() && !formula::loses(&read, &moved) {
                 // Another number for a link is no change to the text a person
                 // sees; another name for a sheet is one Excel made.
                 if formula::same(&carry.naming.relink(&stored), &to) {
@@ -76,7 +104,8 @@ pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: C
             } else {
                 let expected = || if adjusted { fo.text.clone() } else { carry.naming.written(&moved) };
                 let expected = (!formula::same(&moved, &stored)).then(expected);
-                FormulaDiff::Changed { expected, moved: Some(moved), base: text(Some(fb)), other: text(Some(fo)) }
+                let (base, other) = (text(Some(fb)), text(Some(fo)));
+                FormulaDiff::Changed { expected, moved: Some(moved), base, other, array }
             }
         }
         _ => unreachable!("every combination is covered above"),
@@ -97,8 +126,10 @@ pub(super) struct FormulaEdit {
     pub(super) base: Option<String>,
     pub(super) other: Option<String>,
     pub(super) expected: Option<String>,
+    pub(super) array: Option<Property>,
     /// The base, the other, and the adjusted base formula, each hashed in the
-    /// form it has relative to its cell; an absent one as the empty form.
+    /// form it has relative to its cell; an absent one as the empty form. The
+    /// first two are hashed with the cells they fill as an array.
     pub(super) shape: [u64; 3],
 }
 
@@ -183,9 +214,12 @@ pub(super) fn sheet_changes(
             match diff_formulas(fb, fo, carry) {
                 FormulaDiff::Same => {}
                 FormulaDiff::Adjusted => adjusted += 1,
-                FormulaDiff::Changed { expected, moved, base, other } => {
-                    let form = |tokens: Option<&[Token]>, r: u32, c: u32| {
-                        fnv(&[tokens.map(|t| formula::relative_form(t, r, c)).unwrap_or_default().as_bytes()])
+                FormulaDiff::Changed { expected, moved, base, other, array } => {
+                    let form = |tokens: Option<&[Token]>, f: Option<&Formula>, r: u32, c: u32| {
+                        let array = f.and_then(filled).map(array_tokens);
+                        let forms = [tokens, array.as_deref()]
+                            .map(|t| t.map(|t| formula::relative_form(t, r, c)).unwrap_or_default());
+                        fnv(&forms.each_ref().map(|form| form.as_bytes()))
                     };
                     let [from, to] = [&base, &other].map(|f| f.as_deref().map(formula::tokenize));
                     edits.push(FormulaEdit {
@@ -201,13 +235,14 @@ pub(super) fn sheet_changes(
                             _ => Status::Changed,
                         },
                         shape: [
-                            form(from.as_deref(), rb, cb),
-                            form(to.as_deref(), ro, co),
-                            form(moved.as_deref(), ro, co),
+                            form(from.as_deref(), fb, rb, cb),
+                            form(to.as_deref(), fo, ro, co),
+                            form(moved.as_deref(), None, ro, co),
                         ],
                         base,
                         other,
                         expected,
+                        array,
                     });
                 }
             }
@@ -342,7 +377,7 @@ fn fold_formula_edits(id: &str, edits: Vec<FormulaEdit>) -> Vec<Change> {
             delta: None,
             computed: false,
             expected: first.expected,
-            properties: Vec::new(),
+            properties: first.array.into_iter().collect(),
         }
     };
     blocks.into_iter().map(change).collect()

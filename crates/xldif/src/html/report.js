@@ -33,7 +33,10 @@
 
   var KIND = { value: '값', formula: '수식', format: '서식', row: '행', column: '열', merge: '병합', comment: '메모', validation: '데이터 유효성', conditionalFormat: '조건부 서식', hyperlink: '하이퍼링크', sheet: '시트', name: '이름 정의', theme: '테마', externalLink: '외부 연결' };
   // What changed of a rule. Properties of a format keep their names.
-  var PROP = { ranges: '적용 범위', rule: '규칙', priority: '우선순위' };
+  var PROP = {
+    ranges: '적용 범위', rule: '규칙', priority: '우선순위',
+    resolved: '해결됨', arrayRange: '배열 수식 범위'
+  };
   function propOf(p) { return PROP[p.name] || p.name; }
   var STATUS = { changed: '변경', onlyBase: '삭제', onlyOther: '추가', moved: '이동', same: '같음' };
   function kindOf(c) { return c.kind === 'value' ? (c.computed ? '계산값' : '입력값') : KIND[c.kind] || c.kind; }

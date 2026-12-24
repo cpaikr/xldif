@@ -338,6 +338,10 @@ fn comment_changes(id: &str, b: &Sheet, o: &Sheet, carry: Carry<'_>, common: &Co
         if cb.author != co.author {
             properties.push(Property::new("author", Arc::clone(&cb.author), Arc::clone(&co.author)));
         }
+        if cb.resolved != co.resolved {
+            let [base, other] = [cb, co].map(|c| if c.resolved { "yes" } else { "no" });
+            properties.push(Property::new("resolved", base, other));
+        }
         if !properties.is_empty() {
             let id = format!("{id}:comment:{}:{}", cell_name(cb.row, cb.col), cell_name(co.row, co.col));
             let mut c = change(id, Kind::Comment, Status::Changed, Some(at(cb)), Some(at(co)));

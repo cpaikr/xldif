@@ -37,10 +37,6 @@ Numbers are never reused; a missing one has landed.
 8. **Weekday codes `aaa` and `aaaa`** are shown as those letters
    (`2025-12-19(aaa)`). They are common in Korean workbooks. Decided: `금`
    and `금요일`; the text Excel shows needs a check on Windows.
-9. **Resolving a comment thread** (`done="1"`, from the format's
-   documentation; not seen in a saved file) and **entering the same formula
-   as an array** report nothing, and no document says so. Decided: properties
-   `resolved` and `arrayRange`, the range carried through the alignment.
 17. **With `--formats`**, a change to a gradient fill's colours, the reading
     order, or last-line justification (`justifyLastLine`) reports nothing,
     and no document says so.

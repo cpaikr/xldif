@@ -389,10 +389,11 @@ pub struct Change {
     /// it for the inserted and deleted rows and columns, when that differs
     /// from the base text. The other side's formula differs from this, or
     /// says the same when all that happened to it is that what it read was
-    /// deleted (`#REF!`).
+    /// deleted (`#REF!`), or that it fills other cells (`arrayRange`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected: Option<String>,
-    /// For a format, layout, or object change: what differs.
+    /// For a format, layout, or object change: what differs. For a formula
+    /// change: the cells it fills as an array (`arrayRange`), if they do.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub properties: Vec<Property>,
 }

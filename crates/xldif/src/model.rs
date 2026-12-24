@@ -179,6 +179,8 @@ pub struct Comment {
     pub author: Arc<str>,
     /// The text; for a thread, each entry as `author: text` on its own line.
     pub text: String,
+    /// Whether the thread was marked as resolved.
+    pub resolved: bool,
 }
 
 /// A text in pieces, so that a piece many rules have in common (the style

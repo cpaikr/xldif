@@ -1107,7 +1107,7 @@ fn a_data_tables_input_is_part_of_its_formula() {
     let changes = |other: &str| formula_changes(&base, &book(other, &[]));
     assert_eq!(changes(&table(r#"dt2D="1" dtr="1" r1="B2" r2="B1""#)), ["C3 TABLE(B1,B2) => C3 TABLE(B2,B1)"]);
     assert_eq!(changes(&table(r#"dt2D="0" dtr="1" r1="B1""#)), ["C3 TABLE(B1,B2) => C3 TABLE(B1,)"]);
-    assert_eq!(changes("<f>B1*B2</f>"), ["C3 TABLE(B1,B2) => C3 B1*B2"]);
+    assert_eq!(changes("<f>B1*B2</f>"), ["C3 TABLE(B1,B2) => C3 B1*B2, arrayRange C3 => none"]);
     // Its inputs move with the rows above them, and one that was deleted is
     // lost.
     let added = text("A", "added");
@@ -1115,4 +1115,58 @@ fn a_data_tables_input_is_part_of_its_formula() {
     assert_eq!(formula_changes(&base, &moved), [""; 0]);
     let lost = changes(&table(r#"dt2D="1" dtr="1" r1="B1" r2="B2" del2="1""#));
     assert_eq!(lost, ["C3 TABLE(B1,B2) => C3 TABLE(B1,#REF!)"]);
+}
+
+#[test]
+fn an_array_formula_says_which_cells_it_fills() {
+    // Amounts in A and B, and formulas in C.
+    let book = |formulas: &[&str], above: &[&str]| {
+        let amounts = |n: usize| format!(r#"<c r="A{{r}}"><v>{}</v></c><c r="B{{r}}"><v>{}</v></c>"#, n * 7, n * 11);
+        let formula = |f: &str| format!(r#"<c r="C{{r}}">{f}<v>1</v></c>"#);
+        let lines: Vec<String> = (1..).zip(formulas).map(|(n, f)| amounts(n) + &formula(f)).collect();
+        rows(&above.iter().copied().chain(lines.iter().map(String::as_str)).collect::<Vec<_>>())
+    };
+    let plain = "<f>SUM(A1:A3*B1:B3)</f>";
+    let array = |range: &str| format!(r#"<f t="array" ref="{range}">SUM(A1:A3*B1:B3)</f>"#);
+    let changes = |base: &[&str], other: &[&str]| formula_changes(&book(base, &[]), &book(other, &[]));
+    let (one, two, three) = (array("C1"), array("C1:C2"), array("C1:C3"));
+    let entered = "C1 SUM(A1:A3*B1:B3) => C1 SUM(A1:A3*B1:B3), arrayRange";
+    assert_eq!(changes(&[plain, "", ""], &[&one, "", ""]), [format!("{entered} none => C1")]);
+    assert_eq!(changes(&[&one, "", ""], &[plain, "", ""]), [format!("{entered} C1 => none")]);
+    assert_eq!(changes(&[&two, "", ""], &[&three, "", ""]), [format!("{entered} C1:C2 => C1:C3")]);
+    assert_eq!(changes(&[&three, "", ""], &[&three, "", ""]), [""; 0]);
+    // A formula shared with other cells is no array.
+    let shared = r#"<f t="shared" si="0" ref="C1:C2">SUM(A1:A3*B1:B3)</f>"#;
+    assert_eq!(changes(&[plain, "", ""], &[shared, "", ""]), [""; 0]);
+
+    // The range goes with the rows it is on.
+    let added = text("A", "added");
+    let moved = r#"<f t="array" ref="C2:C4">SUM(A2:A4*B2:B4)</f>"#;
+    assert_eq!(formula_changes(&book(&[&three, "", ""], &[]), &book(&[moved, "", ""], &[&added])), [""; 0]);
+    let shorter = r#"<f t="array" ref="C2:C3">SUM(A2:A4*B2:B4)</f>"#;
+    assert_eq!(
+        formula_changes(&book(&[&three, "", ""], &[]), &book(&[shorter, "", ""], &[&added])),
+        ["C1 SUM(A1:A3*B1:B3) => C2 SUM(A2:A4*B2:B4), expected SUM(A2:A4*B2:B4), arrayRange C1:C3 => C2:C3"]
+    );
+
+    // Entered as an array in each cell, it is one change filled down. Where
+    // the arrays differ, it is not.
+    let each = |array: bool, last: &str| -> Vec<String> {
+        let one = |n: usize| {
+            let range = if n == 3 { last.to_owned() } else { format!("C{n}") };
+            let attributes = if array { format!(r#" t="array" ref="{range}""#) } else { String::new() };
+            format!("<f{attributes}>A{n}*2</f>")
+        };
+        (1..=3).map(one).collect()
+    };
+    let filled = |last: &str| {
+        let [base, other] = [each(false, last), each(true, last)];
+        let [base, other] = [&base, &other].map(|f| f.iter().map(String::as_str).collect::<Vec<_>>());
+        changes(&base, &other)
+    };
+    assert_eq!(filled("C3"), ["C1:C3 A1*2 => C1:C3 A1*2, arrayRange none => C1"]);
+    assert_eq!(
+        filled("C3:C4"),
+        ["C1:C2 A1*2 => C1:C2 A1*2, arrayRange none => C1", "C3 A3*2 => C3 A3*2, arrayRange none => C3:C4"]
+    );
 }

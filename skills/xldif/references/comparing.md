@@ -85,10 +85,10 @@ two serial numbers: date cells are then compared by `date`, and their
 | kind | meaning |
 |---|---|
 | `value` | a stored value changed on a cell present in both (`delta` for numbers, also numbers written as text) |
-| `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it; the same change filled down or across is one change with a range, whose formulas are its first cell's |
+| `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it; the same change filled down or across is one change with a range, whose formulas are its first cell's; `arrayRange` in `properties` says that it fills other cells as an array (`none` for one that is no array) |
 | `format` | with `--formats`: number format, font, fill, borders, alignment, protection, or named style; `properties` lists each one; neighbouring cells with the same change fold into a range |
 | `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
-| `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, compared on the cells both workbooks have; a changed `validation` or `conditionalFormat` has `rule` (what it says), `ranges` (other cells), or `priority` (which of two rules on a cell comes first) in `properties`, and `expected` where Excel would have adjusted its formulas |
+| `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, compared on the cells both workbooks have; a changed `comment` has `text`, `author`, or `resolved` (its thread was marked as resolved, or opened again) in `properties`; a changed `validation` or `conditionalFormat` has `rule` (what it says), `ranges` (other cells), or `priority` (which of two rules on a cell comes first) in `properties`, and `expected` where Excel would have adjusted its formulas |
 | `sheet` | visibility; added, removed, renamed, and moved sheets are sheet statuses |
 | `name`, `theme` | workbook-level, under `objects` |
 | `externalLink` | workbook-level, under `objects`: a file another workbook is linked to on one side only (`onlyBase`, `onlyOther`), or a link that names another file on each side (`changed`, with both targets) |
@@ -143,6 +143,14 @@ when Excel only wrote them another way:
   (`B2+B3` became `B2+#REF!`) was not edited: the row, column, or sheet it
   read was deleted, and Excel wrote `#REF!`. Report it as broken by that
   deletion, and name the deleted row, column, or sheet.
+- `arrayRange` (`none` to `D2`) on a formula whose text is the same means it
+  was entered as an array: it now reads whole ranges where it took one cell of
+  each, so its result can differ. For a formula whose result spills over the
+  cells below, the range is as large as the result was, and can differ because
+  the data did.
+- A data table's formula reads `TABLE(row input, column input)`, as Excel
+  shows it: the cells its values are tried in, one of them blank for a table
+  with one input.
 - A formula names another workbook by number (`[1]Prices!A1`), and the
   number is only a position in that workbook's list of links: xldif
   compares the files, so a renumbered link is not a change. A link
