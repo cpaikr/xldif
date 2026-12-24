@@ -680,8 +680,14 @@ fn html_grids_follow_the_alignment_whatever_is_listed() {
 
     let dir = work.0.join("a-dir");
     std::fs::create_dir(&dir).unwrap();
-    let env = envelope(&failure_run(xldif(["compare", s(&base), s(&other), "-o", s(&dir), "--force"])));
-    assert_eq!(env["error"]["code"], "invalid_argument");
+    // It says so whether or not it may replace a file: `--force` is no help.
+    for more in [&[][..], &["--force"], &["--format", "html"]] {
+        let args = ["compare", s(&base), s(&other), "-o", s(&dir)];
+        let error = &envelope(&failure_run(xldif(args.into_iter().chain(more.iter().copied()))))["error"];
+        assert_eq!(error["code"], "invalid_argument");
+        assert!(error["message"].as_str().unwrap().ends_with("a-dir is a directory"), "{error}");
+        assert_eq!(error["hint"], "give -o a file name, such as report.html");
+    }
     let leftovers: Vec<_> = std::fs::read_dir(&work.0)
         .unwrap()
         .filter_map(Result::ok)

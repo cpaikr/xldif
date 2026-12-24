@@ -258,14 +258,14 @@ fn write_output(path: &Path, bytes: &[u8], inputs: &[&Path], force: bool) -> Res
     if inputs.iter().any(|input| same_file(path, input)) {
         return Err(Error::new(ErrorCode::OutputExists, "refusing to write the report over a compared workbook").into());
     }
-    if path.exists() && !force {
-        return Err(Error::new(ErrorCode::OutputExists, format!("{} already exists", path.display()))
-            .with_hint("pass --force to replace it")
-            .into());
-    }
     if path.is_dir() {
         return Err(Error::new(ErrorCode::InvalidArgument, format!("{} is a directory", path.display()))
             .with_hint("give -o a file name, such as report.html")
+            .into());
+    }
+    if path.exists() && !force {
+        return Err(Error::new(ErrorCode::OutputExists, format!("{} already exists", path.display()))
+            .with_hint("pass --force to replace it")
             .into());
     }
     let io =
