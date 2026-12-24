@@ -106,10 +106,15 @@ over it.
   explain them, then formulas that were rewritten or replaced by typed
   values (`formula` `onlyBase`): those break a model silently.
 - A formula whose text did not change but now reads a different cell, or a
-  total that does not cover an inserted row, is listed with `expected`;
-  explain it as "Excel would have adjusted this to …, but it still reads …".
-  The same goes for a validation, a conditional format, or a defined name
-  with the same text on both sides.
+  total that does not cover a row inserted among its lines, is listed with
+  `expected`; explain it as "Excel would have adjusted this to …, but it
+  still reads …". The same goes for a validation, a conditional format, or a
+  defined name with the same text on both sides.
+- A row inserted right below the last line of a total, or above its first, is
+  not in the total: Excel does not extend the range for it. The total has not
+  changed then and is not listed. When an inserted row lies beside a total,
+  read the total's formula (`xldif cells OTHER --sheet NAME --range D14`), and
+  say so if the new figure is not in it.
 - A formula or defined name whose `expected` is what the other workbook has
   (`B2+B3` became `B2+#REF!`) was not edited: the row, column, or sheet it
   read was deleted, and Excel wrote `#REF!`. Report it as broken by that
