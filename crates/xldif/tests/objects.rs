@@ -1071,6 +1071,48 @@ fn a_rule_that_lost_a_reference_is_a_change() {
     }
 }
 
+/// Of two conditional formats on one cell the first one wins.
+#[test]
+fn the_order_of_conditional_formats_counts_where_they_share_a_cell() {
+    let [a, b, c] = [("B2:B10", "B2&gt;1"), ("B2:B10", "B2&gt;2"), ("C2:C10", "C2&gt;3")];
+    let ordered = |rules: &[(&str, &str)]| sheet(&LINES, &rules_xml(rules), &[]);
+    let base = ordered(&[a, b, c]);
+    let passed = both_ways(&base, &ordered(&[b, a, c]));
+    assert_eq!(passed[0].len(), 1, "{passed:?}");
+    let numbers = |line: &str| line.rsplit(' ').next().unwrap().to_owned();
+    let (there, back) = (numbers(&passed[0][0]), numbers(&passed[1][0]));
+    assert!(passed.iter().all(|found| found.len() == 1 && found[0].contains(" priority ")), "{passed:?}");
+    assert_eq!(there.split('→').rev().collect::<Vec<_>>().join("→"), back);
+    // One that shares no cell with those it passed.
+    assert!(objects(&base, &ordered(&[c, a, b])).is_empty());
+    // Nor does it when it shares one with a rule it did not pass.
+    let last = ("B2:C10", "B2&gt;4");
+    assert!(objects(&ordered(&[a, c, last]), &ordered(&[c, a, last])).is_empty());
+    // One row is enough, and so are the cells it covers now.
+    let below = ("B10:B11", "B10&gt;4");
+    assert_eq!(objects(&ordered(&[a, below]), &ordered(&[below, a])).len(), 1);
+    let found = objects(&ordered(&[a, c]), &ordered(&[c, ("B2:C10", a.1)]));
+    assert_eq!(found, ["conditionalFormat Changed ranges B2:B10→B2:C10 priority 1→2"]);
+    // The number says the order, not where it is in the file.
+    let numbered = |numbers: [u32; 2]| {
+        let rule = |((sqref, f), n): ((&str, &str), u32)| {
+            format!(
+                r#"<conditionalFormatting sqref="{sqref}"><cfRule type="expression" priority="{n}"><formula>{f}</formula></cfRule></conditionalFormatting>"#
+            )
+        };
+        sheet(&LINES, &[a, b].into_iter().zip(numbers).map(rule).collect::<String>(), &[])
+    };
+    assert!(objects(&numbered([1, 2]), &numbered([4, 7])).is_empty());
+    assert_eq!(objects(&numbered([1, 2]), &numbered([7, 4])).len(), 1);
+    // A part of the first one that is below the second now is not the same
+    // rule on all its cells.
+    let found = objects(&ordered(&[a, b]), &ordered(&[("B2:B5", "B2&gt;1"), b, ("B6:B10", "B6&gt;1")]));
+    assert_eq!(found, ["conditionalFormat Changed ranges B2:B10→B2:B5", "conditionalFormat OnlyOther B6:B10"]);
+    // With nothing between them it is.
+    let found = objects(&ordered(&[a, b]), &ordered(&[("B2:B5", "B2&gt;1"), ("B6:B10", "B6&gt;1"), b]));
+    assert!(found.is_empty(), "{found:?}");
+}
+
 /// One program writes what another leaves out, and each has its own ids.
 #[test]
 fn a_rule_written_another_way_is_no_change() {

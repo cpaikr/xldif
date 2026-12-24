@@ -44,10 +44,6 @@ Numbers are never reused; a missing one has landed.
    `vertical="bottom"`, and a row height of `15` against `15.0`.
    (Excel itself writes `horizontal="general"`, `vertical="bottom"`,
    `justifyLastLine="0"`, and `readingOrder="0"`.)
-7. **Conditional formats that swap only their priority** report nothing,
-   though PLAN.md says priority is compared. Decided: compare the order of
-   the matched rules (`align::longest_increasing`), not the numbers, which
-   any added rule renumbers; property `priority`.
 8. **Weekday codes `aaa` and `aaaa`** are shown as those letters
    (`2025-12-19(aaa)`). They are common in Korean workbooks. Decided: `금`
    and `금요일`; the text Excel shows needs a check on Windows.

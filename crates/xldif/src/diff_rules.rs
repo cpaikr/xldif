@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dif_core::align::fnv;
+use dif_core::align::{fnv, longest_increasing};
 
 use crate::carry::Carry;
 use crate::cellref::Range;
@@ -371,6 +371,52 @@ fn grouped<'a>(kind: Kind, mut rules: Vec<(&'a RangeRule, Says)>) -> Vec<Group<'
     groups
 }
 
+/// Which of the matched rules, given by their places on both sides, are after
+/// another one than they were that they share a cell with. Of two that passed
+/// each other it is the one with fewer rules in their old order, and the same
+/// one whichever workbook is the base.
+fn reordered(pairs: &[(usize, usize)], [left, right]: [&Side<'_>; 2]) -> Vec<usize> {
+    let mut by_base: Vec<usize> = (0..pairs.len()).collect();
+    by_base.sort_unstable_by_key(|&k| pairs[k].0);
+    if by_base.is_sorted_by_key(|&k| pairs[k].1) {
+        return Vec::new();
+    }
+    let mut by_other = by_base.clone();
+    by_other.sort_unstable_by_key(|&k| pairs[k].1);
+    let name = |(group, _): &(Group<'_>, Covered)| {
+        let texts = group.first().rule.0.iter().map(|text| text.as_bytes());
+        fnv(&texts.chain(group.first().formulas.iter().map(String::as_bytes)).collect::<Vec<_>>())
+    };
+    let names = |order: &[usize]| {
+        order.iter().map(|&k| name(&left[pairs[k].0]).wrapping_add(name(&right[pairs[k].1]))).collect::<Vec<_>>()
+    };
+    let kept: HashSet<usize> = if names(&by_base) <= names(&by_other) {
+        longest_increasing(&by_base.iter().map(|&k| pairs[k].1).collect::<Vec<_>>())
+            .into_iter()
+            .map(|i| by_base[i])
+            .collect()
+    } else {
+        longest_increasing(&by_other.iter().map(|&k| pairs[k].0).collect::<Vec<_>>())
+            .into_iter()
+            .map(|i| by_other[i])
+            .collect()
+    };
+    let mut passed = vec![false; pairs.len()];
+    let cells = |(i, j): (usize, usize)| {
+        let (on, on_now) = (&left[i].1, &right[j].1);
+        let again = on_now.cells.iter().filter(|_| on.number != on_now.number);
+        on.cells.iter().chain(again).flat_map(|cells| cells.iter().copied())
+    };
+    let ranges = pairs.iter().enumerate().flat_map(|(k, &pair)| cells(pair).map(move |r| (k, r)));
+    let looked_at_all = overlapping(ranges.collect(), |a, b| {
+        if (pairs[a].0 < pairs[b].0) != (pairs[a].1 < pairs[b].1) {
+            passed[a] = true;
+            passed[b] = true;
+        }
+    });
+    by_base.into_iter().filter(|k| !kept.contains(k) && (passed[*k] || !looked_at_all)).collect()
+}
+
 fn ranges_name(ranges: &[Range]) -> String {
     ranges.iter().map(Range::name).collect::<Vec<_>>().join(" ")
 }
@@ -511,10 +557,16 @@ impl<'a> Rules<'a> {
     fn changes(&self) -> Vec<Change> {
         let ([left, right], numbered) = self.sides();
         let pairs = matched(self.kind, [&left, &right]);
+        let mut passed = vec![false; pairs.len()];
+        if self.kind == Kind::ConditionalFormat {
+            for k in reordered(&pairs, [&left, &right]) {
+                passed[k] = true;
+            }
+        }
         // Where base cells are now.
         let now_at = |cells: &[Range]| if numbered { self.common.written(cells) } else { None };
         let mut out = Vec::new();
-        for &(i, j) in &pairs {
+        for (&(i, j), passed) in pairs.iter().zip(passed) {
             let ((l, on), (r, on_now)) = (&left[i], &right[j]);
             let same_text = l.says == r.says;
             // Rules that lost different references say the same now, but did
@@ -523,7 +575,7 @@ impl<'a> Rules<'a> {
             for &(place, rule) in l.rules.iter().filter(|(_, rule)| same_text && loses(rule, r.first())) {
                 lost.entry(formulas_at(rule, HERE)).or_default().push((place, rule));
             }
-            if same_text && on.number == on_now.number && lost.is_empty() {
+            if same_text && on.number == on_now.number && !passed && lost.is_empty() {
                 continue;
             }
             let (was, now) = (Shown::new(l.first(), l.ranges()), Shown::new(r.first(), r.ranges()));
@@ -534,6 +586,10 @@ impl<'a> Rules<'a> {
                 let is = now.name();
                 let (should, is) = apart(&should, &is, MAX_SHOWN);
                 properties.push(Property::new("ranges", should.into_owned(), is.into_owned()));
+            }
+            if passed {
+                let number = |rule: &RangeRule| rule.priority.map_or_else(|| "none".to_owned(), |n| n.to_string());
+                properties.push(Property::new("priority", number(was.rule), number(now.rule)));
             }
             let lost_by_all = lost.len() == 1 && lost.values().all(|rules| rules.len() == l.rules.len());
             if !same_text || lost_by_all {
@@ -641,6 +697,21 @@ mod tests {
         assert!(changes(&base, &[rule("D2:D9", "b"), rule("C2:C9 B2:B9", "a")]).is_empty());
         let found = changes(&base, &[rule("B2:C9", "a"), rule("D2:D9", "b")]);
         assert_eq!(found, ["s:validation:B2:B9 C2:C9:B2:C9 1"]);
+    }
+
+    #[test]
+    fn a_rule_that_passed_others_is_listed_when_too_many_share_a_cell_to_tell_which() {
+        let ranges: Arc<[Range]> = [Range::parse("A1:A9").unwrap()].into();
+        let passed = |count: usize| {
+            let same_cells = |i: usize| RangeRule { ranges: Arc::clone(&ranges), ..rule("A1", &i.to_string()) };
+            let mut base: Vec<RangeRule> = (0..count).map(same_cells).collect();
+            base.extend([rule("A20:A29", "a"), rule("C20:C29", "c")]);
+            let mut other = base.clone();
+            other.swap(count, count + 1);
+            changes(Kind::ConditionalFormat, &base, &other).len()
+        };
+        assert_eq!(passed(100), 0);
+        assert_eq!(passed((2 * MAX_PAIRS).isqrt() + 8), 1);
     }
 
     #[test]

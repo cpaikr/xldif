@@ -202,7 +202,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   The work is counted in intervals: past 16 million for one sheet pair,
   ranges compare as they are written, which can list a rule that was only
   split. Past 32 million pairs of ranges, whether two conditional formats
-  share a cell is not known, and rules are not joined.
+  share a cell is not known: rules are not joined then, and every one that
+  moved in the order is listed.
 - **Stored values only.** The reader takes each cell's cached result as
   written; nothing is recalculated. `inspect` warns when values may be stale
   (manual calculation, recalculate-on-open, formulas without a result).
@@ -325,7 +326,7 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - [`crates/xldif/tests/objects.rs`](crates/xldif/tests/objects.rs) covers
   formats, layout, and every object kind on `rust_xlsxwriter` output,
   including an inserted row that every object must follow, and, on written
-  XML, rules in pieces, what they leave unsaid, objects on
+  XML, rules in pieces, their order, what they leave unsaid, objects on
   inserted, deleted, and blank rows, and rules whose ranges or formulas read
   deleted, inserted, moved, or typed-over rows and other sheets.
 - [`crates/xldif/tests/compare.rs`](crates/xldif/tests/compare.rs) covers each

@@ -88,7 +88,7 @@ two serial numbers: date cells are then compared by `date`, and their
 | `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it; the same change filled down or across is one change with a range, whose formulas are its first cell's |
 | `format` | with `--formats`: number format, font, fill, borders, alignment, protection, or named style; `properties` lists each one; neighbouring cells with the same change fold into a range |
 | `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
-| `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, compared on the cells both workbooks have; a changed `validation` or `conditionalFormat` has `rule` (what it says) or `ranges` (other cells) in `properties`, and `expected` where Excel would have adjusted its formulas |
+| `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, compared on the cells both workbooks have; a changed `validation` or `conditionalFormat` has `rule` (what it says), `ranges` (other cells), or `priority` (which of two rules on a cell comes first) in `properties`, and `expected` where Excel would have adjusted its formulas |
 | `sheet` | visibility; added, removed, renamed, and moved sheets are sheet statuses |
 | `name`, `theme` | workbook-level, under `objects` |
 | `externalLink` | workbook-level, under `objects`: a file another workbook is linked to on one side only (`onlyBase`, `onlyOther`), or a link that names another file on each side (`changed`, with both targets) |
@@ -116,6 +116,8 @@ when Excel only wrote them another way:
 - A rule that lost a reference because its row, column, or sheet was deleted
   is listed with `rule`, and `expected` is what the other workbook has: the
   rule no longer works, which the deletion doesn't say.
+- `priority` has the numbers as written. It's listed only for a rule that
+  passed another one on the same cells.
 - The names that belong to a sheet only one workbook has are covered by that
   sheet's own change.
 
