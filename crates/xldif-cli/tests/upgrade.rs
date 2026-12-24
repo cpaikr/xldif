@@ -1,137 +1,88 @@
-//! `xldif upgrade` as an external process: a copied test executable,
-//! posing as an older release archive build, upgrades itself from a local
-//! release origin.
+//! `xldif upgrade` as an external process: a copied test executable, posing as
+//! an older release archive build, upgrades itself from a local release origin.
 //!
 //! The origin and the pose (`XLDIF_RELEASE_ORIGIN`,
-//! `XLDIF_FIXTURE_ARCHIVE_TARGET`, `XLDIF_FIXTURE_VERSION`) are honored by
-//! debug builds only, so these tests run only in debug builds.
+//! `XLDIF_FIXTURE_ARCHIVE_TARGET`, `XLDIF_FIXTURE_VERSION`) are honored by debug
+//! builds only, so these tests run only in debug builds.
 #![cfg(debug_assertions)]
 
-use std::{
-    collections::HashMap,
-    env::consts::EXE_SUFFIX,
-    fmt::Write as _,
-    io::{Cursor, Read, Write},
-    net::TcpListener,
-    path::PathBuf,
-    process::{Command, Output},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
-    thread,
-    time::Duration,
-};
+mod common;
 
-use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+use std::env::consts::EXE_SUFFIX;
+use std::io::{Cursor, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Duration;
 
-const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const TARGET: &str = "x86_64-pc-windows-msvc";
+use serde_json::Value;
+use sha2::{Digest as _, Sha256};
+
+use common::{Answer, CURRENT, DEAD_PROXY, LATEST_MANIFEST, Origin, TARGET, manifest};
+
 const OLDER: &str = "0.0.0";
-const LATEST_MANIFEST_PATH: &str = "/cpaikr/xldif/releases/latest/download/release-manifest.json";
+const NEWER: &str = "999.0.0";
 
-type Routes = Arc<Mutex<HashMap<String, Vec<u8>>>>;
-
-/// A local release origin and a copied xldif in a scratch directory.
+/// A release origin and a copied xldif in a folder of its own.
 struct Fixture {
-    origin: String,
-    directory: PathBuf,
-    routes: Routes,
-    requests: Arc<Mutex<Vec<String>>>,
-    stop: Arc<AtomicBool>,
-    server: Option<thread::JoinHandle<()>>,
+    origin: Origin,
+    directory: tempfile::TempDir,
 }
 
 impl Fixture {
     fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "xldif-upgrade-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&directory);
-        std::fs::create_dir(&directory).unwrap();
-        std::fs::copy(env!("CARGO_BIN_EXE_xldif"), directory.join(format!("xldif{EXE_SUFFIX}"))).unwrap();
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        listener.set_nonblocking(true).unwrap();
-        let routes = Routes::default();
-        let requests = Arc::new(Mutex::new(Vec::new()));
-        let stop = Arc::new(AtomicBool::new(false));
-        let server = {
-            let (routes, requests, stop) = (routes.clone(), requests.clone(), stop.clone());
-            thread::spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((socket, _)) => {
-                            let (routes, requests) = (routes.clone(), requests.clone());
-                            thread::spawn(move || serve(socket, &routes, &requests));
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(2));
-                        }
-                        Err(error) => panic!("fixture accept: {error}"),
-                    }
-                }
-            })
-        };
-        Self { origin, directory, routes, requests, stop, server: Some(server) }
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_xldif"), directory.path().join(format!("xldif{EXE_SUFFIX}"))).unwrap();
+        Self { origin: Origin::start(), directory }
     }
 
     fn executable(&self) -> PathBuf {
-        self.directory.join(format!("xldif{EXE_SUFFIX}"))
+        self.directory.path().join(format!("xldif{EXE_SUFFIX}"))
     }
 
-    /// Publishes `version` with an archive for `target` holding `executable`;
-    /// `sha256` replaces the archive's true digest when given.
-    fn publish(&self, version: &str, target: Option<&str>, executable: &[u8], sha256: Option<&str>) {
-        let tag = format!("v{version}");
-        let mut targets = Vec::new();
-        let mut routes = self.routes.lock().unwrap();
-        if let Some(target) = target {
-            let name = format!("xldif-{tag}-{target}");
-            let bytes = archive(&name, executable);
-            let digest = sha256.map_or_else(
-                || {
-                    let mut hex = String::with_capacity(64);
-                    for byte in Sha256::digest(&bytes) {
-                        write!(hex, "{byte:02x}").unwrap();
-                    }
-                    hex
-                },
-                str::to_owned,
-            );
-            targets.push(json!({"target": target, "archive": format!("{name}.zip"), "sha256": digest}));
-            routes.insert(format!("/cpaikr/xldif/releases/download/{tag}/{name}.zip"), bytes);
-        }
-        let manifest = json!({"version": version, "tag": tag, "sourceRevision": "0", "targets": targets});
-        routes.insert(LATEST_MANIFEST_PATH.to_owned(), manifest.to_string().into_bytes());
+    fn installed(&self) -> Vec<u8> {
+        std::fs::read(self.executable()).unwrap()
     }
 
-    /// Runs the copied xldif posing as `version` of a release archive
-    /// build, or as a source build when `version` is `None`.
+    /// Publishes `version` with an archive that holds `executable`; `sha256`
+    /// replaces the archive's true digest when given.
+    fn publish(&self, version: &str, executable: &[u8], sha256: Option<&str>) {
+        let name = format!("xldif-v{version}-{TARGET}");
+        let archive = archive(&name, executable);
+        let digest = sha256.map_or_else(|| sha256_hex(&archive), str::to_owned);
+        self.origin.answer(LATEST_MANIFEST, Answer::Body(manifest(version, &[(TARGET, &digest)])));
+        self.origin.answer(&format!("/cpaikr/xldif/releases/download/v{version}/{name}.zip"), Answer::Body(archive));
+    }
+
+    /// Runs the copied xldif posing as `version` of a release archive build, or
+    /// as a source build when `version` is `None`.
     fn run(&self, version: Option<&str>, args: &[&str]) -> Output {
-        let mut command = Command::new(self.executable());
+        self.run_as(&self.executable(), version, args)
+    }
+
+    /// As [`Self::run`], started by the name `executable`.
+    fn run_as(&self, executable: &Path, version: Option<&str>, args: &[&str]) -> Output {
+        let mut command = Command::new(executable);
         command
             .args(args)
-            .current_dir(&self.directory)
-            .env("XLDIF_RELEASE_ORIGIN", &self.origin)
-            .env("XLDIF_CACHE_DIR", self.directory.join("cache"))
+            .current_dir(self.directory.path())
+            .env("XLDIF_RELEASE_ORIGIN", &self.origin.address)
+            .env("XLDIF_CACHE_DIR", self.directory.path().join("cache"))
             .env("XLDIF_NO_UPDATE_CHECK", "1")
+            .env(DEAD_PROXY.0, DEAD_PROXY.1)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
             .env_remove("XLDIF_FIXTURE_ARCHIVE_TARGET")
             .env_remove("XLDIF_FIXTURE_VERSION");
         if let Some(version) = version {
             command.env("XLDIF_FIXTURE_ARCHIVE_TARGET", TARGET).env("XLDIF_FIXTURE_VERSION", version);
         }
-        // Linux refuses to run a file while another test's child, forked
-        // as it was being copied, still holds it open for writing (ETXTBSY);
-        // that clears within moments.
+        // Linux refuses to run a file while another test's child, forked as it
+        // was being copied, still holds it open for writing (ETXTBSY); that
+        // clears within moments.
         for _ in 0..50 {
             match command.output() {
                 Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                    thread::sleep(Duration::from_millis(100));
+                    std::thread::sleep(Duration::from_millis(100));
                 }
                 result => return result.unwrap(),
             }
@@ -139,69 +90,50 @@ impl Fixture {
         command.output().unwrap()
     }
 
-    fn requests(&self) -> Vec<String> {
-        self.requests.lock().unwrap().clone()
+    fn downloads(&self) -> usize {
+        self.origin.requests("/releases/download/")
     }
 
-    fn archive_requests(&self) -> usize {
-        self.requests().iter().filter(|path| path.contains("/releases/download/")).count()
-    }
-
-    /// The scratch files upgrades leave beside the executable.
-    fn leftovers(&self, prefix: &str) -> usize {
-        std::fs::read_dir(&self.directory)
-            .unwrap()
-            .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(prefix))
-            .count()
+    /// The files upgrades leave beside the executable, but for the lock.
+    fn leftovers(&self) -> Vec<String> {
+        let kept = [format!("xldif{EXE_SUFFIX}"), ".xldif-upgrade.lock".to_owned()];
+        let entries = std::fs::read_dir(self.directory.path()).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| !kept.contains(name)).collect()
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        self.server.take().unwrap().join().unwrap();
-        let _ = std::fs::remove_dir_all(&self.directory);
-    }
+fn sha256_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    Sha256::digest(bytes).iter().fold(String::new(), |mut hex, byte| {
+        write!(hex, "{byte:02x}").unwrap();
+        hex
+    })
 }
 
-fn serve(mut socket: std::net::TcpStream, routes: &Mutex<HashMap<String, Vec<u8>>>, requests: &Mutex<Vec<String>>) {
-    // Windows inherits the listener's nonblocking mode on accepted sockets.
-    socket.set_nonblocking(false).unwrap();
-    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    let mut request = Vec::new();
-    let mut byte = [0];
-    while !request.ends_with(b"\r\n\r\n") {
-        if socket.read_exact(&mut byte).is_err() {
-            return;
-        }
-        request.push(byte[0]);
-    }
-    let headers = String::from_utf8(request).unwrap();
-    let path = headers.split_whitespace().nth(1).unwrap_or_default().to_owned();
-    requests.lock().unwrap().push(path.clone());
-    let (status, body) = routes.lock().unwrap().get(&path).map_or((404, Vec::new()), |body| (200, body.clone()));
-    let headers = format!(
-        "HTTP/1.1 {status} Fixture\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = socket.write_all(headers.as_bytes());
-    let _ = socket.write_all(&body);
+/// The files the release workflow packs, as its Package step lists and checks
+/// them.
+fn packed_files() -> Vec<&'static str> {
+    let workflow = include_str!("../../../.github/workflows/release.yml");
+    let files = workflow.lines().find_map(|line| line.trim().strip_prefix("files=(")?.strip_suffix(')'));
+    files.expect("the Package step lists its files").split_whitespace().collect()
 }
 
-/// A release archive as the release workflow packs it.
+/// A release archive as the workflow packs it, with a document no release has
+/// yet: a later one may add it.
 fn archive(root: &str, executable: &[u8]) -> Vec<u8> {
     let options = zip::write::SimpleFileOptions::default();
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.add_directory(format!("{root}/"), options).unwrap();
-    for (name, bytes) in [("xldif.exe", executable), ("README.md", b"readme"), ("LICENSE.md", b"license")] {
+    for name in packed_files().into_iter().chain(["CHANGELOG.md"]) {
         writer.start_file(format!("{root}/{name}"), options).unwrap();
-        writer.write_all(bytes).unwrap();
+        writer.write_all(if name == "xldif.exe" { executable } else { b"document" }).unwrap();
     }
     writer.finish().unwrap().into_inner()
 }
 
-/// The test executable with bytes appended, which still runs and reports
-/// this version but is distinguishable from the installed copy.
+/// The test executable with bytes appended, which still runs and reports this
+/// version but is distinguishable from the installed copy.
 fn new_executable() -> Vec<u8> {
     let mut bytes = std::fs::read(env!("CARGO_BIN_EXE_xldif")).unwrap();
     bytes.extend_from_slice(b"xldif-upgrade-fixture");
@@ -212,98 +144,162 @@ fn envelope(output: &Output, ok: bool) -> Value {
     assert_eq!(output.status.success(), ok, "{}", String::from_utf8_lossy(&output.stdout));
     assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
     let value: Value = serde_json::from_slice(&output.stdout).expect("one JSON envelope");
-    assert_eq!(value["ok"], ok);
-    assert_eq!(value["command"], "upgrade");
+    assert_eq!((&value["ok"], &value["command"]), (&Value::Bool(ok), &Value::from("upgrade")));
     value
+}
+
+/// xldif 0.2.0 to 0.4.1 upgrade only to an archive of exactly these files.
+#[test]
+fn the_release_workflow_packs_what_released_versions_accept() {
+    assert_eq!(packed_files(), ["xldif.exe", "README.md", "LICENSE.md"]);
 }
 
 #[test]
 fn upgrade_replaces_the_running_executable_after_verifying_it() {
     let fixture = Fixture::new();
-    let installed = std::fs::read(fixture.executable()).unwrap();
+    let installed = fixture.installed();
     let new = new_executable();
-    fixture.publish(CURRENT, Some(TARGET), &new, None);
+    fixture.publish(CURRENT, &new, None);
+    std::fs::write(fixture.directory.path().join(".xldif-old-1.exe"), "left").unwrap();
 
     let check = envelope(&fixture.run(Some(OLDER), &["upgrade", "--check"]), true);
     assert_eq!(check["result"]["status"], "update_available");
     assert_eq!(check["result"]["currentVersion"], OLDER);
     assert_eq!(check["result"]["latestVersion"], CURRENT);
     assert_eq!(check["result"]["target"], TARGET);
-    assert_eq!(fixture.archive_requests(), 0, "--check downloads no archive");
-    assert_eq!(std::fs::read(fixture.executable()).unwrap(), installed);
+    assert_eq!(fixture.downloads(), 0, "--check downloads no archive");
+    assert_eq!(fixture.installed(), installed);
+    assert!(!fixture.directory.path().join(".xldif-upgrade.lock").exists(), "--check writes nothing");
+    assert_eq!(fixture.leftovers(), [".xldif-old-1.exe"], "--check removes nothing");
 
     let upgraded = envelope(&fixture.run(Some(OLDER), &["upgrade"]), true);
     assert_eq!(upgraded["result"]["status"], "upgraded");
     assert_eq!(upgraded["result"]["releaseUrl"], format!("https://github.com/cpaikr/xldif/releases/tag/v{CURRENT}"));
-    assert_eq!(std::fs::read(fixture.executable()).unwrap(), new);
-    assert_eq!(fixture.leftovers(".xldif-new-"), 0);
+    assert_eq!(fixture.installed(), new);
     // Windows keeps the replaced image until a later upgrade removes it.
-    assert!(fixture.leftovers(".xldif-old-") <= 1);
+    let only_a_backup = |names: Vec<String>| {
+        assert!(names.len() <= usize::from(cfg!(windows)), "{names:?}");
+        assert!(names.iter().all(|name| name.starts_with(".xldif-old-")), "{names:?}");
+    };
+    only_a_backup(fixture.leftovers());
 
-    // The replaced executable runs, and a later upgrade removes leftovers.
+    // The replaced executable runs, and a later upgrade removes leftovers, also
+    // those of releases that staged under another name.
+    std::fs::write(fixture.directory.path().join(".xldif-new-1.exe"), "left").unwrap();
     let again = envelope(&fixture.run(Some(OLDER), &["upgrade"]), true);
     assert_eq!(again["result"]["status"], "upgraded");
-    assert!(fixture.leftovers(".xldif-old-") <= 1);
+    only_a_backup(fixture.leftovers());
 
     let current = envelope(&fixture.run(Some(CURRENT), &["upgrade"]), true);
     assert_eq!(current["result"]["status"], "up_to_date");
     // The replaced image no longer runs, so even an upgrade with nothing to
     // install removes it.
-    assert_eq!(fixture.leftovers(".xldif-old-"), 0);
-    let ahead = envelope(&fixture.run(Some("999.0.0"), &["upgrade"]), true);
+    assert_eq!(fixture.leftovers(), [""; 0]);
+    let ahead = envelope(&fixture.run(Some(NEWER), &["upgrade"]), true);
     assert_eq!(ahead["result"]["status"], "ahead");
+}
+
+#[test]
+fn an_upgrade_started_through_a_link_replaces_the_file_it_leads_to() {
+    let fixture = Fixture::new();
+    let new = new_executable();
+    fixture.publish(CURRENT, &new, None);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let link = elsewhere.path().join(format!("xldif{EXE_SUFFIX}"));
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(fixture.executable(), &link);
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(fixture.executable(), &link);
+    if cfg!(windows) && made.is_err() {
+        eprintln!("skipped: this account may not create symbolic links");
+        return;
+    }
+    made.unwrap();
+    let upgraded = envelope(&fixture.run_as(&link, Some(OLDER), &["upgrade"]), true);
+    assert_eq!(upgraded["result"]["status"], "upgraded");
+    assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink(), "the link stays");
+    assert_eq!(fixture.installed(), new);
+    assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 1, "nothing is left beside the link");
 }
 
 #[test]
 fn a_failed_verification_leaves_the_installation_unchanged() {
     let fixture = Fixture::new();
-    let installed = std::fs::read(fixture.executable()).unwrap();
-
-    fixture.publish(CURRENT, Some(TARGET), &new_executable(), Some(&"0".repeat(64)));
-    let digest = envelope(&fixture.run(Some(OLDER), &["upgrade"]), false);
-    assert_eq!(digest["error"]["code"], "verification_failed");
-
+    let installed = fixture.installed();
+    let refused = |version: &str, executable: &[u8], sha256: Option<&str>, why: &str| {
+        fixture.publish(version, executable, sha256);
+        let envelope = envelope(&fixture.run(Some(OLDER), &["upgrade"]), false);
+        assert_eq!(envelope["error"]["code"], "verification_failed", "{why}");
+        assert!(envelope["error"]["message"].as_str().unwrap().contains(why), "{envelope}");
+        assert_eq!(fixture.installed(), installed, "{why}");
+        assert_eq!(fixture.leftovers(), [""; 0], "{why}");
+    };
+    refused(CURRENT, &new_executable(), Some(&"0".repeat(64)), "does not match the release's SHA-256");
     // The archive's executable reports this version, not the release's.
-    fixture.publish("999.0.0", Some(TARGET), &new_executable(), None);
-    let version = envelope(&fixture.run(Some(OLDER), &["upgrade"]), false);
-    assert_eq!(version["error"]["code"], "verification_failed");
-    assert!(version["error"]["message"].as_str().unwrap().contains("999.0.0"));
-
-    assert_eq!(std::fs::read(fixture.executable()).unwrap(), installed);
-    assert_eq!(fixture.leftovers(".xldif-new-") + fixture.leftovers(".xldif-old-"), 0);
+    refused(NEWER, &new_executable(), None, "does not report xldif 999.0.0");
+    // The digest matches, but the file is no program.
+    refused(CURRENT, b"not a program", None, "the downloaded executable");
 }
 
 #[test]
-fn a_release_without_this_targets_archive_is_reported_and_refused() {
+fn a_second_upgrade_in_the_same_folder_is_refused_before_any_request() {
     let fixture = Fixture::new();
-    fixture.publish(CURRENT, None, &[], None);
+    let installed = fixture.installed();
+    fixture.publish(CURRENT, &new_executable(), None);
+    let lock = std::fs::File::create(fixture.directory.path().join(".xldif-upgrade.lock")).unwrap();
+    lock.lock().unwrap();
+    let refused = envelope(&fixture.run(Some(OLDER), &["upgrade"]), false);
+    assert_eq!(refused["error"]["code"], "upgrade_in_progress");
+    assert_eq!(fixture.origin.heads().len(), 0);
+    assert_eq!(fixture.installed(), installed);
+    // --check changes nothing, so it needs no lock.
+    let check = envelope(&fixture.run(Some(OLDER), &["upgrade", "--check"]), true);
+    assert_eq!(check["result"]["status"], "update_available");
+    // The lock goes with its holder; the file it left does not block.
+    drop(lock);
+    let upgraded = envelope(&fixture.run(Some(OLDER), &["upgrade"]), true);
+    assert_eq!(upgraded["result"]["status"], "upgraded");
+}
+
+#[test]
+fn a_release_that_cannot_be_installed_is_refused() {
+    let fixture = Fixture::new();
+    let failed = |args: &[&str], code: &str| {
+        let envelope = envelope(&fixture.run(Some(OLDER), args), false);
+        assert_eq!(envelope["error"]["code"], code, "{envelope}");
+    };
+    failed(&["upgrade", "--check"], "release_unavailable");
+    let latest = |manifest: Vec<u8>| fixture.origin.answer(LATEST_MANIFEST, Answer::Body(manifest));
+    // No archive for this target.
+    latest(manifest(CURRENT, &[("aarch64-apple-darwin", &"0".repeat(64))]));
     let check = envelope(&fixture.run(Some(OLDER), &["upgrade", "--check"]), true);
     assert_eq!(check["result"]["status"], "incomplete_distribution");
-    let upgrade = envelope(&fixture.run(Some(OLDER), &["upgrade"]), false);
-    assert_eq!(upgrade["error"]["code"], "release_incomplete");
-    assert_eq!(fixture.archive_requests(), 0);
-}
-
-#[test]
-fn a_missing_manifest_is_a_failure() {
-    let fixture = Fixture::new();
-    let output = envelope(&fixture.run(Some(OLDER), &["upgrade", "--check"]), false);
-    assert_eq!(output["error"]["code"], "release_unavailable");
+    failed(&["upgrade"], "release_incomplete");
+    // No digest to verify one by, as in xldif's first release.
+    latest(manifest(CURRENT, &[(TARGET, "")]));
+    failed(&["upgrade", "--check"], "release_invalid");
+    failed(&["upgrade"], "release_invalid");
+    latest(b"{}".to_vec());
+    failed(&["upgrade"], "release_invalid");
+    assert_eq!(fixture.downloads(), 0);
+    // Listed, but not there.
+    latest(manifest(CURRENT, &[(TARGET, &"0".repeat(64))]));
+    failed(&["upgrade"], "release_invalid");
+    assert_eq!(fixture.downloads(), 1);
 }
 
 #[test]
 fn a_source_build_never_replaces_itself_or_asks_github() {
     let fixture = Fixture::new();
-    fixture.publish(CURRENT, Some(TARGET), &new_executable(), None);
+    fixture.publish(CURRENT, &new_executable(), None);
     for args in [&["upgrade"][..], &["upgrade", "--check"]] {
         let output = envelope(&fixture.run(None, args), false);
         assert_eq!(output["error"]["code"], "unmanaged_installation");
         assert!(output["error"]["hint"].as_str().unwrap().contains("cargo install"));
     }
-    assert!(fixture.requests().is_empty());
-
-    let version: Value = serde_json::from_slice(&fixture.run(None, &["version"]).stdout).unwrap();
-    assert_eq!(version["result"]["installation"], "source");
-    let version: Value = serde_json::from_slice(&fixture.run(Some(OLDER), &["version"]).stdout).unwrap();
-    assert_eq!(version["result"]["installation"], "release_archive");
+    assert_eq!(fixture.origin.heads().len(), 0);
+    for (version, installation) in [(None, "source"), (Some(OLDER), "release_archive")] {
+        let version: Value = serde_json::from_slice(&fixture.run(version, &["version"]).stdout).unwrap();
+        assert_eq!(version["result"]["installation"], installation);
+    }
 }

@@ -9,16 +9,19 @@ file describes what exists now and the boundaries new code must respect.
 
 ```text
 skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──► crates/xldif ──► crates/dif-core
-  routing, judgment                           process contract     workbook rules   shared with
-                                                                                    pptdif and docdif
+  routing, judgment                           commands, Excel      workbook rules   package, XML, alignment
+                                                     │
+                                                     └──► crates/dif-cli
+                                                          process contract, release check, upgrade
 ```
 
-- [`crates/dif-core`](crates/dif-core/src/lib.rs) is what `xldif`, `pptdif`,
-  and `docdif` share. Nothing in it knows a workbook from a presentation:
-  a tool passes its own words for messages (`package::Format`). The other
-  two take it as a Git dependency pinned to a commit of this repository, so
-  a change here reaches them only when they move that pin
-  ([PLAN.md](PLAN.md#decisions), "Shared crate"):
+- [`crates/dif-core`](crates/dif-core/src/lib.rs) and
+  [`crates/dif-cli`](crates/dif-cli/src/lib.rs) are what `xldif`, `pptdif`,
+  and `docdif` share. Nothing in them knows a workbook from a presentation:
+  a tool passes its own words for messages (`package::Format`, `App`). The
+  other two take them as Git dependencies pinned to a commit of this
+  repository, so a change here reaches them only when they move that pin
+  ([PLAN.md](PLAN.md#decisions), "Shared crates"). `dif-core` holds:
   - [package.rs](crates/dif-core/src/package.rs): the bounded ZIP archive,
     member lookup, content types, and relationships;
   - [xml.rs](crates/dif-core/src/xml.rs): a pull parser with local names,
@@ -31,6 +34,20 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   - [textdiff.rs](crates/dif-core/src/textdiff.rs): which words of two texts
     differ, for the report's marks;
   - [error.rs](crates/dif-core/src/error.rs): stable error categories.
+
+  `dif-cli` holds what a command line does around its commands:
+  - [process.rs](crates/dif-cli/src/process.rs): runs a tool's command line
+    (`Tool`) to one document and an exit status, also when it panics;
+  - [envelope.rs](crates/dif-cli/src/envelope.rs): the JSON envelope, written
+    straight from the result's own types. A tree of JSON values in between
+    takes several times the memory of the document;
+  - [release_check.rs](crates/dif-cli/src/release_check.rs): whether a newer
+    release is published, and its cache;
+  - [upgrade.rs](crates/dif-cli/src/upgrade.rs): replaces a release archive's
+    executable with the latest release's;
+  - [release.rs](crates/dif-cli/src/release.rs) and
+    [http.rs](crates/dif-cli/src/http.rs): the release manifest and the
+    addresses on GitHub, and requests to it, bounded in time and size.
 - [`crates/xldif`](crates/xldif/src/lib.rs) owns every workbook rule and has
   no process I/O:
   - [reader.rs](crates/xldif/src/reader.rs): workbook, shared strings,
@@ -88,16 +105,13 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
 
   The [`xldif` skill](skills/xldif/SKILL.md) never reads workbooks itself:
   it chooses commands, reads envelopes, and owns what to report.
-- [`crates/xldif-cli`](crates/xldif-cli/src/main.rs) parses arguments (clap),
-  runs one command, and writes one stdout document
-  ([envelope.rs](crates/xldif-cli/src/envelope.rs)). It also owns the
-  places xldif starts another program: Excel
-  ([excel.rs](crates/xldif-cli/src/excel.rs), with the PowerShell script
-  beside it), saving a copy of a workbook the reader rejects, or of a
-  workbook as Excel has it open; and `upgrade`
-  ([upgrade.rs](crates/xldif-cli/src/upgrade.rs)), running a downloaded
-  executable to confirm its version before it replaces this one. Requests
-  to GitHub go through [http.rs](crates/xldif-cli/src/http.rs). `series`
+- [`crates/xldif-cli`](crates/xldif-cli/src/main.rs) declares the command
+  line (clap), runs one command, and gives its result to `dif-cli`, which
+  writes the one stdout document. xldif starts another program in two places
+  only: Excel ([excel.rs](crates/xldif-cli/src/excel.rs), with the PowerShell
+  script beside it), saving a copy of a workbook the reader rejects, or of a
+  workbook as Excel has it open; and `upgrade`, running a downloaded
+  executable to confirm its version before it replaces this one. `series`
   ([series.rs](crates/xldif-cli/src/series.rs)) lists folders and file sizes
   and leaves every decision to the library.
 - [`crates/xldif-fixtures`](crates/xldif-fixtures/src/lib.rs) writes synthetic
@@ -282,13 +296,15 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - A success may add `advisories`, notices about xldif itself kept apart
   from `warnings`; the key is absent when there are none. The only one is
   `update_available`, from the release check in
-  [`release_check.rs`](crates/xldif-cli/src/release_check.rs): after a
+  [`release_check.rs`](crates/dif-cli/src/release_check.rs): after a
   successful JSON command, a release build may fetch the latest release's
-  manifest from github.com (within 1.5 seconds) and cache it in the user
-  cache directory: a day after a successful fetch, an hour after a failed
-  one. It is the only network access, sends nothing
-  about workbooks, and never changes the result or the exit status.
-  `xldif version --check` reports the same evidence as its result.
+  manifest from github.com (within 1.5 seconds), at most once a day, or an
+  hour after a failed request. What it said is kept in the user cache
+  directory, and nothing is asked when it cannot be kept. Apart from
+  `upgrade`, this is the only network access. It sends nothing about
+  workbooks, never changes the result or the exit status, and says nothing
+  of its own trouble. `xldif version --check` asks every time and reports the
+  comparison as its result, with what went wrong under `problems`.
 - `xldif upgrade` is the only command that installs anything, and only
   for an executable from a release archive; it verifies the archive's
   SHA-256 from the release manifest and the new executable's version
@@ -298,6 +314,12 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 
 - [`crates/xldif-cli/tests/cli.rs`](crates/xldif-cli/tests/cli.rs) runs the
   executable as an external process and checks the process contract.
+- [`release_check.rs`](crates/xldif-cli/tests/release_check.rs) and
+  [`upgrade.rs`](crates/xldif-cli/tests/upgrade.rs) beside it do the same for
+  what `dif-cli` does with releases, with a local server in GitHub's place.
+  Only debug builds take that server's address, or pose as another version or
+  as an archive's executable (`XLDIF_RELEASE_ORIGIN`, `XLDIF_FIXTURE_…`).
+  `dif-cli`'s own tests use an invented tool.
 - [`crates/xldif/tests/reader.rs`](crates/xldif/tests/reader.rs) reads
   synthetic workbooks, including hand-assembled parts in shapes writer
   libraries never produce.

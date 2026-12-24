@@ -14,18 +14,17 @@ doc = false
 
 [dependencies]
 clap.workspace = true
-same-file.workspace = true
-sha2.workspace = true
+dif-cli.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ureq.workspace = true
 xldif.workspace = true
-zip.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+humantime.workspace = true
 sha2.workspace = true
+tempfile.workspace = true
 xldif-fixtures.workspace = true
 zip.workspace = true

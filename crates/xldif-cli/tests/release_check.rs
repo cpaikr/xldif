@@ -1,271 +1,442 @@
-//! Release checks as an external process, against a local release server.
+//! Release checks as an external process, against a local release origin.
 //!
-//! Development builds honor `XLDIF_RELEASE_ORIGIN`; without it they never
-//! check on their own, which keeps every other test offline. Release
+//! Debug builds take the origin from `XLDIF_RELEASE_ORIGIN`; without it they
+//! never check on their own, which keeps every other test offline. Release
 //! builds ignore it, so these tests run only with debug assertions.
-
 #![cfg(debug_assertions)]
 
-use std::io::{BufRead as _, BufReader, Write as _};
-use std::net::TcpListener;
+mod common;
+
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::process::{Command, Output};
+use std::time::{Duration, Instant, SystemTime};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
-/// A release origin that answers every request with one response and
-/// counts the requests.
-struct Server {
-    origin: String,
-    hits: Arc<AtomicUsize>,
+use common::{Answer, CURRENT, DEAD_PROXY, LATEST_MANIFEST, Origin, TARGET, manifest};
+
+const ASSET: &str = "/release-assets/release-manifest.json";
+const NEWER: &str = "999.0.0";
+
+/// A release origin, two workbooks, and a cache.
+struct Fixture {
+    origin: Origin,
+    directory: tempfile::TempDir,
 }
 
-impl Server {
-    fn start(status: u16, body: &str) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let origin = format!("http://{}", listener.local_addr().unwrap());
-        let hits = Arc::new(AtomicUsize::new(0));
-        let counter = Arc::clone(&hits);
-        let response = format!(
-            "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                assert!(
-                    line.starts_with("GET /cpaikr/xldif/releases/latest/download/release-manifest.json "),
-                    "{line}"
-                );
-                while reader.read_line(&mut line).is_ok_and(|n| n > 2) {}
-                counter.fetch_add(1, Ordering::SeqCst);
-                let _ = stream.write_all(response.as_bytes());
-            }
-        });
-        Self { origin, hits }
+impl Fixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let book = xldif_fixtures::basic().unwrap().save_to_buffer().unwrap();
+        for name in ["a.xlsx", "b.xlsx"] {
+            std::fs::write(directory.path().join(name), &book).unwrap();
+        }
+        Self { origin: Origin::start(), directory }
     }
 
-    fn manifest(version: &str) -> Self {
-        let body = format!(
-            r#"{{"version":"{version}","tag":"v{version}","targets":[{{"target":"x86_64-pc-windows-msvc","archive":"xldif-v{version}-x86_64-pc-windows-msvc.zip"}}]}}"#
-        );
-        Self::start(200, &body)
+    /// Answers the link to the latest release's manifest, as github.com does:
+    /// with a redirect to its asset host.
+    fn publish(&self, manifest: Vec<u8>) {
+        self.origin.answer(LATEST_MANIFEST, Answer::Redirect(ASSET));
+        self.origin.answer(ASSET, Answer::Body(manifest));
     }
 
-    fn hits(&self) -> usize {
-        self.hits.load(Ordering::SeqCst)
-    }
-}
-
-/// A per-test directory: the cache, and a workbook to inspect.
-struct Work(PathBuf);
-
-impl Work {
-    fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("xldif-release-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("basic.xlsx"), xldif_fixtures::basic().unwrap().save_to_buffer().unwrap()).unwrap();
-        Self(dir)
+    fn publish_version(&self, version: &str) {
+        self.publish(manifest(version, &[(TARGET, "0")]));
     }
 
     fn cache(&self) -> PathBuf {
-        self.0.join("cache")
+        self.directory.path().join("cache")
     }
 
-    fn book(&self) -> String {
-        self.0.join("basic.xlsx").to_str().unwrap().to_owned()
+    fn cache_file(&self) -> PathBuf {
+        self.cache().join("release-check-v2.json")
     }
 
-    fn run(&self, origin: Option<&str>, extra_env: &[(&str, &str)], args: &[&str]) -> (i32, Value) {
+    fn put_in_cache(&self, content: &str) {
+        std::fs::create_dir_all(self.cache()).unwrap();
+        std::fs::write(self.cache_file(), content).unwrap();
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_xldif"));
-        command.args(args).env("XLDIF_CACHE_DIR", self.cache()).env_remove("XLDIF_NO_UPDATE_CHECK");
-        match origin {
-            Some(origin) => command.env("XLDIF_RELEASE_ORIGIN", origin),
-            None => command.env_remove("XLDIF_RELEASE_ORIGIN"),
-        };
-        for (key, value) in extra_env {
-            command.env(key, value);
-        }
-        let out = command.output().unwrap();
-        assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
-        let stdout = String::from_utf8(out.stdout).unwrap();
-        let value = serde_json::from_str(&stdout).unwrap_or(Value::String(stdout));
-        (out.status.code().unwrap(), value)
+        command
+            .args(args)
+            .current_dir(self.directory.path())
+            .env("XLDIF_RELEASE_ORIGIN", &self.origin.address)
+            .env("XLDIF_CACHE_DIR", self.cache())
+            .env(DEAD_PROXY.0, DEAD_PROXY.1)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .env_remove("XLDIF_NO_UPDATE_CHECK")
+            .env_remove("XLDIF_FIXTURE_ARCHIVE_TARGET");
+        command
+    }
+
+    fn inspect(&self) -> Command {
+        self.command(&["inspect", "a.xlsx"])
+    }
+
+    /// The result of `version --check`, run by `command`.
+    fn check(&self, change: impl FnOnce(&mut Command) -> &mut Command) -> Value {
+        let mut envelope = success(&change(&mut self.command(&["version", "--check"])).output().unwrap());
+        assert!(envelope.get("advisories").is_none(), "the report is the result, not an advisory");
+        envelope["result"]["release"].take()
+    }
+
+    /// How often the latest release was asked for.
+    fn requests(&self) -> usize {
+        self.origin.requests(LATEST_MANIFEST)
     }
 }
 
-impl Drop for Work {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+fn success(output: &Output) -> Value {
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    let text = std::str::from_utf8(&output.stdout).unwrap();
+    assert!(text.ends_with('\n') && text.lines().count() == 1, "one line: {text:?}");
+    serde_json::from_slice(&output.stdout).expect("one JSON envelope")
+}
+
+fn seconds_ago(seconds: u64) -> String {
+    humantime::format_rfc3339_seconds(SystemTime::now() - Duration::from_secs(seconds)).to_string()
+}
+
+/// This build's archive target, or `None` where xldif builds from source.
+fn target() -> Option<&'static str> {
+    cfg!(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc")).then_some(TARGET)
 }
 
 #[test]
-fn version_without_check_stays_local() {
-    let server = Server::manifest("999.0.0");
-    let work = Work::new("local");
-    let (code, env) = work.run(Some(&server.origin), &[], &["version"]);
-    assert_eq!(code, 0);
-    assert_eq!(env["command"], "version");
-    assert_eq!(env["result"]["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(env["result"]["contract"], "1");
-    assert!(env["result"].get("release").is_none() && env.get("advisories").is_none());
-    assert_eq!(server.hits(), 0);
+fn version_alone_stays_local() {
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    let envelope = success(&fixture.command(&["version"]).output().unwrap());
+    assert_eq!(envelope["command"], "version");
+    assert_eq!(
+        envelope["result"],
+        json!({"version": CURRENT, "contract": "1", "target": target(), "installation": "source"})
+    );
+    assert!(envelope.get("advisories").is_none());
+    assert_eq!(fixture.requests(), 0);
 }
 
 #[test]
-fn version_check_reports_a_newer_release() {
-    let server = Server::manifest("999.0.0");
-    let work = Work::new("newer");
-    let (code, env) = work.run(Some(&server.origin), &[], &["version", "--check"]);
-    assert_eq!(code, 0);
-    let release = &env["result"]["release"];
-    assert_eq!(release["comparison"], "newer");
-    assert_eq!(release["freshness"], "fresh");
-    assert_eq!(release["latestVersion"], "999.0.0");
-    assert_eq!(release["releaseUrl"], "https://github.com/cpaikr/xldif/releases/tag/v999.0.0");
-    assert_eq!(release["problems"], serde_json::json!([]));
-    assert!(env.get("advisories").is_none(), "the report is the result, not an advisory");
-    assert!(work.cache().join("release-check-v1.json").is_file());
-    assert_eq!(server.hits(), 1);
+fn version_check_reports_the_latest_release() {
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    let mut release = fixture.check(|command| command);
+    let release = release.as_object_mut().unwrap();
+    assert!(release["ageSeconds"].take().as_u64().unwrap() < 60);
+    assert!(humantime::parse_rfc3339(release["observedAt"].take().as_str().unwrap()).is_ok());
+    let archive = target().map(|target| {
+        format!("https://github.com/cpaikr/xldif/releases/download/v{NEWER}/xldif-v{NEWER}-{target}.zip")
+    });
+    let expected = json!({
+        "currentVersion": CURRENT, "target": target(), "comparison": "newer", "latestVersion": NEWER,
+        "releaseUrl": format!("https://github.com/cpaikr/xldif/releases/tag/v{NEWER}"), "archiveUrl": archive,
+        "distribution": "complete", "freshness": "fresh", "observedAt": null, "ageSeconds": null,
+        "lastRefreshFailedAt": null, "problems": [],
+    });
+    assert_eq!(Value::Object(release.clone()), expected);
+    assert!(fixture.cache_file().is_file());
 }
 
 #[test]
 fn a_command_carries_an_update_advisory_and_reuses_the_cache() {
-    let server = Server::manifest("999.0.0");
-    let work = Work::new("advisory");
-    let (quiet_code, quiet) = work.run(None, &[("XLDIF_NO_UPDATE_CHECK", "1")], &["inspect", &work.book()]);
-    let (code, env) = work.run(Some(&server.origin), &[], &["inspect", &work.book()]);
-    assert_eq!((quiet_code, code), (0, 0));
-    let advisories = env["advisories"].as_array().unwrap();
-    assert_eq!(advisories.len(), 1);
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    let quiet = success(&fixture.inspect().env("XLDIF_NO_UPDATE_CHECK", "1").output().unwrap());
+    let mut envelope = success(&fixture.inspect().output().unwrap());
+    let advisories = envelope.as_object_mut().unwrap().remove("advisories").expect("an advisory");
+    assert_eq!(envelope, quiet, "only the advisory differs");
+    assert_eq!(advisories.as_array().unwrap().len(), 1);
     assert_eq!(advisories[0]["code"], "update_available");
-    assert!(advisories[0]["message"].as_str().unwrap().contains("xldif 999.0.0 is available"));
-    // Apart from the advisory, the envelope is what it would have been.
-    let mut without = env.clone();
-    without.as_object_mut().unwrap().remove("advisories");
-    assert_eq!(without, quiet);
+    assert_eq!(advisories[0]["check"]["latestVersion"], NEWER);
+    let message = advisories[0]["message"].as_str().unwrap();
+    assert!(message.contains(&format!("xldif {NEWER} is available")), "{message}");
+    assert!(message.contains(&format!("--tag v{NEWER} xldif-cli")) && !message.contains("xldif upgrade"), "{message}");
 
-    let (_, again) = work.run(Some(&server.origin), &[], &["inspect", &work.book()]);
-    assert_eq!(again["advisories"][0]["code"], "update_available");
-    assert_eq!(server.hits(), 1, "a fresh cache is not refreshed");
+    // A release archive's executable is told to upgrade itself, and a
+    // comparison that went to a file carries the advisory too.
+    let compare = ["compare", "a.xlsx", "b.xlsx", "--format", "html", "-o", "r.html"];
+    let archive = fixture.command(&compare).env("XLDIF_FIXTURE_ARCHIVE_TARGET", TARGET).output().unwrap();
+    let envelope = success(&archive);
+    let message = envelope["advisories"][0]["message"].as_str().unwrap();
+    assert!(message.contains("`xldif upgrade`") && !message.contains("cargo"), "{message}");
+    assert_eq!(fixture.requests(), 1, "a fresh cache is not refreshed");
 }
 
 #[test]
 fn current_or_unpublished_releases_add_nothing() {
-    for (server, comparison) in
-        [(Server::manifest(env!("CARGO_PKG_VERSION")), "equal"), (Server::start(404, "Not Found"), "no_stable_release")]
-    {
-        let work = Work::new(comparison);
-        let (_, env) = work.run(Some(&server.origin), &[], &["inspect", &work.book()]);
-        assert!(env.get("advisories").is_none(), "{env}");
-        let (_, check) = work.run(Some(&server.origin), &[], &["version", "--check"]);
-        assert_eq!(check["result"]["release"]["comparison"], comparison);
-        assert_eq!(server.hits(), 1);
+    for (version, comparison) in [(Some(CURRENT), "equal"), (None, "no_stable_release")] {
+        let fixture = Fixture::new();
+        if let Some(version) = version {
+            fixture.publish_version(version);
+        }
+        let quiet = |requests| {
+            let envelope = success(&fixture.inspect().output().unwrap());
+            assert!(envelope.get("advisories").is_none(), "{envelope}");
+            assert_eq!(fixture.requests(), requests);
+        };
+        quiet(1);
+        let release = fixture.check(|command| command);
+        assert_eq!((&release["comparison"], &release["freshness"]), (&json!(comparison), &json!("fresh")));
+        assert_eq!(fixture.requests(), 2, "an explicit check asks whatever the cache holds");
+        quiet(2);
     }
 }
 
 #[test]
-fn an_unreachable_origin_is_silent_on_commands_and_reported_when_asked() {
-    // A port that was free a moment ago: connections are refused.
-    let origin = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        format!("http://{}", listener.local_addr().unwrap())
+fn neither_the_request_nor_the_cache_says_anything_of_the_workbooks() {
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    std::fs::copy(fixture.directory.path().join("a.xlsx"), fixture.directory.path().join("merger-draft.xlsx")).unwrap();
+    success(&fixture.command(&["compare", "merger-draft.xlsx", "b.xlsx"]).output().unwrap());
+
+    let heads = fixture.origin.heads();
+    assert_eq!(heads.len(), 2, "the manifest link and its asset");
+    for (head, path) in heads.iter().zip([LATEST_MANIFEST, ASSET]) {
+        let mut lines = head.trim_end().lines();
+        assert_eq!(lines.next(), Some(format!("GET {path} HTTP/1.1").as_str()));
+        let mut headers: Vec<(String, &str)> =
+            lines.map(|line| line.split_once(": ").unwrap()).map(|(k, v)| (k.to_lowercase(), v)).collect();
+        headers.sort();
+        let host = fixture.origin.address.trim_start_matches("http://");
+        let expected = [("accept", "*/*"), ("host", host), ("user-agent", &format!("xldif/{CURRENT}"))];
+        assert_eq!(headers, expected.map(|(k, v)| (k.to_owned(), v)), "{head}");
+    }
+
+    let names: Vec<_> = std::fs::read_dir(fixture.cache()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(names, ["release-check-v2.json"], "no other file");
+    let mut cache: Value = serde_json::from_slice(&std::fs::read(fixture.cache_file()).unwrap()).unwrap();
+    cache["evidence"]["observedAt"].take();
+    let latest = json!({"version": NEWER, "archive": target().is_some()});
+    let expected = json!({
+        "target": target(), "origin": fixture.origin.address,
+        "evidence": {"observedAt": null, "latest": latest}, "lastFailureAt": null,
+    });
+    assert_eq!(cache, expected);
+}
+
+#[test]
+fn trouble_with_the_check_shows_only_when_asked() {
+    let fixture = Fixture::new();
+    let show = |problem: &str, change: &dyn Fn(&mut Command)| {
+        let mut inspect = fixture.inspect();
+        change(&mut inspect);
+        let envelope = success(&inspect.output().unwrap());
+        assert!(envelope.get("advisories").is_none(), "{problem}: {envelope}");
+        let release = fixture.check(|command| {
+            change(command);
+            command
+        });
+        let problems = release["problems"].as_array().unwrap();
+        assert!(problems.iter().any(|said| said.as_str().unwrap().contains(problem)), "{problem}: {release}");
+        let _ = std::fs::remove_dir_all(fixture.cache());
+        release
     };
-    let work = Work::new("unreachable");
-    let (code, env) = work.run(Some(&origin), &[], &["inspect", &work.book()]);
-    assert_eq!(code, 0);
-    assert!(env.get("advisories").is_none());
-    let (code, check) = work.run(Some(&origin), &[], &["version", "--check"]);
-    assert_eq!(code, 0);
-    let release = &check["result"]["release"];
-    assert_eq!(release["freshness"], "unavailable");
-    assert!(release["problems"][0].as_str().unwrap().contains("release manifest request"), "{release}");
+    fixture.origin.answer(LATEST_MANIFEST, Answer::Status(503));
+    let release = show("returned HTTP 503", &|_| {});
+    assert_eq!((&release["comparison"], &release["freshness"]), (&Value::Null, &json!("unavailable")));
+    assert!(release["lastRefreshFailedAt"].is_string());
+
+    let mut large = manifest(NEWER, &[(TARGET, "0")]);
+    large.resize(large.len() + (64 << 10), b' ');
+    fixture.publish(large);
+    show("exceeds 65536 bytes", &|_| {});
+    fixture.publish(b"not a manifest".to_vec());
+    show("not valid release-manifest JSON", &|_| {});
+
+    // Nothing listens at the discard port.
+    show("release manifest request", &|command| {
+        command.env("XLDIF_RELEASE_ORIGIN", "http://127.0.0.1:9");
+    });
+    fixture.publish_version(CURRENT);
+    show("XLDIF_CACHE_DIR must be an absolute directory path", &|command| {
+        command.env("XLDIF_CACHE_DIR", "relative");
+    });
+    assert!(!fixture.directory.path().join("relative").exists());
+}
+
+#[test]
+fn a_failed_request_waits_an_hour_but_not_for_an_explicit_check() {
+    let fixture = Fixture::new();
+    fixture.origin.answer(LATEST_MANIFEST, Answer::Status(503));
+    for _ in 0..2 {
+        success(&fixture.inspect().output().unwrap());
+        assert_eq!(fixture.requests(), 1);
+    }
+    fixture.publish_version(NEWER);
+    assert_eq!(fixture.check(|command| command)["comparison"], "newer");
+    let envelope = success(&fixture.inspect().output().unwrap());
+    assert_eq!(envelope["advisories"][0]["code"], "update_available");
+    assert_eq!(fixture.requests(), 2);
+}
+
+#[test]
+fn without_an_answer_the_last_one_counts() {
+    let fixture = Fixture::new();
+    let seen = |seconds| {
+        let latest = json!({"version": NEWER, "archive": true});
+        json!({
+            "target": target(), "origin": fixture.origin.address,
+            "evidence": {"observedAt": seconds_ago(seconds), "latest": latest}, "lastFailureAt": null,
+        })
+    };
+    fixture.origin.answer(LATEST_MANIFEST, Answer::Status(503));
+    fixture.put_in_cache(&seen(3 * 86_400).to_string());
+    let envelope = success(&fixture.inspect().output().unwrap());
+    let message = envelope["advisories"][0]["message"].as_str().unwrap();
+    assert!(message.contains(NEWER) && message.contains("Checked 3 days ago"), "{message}");
+    assert_eq!(fixture.requests(), 1);
+
+    for (seconds, freshness) in [(3 * 86_400, "stale"), (60, "fresh")] {
+        fixture.put_in_cache(&seen(seconds).to_string());
+        let release = fixture.check(|command| command);
+        assert_eq!((&release["comparison"], &release["freshness"]), (&json!("newer"), &json!(freshness)));
+        assert!(release["problems"][0].as_str().unwrap().contains("HTTP 503"), "{release}");
+        assert!(release["lastRefreshFailedAt"].is_string());
+    }
+}
+
+#[test]
+fn a_corrupt_cache_is_replaced_and_reported_when_asked() {
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    fixture.put_in_cache("{not json");
+    let release = fixture.check(|command| command);
+    assert!(release["problems"][0].as_str().unwrap().contains("corrupt"), "{release}");
+    assert_eq!(release["comparison"], "newer");
+    fixture.put_in_cache("{not json");
+    for _ in 0..2 {
+        let envelope = success(&fixture.inspect().output().unwrap());
+        assert_eq!(envelope["advisories"][0]["code"], "update_available");
+    }
+    assert_eq!(fixture.requests(), 2);
+}
+
+#[test]
+fn a_slow_origin_costs_a_command_little() {
+    let fixture = Fixture::new();
+    fixture.origin.answer(LATEST_MANIFEST, Answer::Late(Duration::from_secs(30)));
+    let started = Instant::now();
+    let envelope = success(&fixture.inspect().output().unwrap());
+    assert!(envelope.get("advisories").is_none(), "{envelope}");
+    let release = fixture.check(|command| command);
+    assert!(release["problems"][0].as_str().unwrap().contains("exceeded 1500 ms"), "{release}");
+    assert!(started.elapsed() < Duration::from_secs(15), "{:?}", started.elapsed());
+}
+
+/// A real check goes through the proxy the environment names. The proxy here is
+/// the local server, which refuses the tunnel, so github.com is never reached;
+/// it also shows what a proxy is told.
+#[test]
+fn a_real_check_uses_the_proxy_the_environment_names() {
+    let fixture = Fixture::new();
+    let release =
+        fixture.check(|command| command.env_remove("XLDIF_RELEASE_ORIGIN").env(DEAD_PROXY.0, &fixture.origin.address));
+    assert!(release["comparison"].is_null());
+    assert!(release["problems"][0].as_str().unwrap().contains("request failed"), "{release}");
+    let heads = fixture.origin.heads();
+    assert_eq!(heads.len(), 1);
+    assert!(heads[0].starts_with("CONNECT github.com:443 HTTP/1.1\r\n"), "{}", heads[0]);
 }
 
 #[test]
 fn opting_out_skips_every_check() {
-    let server = Server::manifest("999.0.0");
-    let work = Work::new("opt-out");
-    let opt_out = [("XLDIF_NO_UPDATE_CHECK", "1")];
-    let (_, env) = work.run(Some(&server.origin), &opt_out, &["inspect", &work.book()]);
-    assert!(env.get("advisories").is_none());
-    let (code, check) = work.run(Some(&server.origin), &opt_out, &["version", "--check"]);
-    assert_eq!(code, 0);
-    let release = &check["result"]["release"];
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    let envelope = success(&fixture.inspect().env("XLDIF_NO_UPDATE_CHECK", "1").output().unwrap());
+    assert!(envelope.get("advisories").is_none());
+    let release = fixture.check(|command| command.env("XLDIF_NO_UPDATE_CHECK", "1"));
     assert_eq!(release["freshness"], "unavailable");
-    assert!(release["problems"][0].as_str().unwrap().contains("XLDIF_NO_UPDATE_CHECK"));
-    assert_eq!(server.hits(), 0);
-    assert!(!work.cache().exists());
+    assert!(release["problems"][0].as_str().unwrap().contains("XLDIF_NO_UPDATE_CHECK"), "{release}");
+    assert_eq!(fixture.requests(), 0);
+    assert!(!fixture.cache().exists());
+    // "0" keeps checks on.
+    let envelope = success(&fixture.inspect().env("XLDIF_NO_UPDATE_CHECK", "0").output().unwrap());
+    assert_eq!(envelope["advisories"][0]["code"], "update_available");
 }
 
 #[test]
 fn failures_text_views_and_development_builds_do_not_check() {
-    let server = Server::manifest("999.0.0");
-    let work = Work::new("no-check");
-    let (code, _) = work.run(Some(&server.origin), &[], &["no-such-command"]);
-    assert_eq!(code, 2);
-    let (code, _) = work.run(Some(&server.origin), &[], &["inspect", "missing.xlsx"]);
-    assert_eq!(code, 1);
-    let (code, text) = work.run(Some(&server.origin), &[], &["inspect", &work.book(), "--format", "text"]);
-    assert_eq!(code, 0);
-    assert!(text.is_string());
-    assert_eq!(server.hits(), 0);
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    for args in [
+        &[][..],
+        &["--help"],
+        &["version", "--help"],
+        &["--version"],
+        &["version"],
+        &["inspect", "a.xlsx", "--format", "text"],
+        &["inspect", "missing.xlsx"],
+        &["compare", "a.xlsx"],
+        &["no-such-command"],
+    ] {
+        let output = fixture.command(args).output().unwrap();
+        assert!(output.stderr.is_empty(), "{args:?}");
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("\"advisories\""), "{args:?}");
+    }
     // Without a test origin, a development build does not look on its own.
-    let (_, env) = work.run(None, &[], &["inspect", &work.book()]);
-    assert!(env.get("advisories").is_none());
-    assert!(!work.cache().exists());
+    let envelope = success(&fixture.inspect().env_remove("XLDIF_RELEASE_ORIGIN").output().unwrap());
+    assert!(envelope.get("advisories").is_none());
+    assert_eq!(fixture.origin.heads().len(), 0);
+    assert!(!fixture.cache().exists());
 }
 
+/// Possible only with a cache directory override that names the user's own.
 #[test]
-fn a_workbook_at_the_cache_path_is_left_alone() {
-    let server = Server::manifest("999.0.0");
-    let work = Work::new("cache-is-input");
-    // A cache directory override pointed at the user's own files.
-    let cache = work.cache().join("release-check-v1.json");
-    std::fs::create_dir_all(work.cache()).unwrap();
-    std::fs::copy(work.book(), &cache).unwrap();
-    let before = std::fs::read(&cache).unwrap();
-    let (code, env) = work.run(Some(&server.origin), &[], &["inspect", cache.to_str().unwrap()]);
-    assert_eq!(code, 0);
-    assert!(env.get("advisories").is_none());
-    assert_eq!(std::fs::read(&cache).unwrap(), before);
-    assert_eq!(server.hits(), 0);
+fn a_file_of_the_command_at_the_cache_path_is_left_alone() {
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    std::fs::create_dir_all(fixture.cache()).unwrap();
+    let cache = fixture.cache_file();
+    let path = cache.to_str().unwrap();
+    let quiet = |args: &[&str]| {
+        let envelope = success(&fixture.command(args).output().unwrap());
+        assert!(envelope.get("advisories").is_none(), "{envelope}");
+        assert_eq!(fixture.requests(), 0);
+    };
+    let book = std::fs::read(fixture.directory.path().join("a.xlsx")).unwrap();
+    std::fs::write(&cache, &book).unwrap();
+    quiet(&["inspect", path]);
+    quiet(&["compare", "b.xlsx", path]);
+    assert_eq!(std::fs::read(&cache).unwrap(), book);
+    std::fs::remove_file(&cache).unwrap();
+    quiet(&["compare", "a.xlsx", "b.xlsx", "--format", "html", "-o", path]);
+    assert!(std::fs::read_to_string(&cache).unwrap().starts_with("<!doctype html>"));
 }
 
 #[cfg(unix)]
 #[test]
-fn a_named_pipe_in_place_of_the_cache_does_not_block() {
-    let server = Server::manifest("999.0.0");
-    let work = Work::new("fifo");
-    let cache = work.cache().join("release-check-v1.json");
-    std::fs::create_dir_all(work.cache()).unwrap();
-    assert!(Command::new("mkfifo").arg(&cache).status().unwrap().success());
-    let mut child = Command::new(env!("CARGO_BIN_EXE_xldif"))
-        .args(["version", "--check"])
-        .env("XLDIF_CACHE_DIR", work.cache())
-        .env("XLDIF_RELEASE_ORIGIN", &server.origin)
-        .env_remove("XLDIF_NO_UPDATE_CHECK")
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let started = std::time::Instant::now();
-    while child.try_wait().unwrap().is_none() {
-        if started.elapsed() > std::time::Duration::from_secs(20) {
-            child.kill().unwrap();
-            panic!("the check blocked on the cache");
+fn a_named_pipe_in_place_of_the_cache_is_left_alone() {
+    use std::os::unix::fs::FileTypeExt as _;
+    use std::process::Stdio;
+    let fixture = Fixture::new();
+    fixture.publish_version(NEWER);
+    std::fs::create_dir_all(fixture.cache()).unwrap();
+    assert!(Command::new("mkfifo").arg(fixture.cache_file()).status().unwrap().success());
+    let finish = |mut command: Command| {
+        let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if started.elapsed() > Duration::from_secs(20) {
+                child.kill().unwrap();
+                panic!("the check blocked on the cache");
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let out = child.wait_with_output().unwrap();
-    let env: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let release = &env["result"]["release"];
-    assert!(release["problems"][0].as_str().unwrap().contains("not a regular file"), "{release}");
+        success(&child.wait_with_output().unwrap())
+    };
+    let envelope = finish(fixture.inspect());
+    assert!(envelope.get("advisories").is_none(), "{envelope}");
+    assert_eq!(fixture.requests(), 0, "nothing can be cached, so nothing is asked");
+    let envelope = finish(fixture.command(&["version", "--check"]));
+    let release = &envelope["result"]["release"];
     assert_eq!(release["comparison"], "newer");
+    let problems = release["problems"].as_array().unwrap();
+    assert_eq!(problems.len(), 1, "{release}");
+    assert!(problems[0].as_str().unwrap().contains("not a regular file"), "{release}");
+    assert!(std::fs::metadata(fixture.cache_file()).unwrap().file_type().is_fifo(), "the pipe is not replaced");
 }

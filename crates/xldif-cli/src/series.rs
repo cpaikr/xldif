@@ -5,14 +5,15 @@
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use dif_cli::{Failure, Output};
 use serde::Serialize;
 use xldif::diff::{AlignMode, CompareOptions, Summary};
+use xldif::model::Warning;
 use xldif::series::{self, Reason, SkipReason};
 use xldif::{Error, ErrorCode};
 
 use crate::cli::Format;
-use crate::commands::{Output, escape, json, write_warnings};
-use crate::envelope::{Failure, Warning};
+use crate::commands::{escape, write_warnings};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,7 +201,7 @@ pub fn run(
     let unreadable = report.series.iter().flat_map(|s| &s.versions).filter(|v| v.reason == Reason::Unreadable).count();
     if unreadable > 0 {
         warnings.push(Warning {
-            code: "unreadable_version".to_owned(),
+            code: "unreadable_version",
             message: format!(
                 "{unreadable} version(s) could not be read and are kept; later versions are compared with the last \
                  version that could"
@@ -208,7 +209,7 @@ pub fn run(
         });
     }
     Ok(match format {
-        Format::Json => Output::Json { result: json(&report), warnings },
+        Format::Json => Output::json(report, warnings),
         Format::Text => Output::Text(text(&report, &warnings)),
     })
 }
@@ -236,7 +237,7 @@ impl Notes {
                     [first, rest @ ..] => format!("{first} and {} more", rest.len()),
                     [] => String::new(),
                 };
-                Warning { code: code.to_owned(), message: format!("{whom}: {message}") }
+                Warning { code, message: format!("{whom}: {message}") }
             })
             .collect()
     }

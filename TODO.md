@@ -87,10 +87,6 @@ Numbers are never reused; a missing one has landed.
     in the report), since its cells are plain values. Decided: a value change
     inside a pivot table's `location` is computed, as one inside an array
     formula's range is.
-53. **A missing argument is not named.** `xldif compare a.xlsx` answers "the
-    following required arguments were not provided:" and stops there, since
-    `main.rs` keeps the first line of clap's text. pptdif and docdif do the
-    same, so it goes with the shared CLI crate below.
 54. **Columns under plain numbers.** Month headings that are the numbers 1 to
     12 name no column, so when a column is inserted and every figure in them
     changed, all twelve read as removed and added.
@@ -105,14 +101,6 @@ Numbers are never reused; a missing one has landed.
 56. **A remark put on another line reads as a moved line** when more than half
     of either line changed too, or no figure on it occurs once among the lines
     that changed. The lines around it could tell.
-
-### Reproduced: time and memory
-
-39. **JSON is built as a tree before it is written.** `compare --limit 0
-    --computed` with 200,000 changes peaks at 952 MB as JSON and 347 MB as
-    text, `cells --limit 0` with 300,000 cells at 412 MB against 159 MB.
-    Decided: serialize the result straight into the envelope, with the shared
-    CLI crate below.
 
 ### Reproduced: the report
 
@@ -158,61 +146,11 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
   wrong item at the end of `cells.rs`; `toggles` in `html.rs` has two versions
   of its comment.
 
-### Carry over from docdif: the shared CLI crate, `crates/dif-cli`
-
-`dif-core` took the first four files of the list in docdif's `TODO.md`,
-"Shared modules". The rest is in the CLIs: the envelope, HTTP, the release
-check, and `upgrade`, which are copies too. Settled after reading all three;
-nothing is written yet:
-
-- Modules `envelope`, `process` (writing the one document, the exit code,
-  the command's name, catching a panic), `http`, `release_check`, and
-  `upgrade`, around one constant for each tool: `App { name, version,
-  repository, env: "XLDIF", noun: "workbook", archive_target }`. Messages in
-  xldif's style: lower case, without a final period.
-- `Envelope::success` takes warnings of any type that serializes, so each
-  tool keeps its own. `Failure` gets `internal` and `From<dif_core::Error>`.
-  `Failure::excel` stays in xldif, and the 16 MB stack for commands in
-  docdif.
-- `GetError` has `TimedOut`, as in pptdif. The proxy comes from
-  `ureq::Proxy::try_from_env()`, for HTTPS only; with ureq's
-  `win-system-proxy` feature (on in xldif, off in docdif) that also reads
-  Windows' own setting.
-- One rule for what is said unasked: `update_available` and nothing else.
-  Trouble with the check shows only in `version --check`, and never a local
-  path. The other two skills already tell agents to ignore
-  `update_check_*`.
-- Start from docdif's `release_check.rs` and `upgrade.rs`: at most 64 KB of
-  the cache read, a new temporary name for each save (`tempfile`), a cache
-  that is not a regular file left alone, the time of the last request in a
-  problem, 5 s for another process's attempt, files in use waited for, 60 s
-  for a new executable to report its version, links followed, the system's
-  own error in a failure, documents allowed beside the executable.
-- `version --check` returns every field any of the three has: `archiveUrl`
-  stays, and `distribution`, `observedAt`, and `lastRefreshFailedAt` are
-  new. Times are RFC 3339 (`humantime`), in a cache file under a new name,
-  `release-check-v2.json`, since xldif's holds seconds.
-- The new executable is staged as `.xnew.exe`, no longer than `xldif.exe`;
-  leftovers of released versions (`.xldif-new-…`) are cleared too, and the
-  running executable never is.
-- The release workflow follows docdif's: tags `v<x>.<y>.<z>` on main only,
-  tests, a static C runtime and a check that none is imported, a smoke test
-  of the packaged executable, licence notices, one `gh release create
-  --verify-tag`.
-- Licence notices (docdif's `scripts/notices.py`, and Rust's own). **Released
-  versions of `xldif upgrade` accept only an archive of exactly `xldif.exe`,
-  `README.md`, and `LICENSE.md`**, so a fourth file would stop them from
-  upgrading. Append the notices to the packaged `LICENSE.md`.
-- Dev builds compile `crc32fast`, `flate2`, `sha2`, `zlib-rs`, and `zip`
-  optimized, which the tests of `upgrade` need to be quick.
-
 ### Weak tests
 
 Every test has been read for assertions that cannot fail. A sample of
 mutations (`cargo-mutants`) is still to be run, since reading does not find
-behaviour without a test. Known to have none: the failures
-`upgrade_in_progress` and `upgrade_recovery_required`. docdif's copy has them,
-and they come with the shared crate.
+behaviour without a test.
 
 ## Verification
 

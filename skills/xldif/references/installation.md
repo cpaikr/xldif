@@ -30,8 +30,10 @@ and use `target/release/xldif` (`xldif.exe` on Windows).
 
 A release build adds an `advisories` entry with code `update_available` to
 a successful command's JSON when a newer release is published; its message
-says how to update this build. `xldif version --check` checks on request,
-and its `installation` says how xldif was installed.
+says how to update this build. `xldif version --check` checks on request. In
+its result, `installation` says how xldif was installed, `release.comparison`
+is `newer` when there is a newer release, and `release.problems` says why a
+check failed.
 
 - From a release archive (`installation: release_archive`): run
   `xldif upgrade`. It downloads the newer archive, verifies its SHA-256

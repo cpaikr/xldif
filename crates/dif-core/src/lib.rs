@@ -8,7 +8,7 @@
 //! - [`Error`] and its codes, which the tools' JSON carries.
 //!
 //! The crate lives in xldif's repository; the other two take it as a Git
-//! dependency pinned to a revision (PLAN.md, "Shared crate"). A change here
+//! dependency pinned to a revision (PLAN.md, "Shared crates"). A change here
 //! reaches them when they move that revision, so it must not depend on
 //! which of the three asks.
 

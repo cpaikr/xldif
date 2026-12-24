@@ -191,7 +191,8 @@ becomes of a rule that reads the row above, and what `aaa` and `aaaa` show. A
 few minutes by hand would settle them. The run does not open or drive programs
 on the owner's screen.
 
-**When pptdif and docdif take dif-core** (both still have a copy of `align`):
+**When pptdif and docdif take the shared crates** (both still have copies of
+what is in them):
 
 - `Alignment::moves` holds items whose content changed too. pptdif reports a
   moved paragraph without comparing it (`Status::Moved` in its `diff.rs`), so
@@ -200,12 +201,28 @@ on the owner's screen.
   or with none, no longer with what took its place, unless the rest of it says
   that the label was put on another item.
 - Large inputs in another order reach `alignment_fallback` less often.
+- With `dif-cli`, each states its `App`, implements `Tool`, and deletes its
+  `envelope`, `http`, `release_check`, and `upgrade`. What `version` prints
+  stays its own, with the key for the check (`release` in xldif,
+  `releaseCheck` in docdif). docdif's commands need their 16 MB stack: start
+  that thread inside its `Tool::run`.
+- xldif's `tests/release_check.rs` and `tests/upgrade.rs` cover what the crate
+  does. The other two need only what is their own: their names, their
+  workflow's list of files, and one upgrade.
+- The new executable is staged as `.dnew.exe` in docdif, where its releases so
+  far say `.ddnew.exe`. One that an interrupted upgrade left stays.
 
 **Checking on this Mac:** `check.py` runs Python with `-I`, which hides
 packages in the user folder. Use a virtual environment, and make it again after
 `cargo clean`: `python3 -m venv target/check-venv`, then
 `target/check-venv/bin/python -m pip install openpyxl==3.1.5`, then
 `target/check-venv/bin/python scripts/check.py`.
+Windows-only code can be linted here, though not run: after `rustup target add
+x86_64-pc-windows-msvc --toolchain 1.89.0`, add `--target
+x86_64-pc-windows-msvc` to the clippy command of AGENTS.md, with
+`CC_x86_64_pc_windows_msvc`, `CXX_x86_64_pc_windows_msvc`, and
+`AR_x86_64_pc_windows_msvc` naming a script that writes an empty file for each
+output it is asked for (`-Fo…`, `-out:…`). Linting links nothing.
 
 ## Decisions
 
@@ -213,7 +230,7 @@ packages in the user folder. Use a virtual environment, and make it again after
 |---|---|---|
 | Build or reuse | Build. Borrow ideas, and permissively licensed code with attribution | The GitHub survey (2026-11-10) found no tool that combines formatting diffs, row and column alignment, and an HTML report. workbooklens (Apache-2.0) compares by position; xlsx-review (MIT) aligns but skips formatting |
 | Language and layout | Rust workspace: `crates/xldif` (library, no process I/O) and `crates/xldif-cli` (clap, process contract) | Same boundaries, lints, and release tooling as dsdai |
-| Shared crate | `crates/dif-core` holds what xldif, pptdif, and docdif had copied from one another: the package reader, the XML parser, sequence alignment, text differences, and the error codes. It lives here; the other two take it as a Git dependency pinned to a commit (`dif-core = { git = "https://github.com/cpaikr/xldif", rev = "…" }`). The parts the CLIs share (envelope, HTTP, release check, upgrade) are to follow as `crates/dif-cli` (2026-12-24) | pptdif's plan was to extract a crate once a fix had to land in both copies, and docdif's audit then fixed seven faults that the other two copies still had. A pinned commit keeps each tool's build and release its own, which a path to `../xldif` would not, and all three repositories are public, so CI needs no credentials. A repository of its own is the alternative if a fourth tool comes; until then it would only be one more to keep |
+| Shared crates | `crates/dif-core` holds what the libraries of xldif, pptdif, and docdif had copied from one another: the package reader, the XML parser, sequence alignment, text differences, and the error codes. `crates/dif-cli` holds what their command lines had: one document per run, the JSON envelope, requests to GitHub, the release check, and `upgrade`. Both live here; the other two take them as Git dependencies pinned to a commit (`dif-core = { git = "https://github.com/cpaikr/xldif", rev = "…" }`) (2026-12-24) | pptdif's plan was to extract a crate once a fix had to land in both copies, and docdif's audit then fixed seven faults that the other two copies still had. A pinned commit keeps each tool's build and release its own, which a path to `../xldif` would not, and all three repositories are public, so CI needs no credentials. A repository of its own is the alternative if a fourth tool comes; until then it would only be one more to keep |
 | Workbook reader | Own read-only OOXML reader on `zip` + `quick-xml` | `calamine` cannot read styles, comments, or validation. `umya-spreadsheet` is a read/write object model that doesn't resolve effective formatting and isn't built around input bounds. A diff needs exact control over style inheritance, formulas, and hostile-input bounds |
 | File types | `.xlsx` and `.xlsm` (macros not diffed), read as saved. `.xls`, `.xlsb`, and password-protected workbooks are read through a copy Excel saves as `.xlsx`, where Excel is installed; elsewhere they fail with `unsupported_format` | A second reader for a binary format would double the format knowledge to keep right; Excel already has it, on every machine that runs xldif |
 | Values | Stored (cached) values; no recalculation, no Excel needed | Deterministic and portable. Warn on manual calculation, `fullCalcOnLoad`, formulas with no cached value, and date-system mismatches |
@@ -225,7 +242,7 @@ packages in the user folder. Use a virtual environment, and make it again after
 | Excel's role | A converter for inputs the reader rejects and a test oracle; never the reader | Reviewed 2026-11-11 with Excel on every machine that runs xldif: Excel reads formats one cell at a time through COM, which is far too slow, recalculates on open, and cannot run in CI. The reader's stored values stay the basis of a comparison |
 | Excel conversions | Excel opens the file with calculation set to manual, so the copy holds the values as last saved. Excel gets the larger of 180 s and 60 s plus 10 s a MiB of the file; `XLDIF_EXCEL_TIMEOUT` (whole seconds) overrides it. Past the limit the command fails with `excel_timeout`, and the hidden Excel xldif started, which the script names by process id before opening the workbook, is ended, and reported as ended only once it has exited; one that had already exited is not claimed, and no other Excel is touched. Converted copies are never cached between runs (2026-12-14, issue #36) | A fixed 180 s was too short for a large `.xlsb` (issue #36), was reported as `unsupported_format` (so an agent concluded the file could never be read), and left the hidden Excel running to slow later runs. Manual calculation, observed 2026-12-14 with one Excel build (`calcId` 191029) on synthetic Excel-saved `.xlsb` files with 4,000 `SUMPRODUCT` formulas over 20,000 rows: a workbook with a volatile formula converted in 6.8-9.3 s instead of 19.4-24.6 s, one without in 7.5-11.4 s instead of 12.7-18.7 s (three runs each). The copy kept the workbook's own mode (`auto` stayed `auto`, `manual` stayed `manual`) and a `=RAND()` cell's saved value, now asserted for `.xls` and `.xlsb` in `tests/excel.rs`; a manual-calculation `.xls` is unverified. No cache: the workbooks are confidential client files, so no copy outlives the command |
 | Open workbooks | Read as last saved, with an `open_in_another_program` warning; `--unsaved` reads a copy the running Excel makes with `SaveCopyAs` | The saved file is what anyone else would get, so it stays the default. The copy leaves the open workbook unsaved and untouched. The workbook is found among registered running objects, never asked for by name, which would make Excel load a file that is not open. Not handled: a workbook opened from OneDrive or SharePoint (Excel knows it by its web address), Protected View, and Excel while a cell is being edited; each fails with `excel_failed` and a hint |
-| Release checks | `xldif version [--check]`; release builds add an `update_available` advisory to a successful JSON envelope when a newer release is published. Evidence is the latest release's `release-manifest.json` through GitHub's latest-release download link, cached a day (an hour after a failure), fetched within 1.5 seconds. Only a known update is reported unasked; `version --check` reports missing or stale evidence and why. `XLDIF_NO_UPDATE_CHECK=1` turns checks off. The cache is read only when it is a regular file, and a command that reads or writes the cache file itself (possible only with `XLDIF_CACHE_DIR`) does not check. The advisory names `xldif upgrade` for a release archive build and the `cargo install` command for a source build (2026-12-07; upgrade 2026-12-14) | Follows darty's CLI version checking, smaller: xldif runs offline beside Excel, often on networks that block GitHub, so an advisory on every command saying it could not look would be noise. The request carries only the version in the user agent. Development builds never look on their own, so tests and smoke runs stay offline. `upgrade` waited until releases were in use; v0.1.0 was, and pptdif's upgrade had proven itself on a real release |
+| Release checks | `xldif version [--check]`; release builds add an `update_available` advisory to a successful JSON envelope when a newer release is published. Evidence is the latest release's `release-manifest.json` through GitHub's latest-release download link, cached a day (an hour after a failure), fetched within 1.5 seconds. Only a known update is reported unasked; `version --check` asks every time and reports missing or stale evidence and why. `XLDIF_NO_UPDATE_CHECK=1` turns checks off. The cache is read only when it is a regular file, and a command that reads or writes the cache file itself (possible only with `XLDIF_CACHE_DIR`) does not check. The advisory names `xldif upgrade` for a release archive build and the `cargo install` command for a source build (2026-12-07; upgrade 2026-12-14) | Follows darty's CLI version checking, smaller: xldif runs offline beside Excel, often on networks that block GitHub, so an advisory on every command saying it could not look would be noise. The request carries only the version in the user agent. Development builds never look on their own, so tests and smoke runs stay offline. `upgrade` waited until releases were in use; v0.1.0 was, and pptdif's upgrade had proven itself on a real release |
 | Progressive compare output | `compare --summary` counts changes by sheet and kind without listing them; every sheet gains `counts` and the result `objectCounts`. `--limit` drops from 500 to 100 and is shared fairly: each (sheet, kind) and (workbook, kind) bucket gets an equal share, unused shares are shared again, and the remainder goes in a fixed materiality order (formula, externalLink, name, sheet, row, column, value, computed value, comment, validation, conditionalFormat, merge, hyperlink, theme, format), then sheet order. No denser text listing: `--summary --format text` and `--sheet`/`--kind` narrowing replace it. `--summary` refuses `--kind` (its counts already cover every kind) and `--format html`. Contract stays 1: fields were only added, and `omitted` already says what a lower limit cuts. `omitted` uses the keys `counts` does, whatever left a change out, so listed plus omitted is each sheet's count per key; under `--computed` a computed value the limit cuts therefore counts as `valueComputed`, no longer `value`. dsdai has no summary mode to align with (2026-12-14, issue #20) | A listing of 500 changes was over 100 KB on a large workbook, filled in sheet order so the first busy sheet starved every later sheet and the workbook objects, and gave no way to see where changes were without reading it. An agent now reads a few KB of counts first and lists only what matters |
 | Confidentiality | Same rule as dsdai: real workbooks only under git-ignored `fixtures/private/`. Their contents, file names, and derived values never appear in tests, docs, or commits | Real inputs are audit workpapers |
 
@@ -233,8 +250,10 @@ packages in the user folder. Use a virtual environment, and make it again after
 
 ```text
 skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──► crates/xldif ──► crates/dif-core
-  routing, judgment                           process contract     reader, model,   package, xml,
-                                                                   diff, render     align, textdiff
+  routing, judgment                           commands, Excel      reader, model,   package, xml,
+                                                     │             diff, render     align, textdiff
+                                                     └──► crates/dif-cli
+                                                          process contract, release check, upgrade
 ```
 
 The library's modules, as built. [ARCHITECTURE.md](ARCHITECTURE.md) lists
@@ -323,9 +342,9 @@ them, including what the first plan named and the code does not do.
   report. Results are serde structs; the CLI serializes them as JSON or
   prints its own text listing.
 
-The CLI owns argument parsing, the envelope, the text listings, exit codes,
-refusing to overwrite files, the release check (`version --check` and
-update advisories), and `upgrade`.
+The CLI owns its commands and their options, the text listings, Excel, and
+refusing to overwrite files. The envelope, the exit codes, the release check
+(`version --check` and update advisories), and `upgrade` are `dif-cli`'s.
 
 ## Process contract
 
@@ -682,9 +701,11 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
 
 ## Upgrade
 
-`xldif upgrade [--check]` is pptdif's upgrade (`cpaikr/pptdif`,
-`crates/pptdif-cli/src/upgrade.rs`) ported on 2026-12-14, itself modeled on
-darty's upgrade without its installers and receipts.
+`xldif upgrade [--check]` came from pptdif on 2026-12-14, itself modeled on
+darty's upgrade without its installers and receipts. docdif's audit made its
+copy sturdier, and since 2026-12-24 that one serves all three
+(`crates/dif-cli/src/upgrade.rs`). Every release upgrades by the rules it
+shipped with, so what is looser here helps only the releases after v0.4.1.
 
 - **Ownership.** xldif has no installer, so the build records its origin:
   the release workflow sets `XLDIF_ARCHIVE_TARGET` when it builds the
@@ -696,20 +717,30 @@ darty's upgrade without its installers and receipts.
 - **Release discovery and trust.** The same latest-release manifest as the
   check (15 s timeout), then
   `releases/download/<tag>/xldif-<tag>-<target>.zip` (at most 64 MiB,
-  300 s). The manifest's archive name must be exactly that and its
-  `sha256` must match the bytes; the archive must hold exactly
-  `xldif-<tag>-<target>/{xldif.exe, README.md, LICENSE.md}` as regular
-  files; the staged executable must print `xldif <version>` for
-  `--version` within 10 seconds. GitHub immutable releases are not
-  enabled, so trust rests on these checks and the maintainer-only release
-  workflow.
-- **Replacement.** Stage as `.xldif-new-<pid>.exe` beside the executable
-  and refuse when its canonical path leaves the directory (a packaged
-  app's shell redirecting writes). Windows renames the running executable
-  aside to `.xldif-old-<pid>.exe` and moves the new one in; Unix keeps a
-  hard-link backup and renames over it. A failed move restores the old
-  executable, or fails with `upgrade_recovery_required` naming the rename
-  that restores it. The next upgrade removes leftovers.
+  300 s). That name comes from the version and the target, not from the
+  manifest, whose `sha256` must match the bytes. In the archive's one
+  folder, `xldif.exe` may stand beside documents only (`.md`, `.txt`,
+  `.html`), which an upgrade leaves out; the staged executable must print
+  `xldif <version>` for `--version` within 60 seconds, as an antivirus
+  checks it first. GitHub immutable releases are not enabled, so trust
+  rests on these checks and the maintainer-only release workflow.
+- **What released versions accept.** v0.2.0 to v0.4.1 upgrade only to an
+  archive of exactly `xldif.exe`, `README.md`, and `LICENSE.md`, under the
+  name the manifest gives. So the release workflow packs these three, and
+  `scripts/notices.py` appends the licence notices to the packaged
+  `LICENSE.md` where a file of their own would stop every upgrade.
+- **Replacement.** Stage beside the executable as `.xnew.exe`, no longer
+  than `xldif.exe`, since Windows starts no program whose path has 260
+  characters; refuse when its canonical path leaves the directory (a
+  packaged app's shell redirecting writes). Windows renames the running
+  executable aside to `.xldif-old-<pid>.exe` and moves the new one in; Unix
+  keeps a hard-link backup and renames over it. Where the command is a
+  link, the file it leads to is replaced. A file that another program is
+  using is tried again for 10 seconds, and for 30 to put the old executable
+  back. A failed move restores the old executable, or fails with
+  `upgrade_recovery_required` naming the rename that restores it. The next
+  upgrade removes leftovers, those of released versions too
+  (`.xldif-new-<pid>.exe`), but never the executable that is running.
 - **Concurrency.** `.xldif-upgrade.lock` beside the executable, held with
   `File::try_lock` (Rust 1.89, the reason for the toolchain bump) before
   the manifest is read, so an upgrade that waited on another never
@@ -724,9 +755,10 @@ darty's upgrade without its installers and receipts.
   `verification_failed`, `upgrade_in_progress`, `upgrade_failed`,
   `upgrade_recovery_required`, and `version_uncomparable`. stderr stays
   empty (no progress lines). `XLDIF_NO_UPDATE_CHECK` does not apply.
-- **Tests.** Debug builds honor `XLDIF_FIXTURE_ARCHIVE_TARGET` and
-  `XLDIF_FIXTURE_VERSION` so `tests/upgrade.rs` can run a copied test
-  executable as an older archive build against a local origin. Passed on
+- **Tests.** Debug builds honor `XLDIF_RELEASE_ORIGIN`,
+  `XLDIF_FIXTURE_ARCHIVE_TARGET`, and `XLDIF_FIXTURE_VERSION`, so
+  `tests/upgrade.rs` can run a copied test executable as an older archive
+  build against a local origin. The first version's tests passed on
   Linux and in CI on Windows (windows-2025, 2026-12-14), where the running
   executable is renamed aside rather than hard-linked. A real replacement
   of one published release by the next is still to be seen.

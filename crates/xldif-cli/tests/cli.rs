@@ -13,7 +13,7 @@ struct Run {
     stderr: String,
 }
 
-fn xldif<const N: usize>(args: [&str; N]) -> Run {
+fn xldif<'a>(args: impl IntoIterator<Item = &'a str>) -> Run {
     let out = Command::new(env!("CARGO_BIN_EXE_xldif")).args(args).output().unwrap();
     Run {
         code: out.status.code().unwrap(),
@@ -465,12 +465,21 @@ x)</f><v>a\b</v></c><c r="B1" t="s"><v>9</v></c></row><row r="2"><c r="A2" t="in
 }
 
 #[test]
-fn missing_arguments_hint_at_the_command_help() {
-    let run = xldif(["cells"]);
-    assert_eq!(run.code, 2);
-    let env = envelope(&run);
-    assert_eq!(env["command"], "cells");
-    assert!(env["error"]["hint"].as_str().unwrap().contains("xldif cells --help"));
+fn missing_arguments_are_named_with_the_command_help() {
+    let cases: [(&[&str], &str); 3] =
+        [(&["cells"], "<BOOK>"), (&["compare"], "<BASE> <OTHER>"), (&["compare", "a.xlsx"], "<OTHER>")];
+    for (given, missing) in cases {
+        let command = given[0];
+        let run = xldif(given.iter().copied());
+        assert_eq!(run.code, 2);
+        let env = envelope(&run);
+        assert_eq!(env["command"], command);
+        let error = &env["error"];
+        assert_eq!(error["code"], "invalid_invocation");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.ends_with(&format!("were not provided: {missing}")), "{message}");
+        assert_eq!(error["hint"], format!("run `xldif {command} --help` for options and examples"));
+    }
 }
 
 // ---------------------------------------------------------------------------

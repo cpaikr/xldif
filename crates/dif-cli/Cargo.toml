@@ -1,0 +1,23 @@
+[package]
+name = "dif-cli"
+description = "What the command lines of xldif, pptdif, and docdif share: one JSON document per run, release checks, and upgrades"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+clap.workspace = true
+dif-core.workspace = true
+humantime.workspace = true
+same-file.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+ureq.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true

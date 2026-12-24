@@ -26,10 +26,9 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use dif_cli::Failure;
 use xldif::model::{Warning, Workbook};
 use xldif::{Error, ErrorCode};
-
-use crate::envelope::Failure;
 
 /// What Excel is asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,6 +130,11 @@ fn timed_out(doing: &str, seconds: u64, leftover: Leftover, next: &str) -> Failu
              {TIMEOUT_VAR} to more seconds{next}"
         )),
     )
+}
+
+/// The failure for a workbook Excel was asked for and did not hand over.
+fn not_handed_over(message: String, hint: &str) -> Failure {
+    Failure::new("excel_failed", message, Some(hint.to_owned()))
 }
 
 /// A directory for the copies Excel writes, removed on drop.
@@ -401,7 +405,7 @@ pub fn read(path: &Path, unsaved: bool) -> Result<Workbook, Failure> {
             // Nobody has it open: the file on disk is all there is.
             Err(Refusal::NotOpen) if !held => {}
             Err(Refusal::NotOpen) => {
-                return Err(Failure::excel(
+                return Err(not_handed_over(
                     format!(
                         "{} is open in another program, but no running Excel has it open under this path",
                         path.display()
@@ -418,7 +422,7 @@ pub fn read(path: &Path, unsaved: bool) -> Result<Workbook, Failure> {
                 ));
             }
             Err(Refusal::Failed(message)) => {
-                return Err(Failure::excel(
+                return Err(not_handed_over(
                     format!("Excel could not hand over {} as it is open now: {message}", path.display()),
                     "drop --unsaved to read the last saved state",
                 ));

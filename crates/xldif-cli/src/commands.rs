@@ -3,23 +3,19 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use serde_json::Value;
+use dif_cli::{Failure, Output, release_check, upgrade};
+use serde::Serialize;
 use xldif::cellref::Range;
 use xldif::diff::{self, AlignMode, Change, CompareOptions, Counts, Filter, Listing, Location, Overview, Status};
+use xldif::model::Warning;
 use xldif::views::{self, AllCells, CellView, Cells, Inspection, JsonValue};
 use xldif::{Error, ErrorCode};
 
+use crate::APP;
 use crate::cli::{Align, Command, CompareFormat, Format, Kind};
-use crate::envelope::{Failure, Warning};
 
-pub enum Output {
-    Text(String),
-    Json { result: Value, warnings: Vec<Warning> },
-}
-
-pub(crate) fn json<T: serde::Serialize>(value: &T) -> Value {
-    serde_json::to_value(value).expect("view types always serialize")
-}
+/// The warnings of a command that reads no workbook.
+const NONE: Vec<Warning> = Vec::new();
 
 fn file_label(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
@@ -29,25 +25,22 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
     match command {
         Command::Version { check } => {
             let mut result = serde_json::json!({
-                "version": crate::VERSION,
-                "contract": crate::envelope::CONTRACT_VERSION,
-                "target": crate::release_check::TARGET,
-                "installation": crate::upgrade::installation(),
+                "version": APP.version,
+                "contract": dif_cli::CONTRACT_VERSION,
+                "target": dif_cli::TARGET,
+                "installation": upgrade::installation(&APP),
             });
             if check {
-                result["release"] = json(&crate::release_check::explicit_check());
+                result["release"] = serde_json::json!(release_check::explicit_check(&APP));
             }
-            Ok(Output::Json { result, warnings: Vec::new() })
+            Ok(Output::json(result, NONE))
         }
-        Command::Upgrade { check } => {
-            Ok(Output::Json { result: json(&crate::upgrade::run(check)?), warnings: Vec::new() })
-        }
+        Command::Upgrade { check } => Ok(Output::json(upgrade::run(&APP, check)?, NONE)),
         Command::Inspect { book, format } => {
             let wb = crate::excel::read(&book, unsaved)?;
             let (inspection, warnings) = views::inspect(&file_label(&book), &wb);
-            let warnings: Vec<Warning> = warnings.into_iter().map(Warning::from).collect();
             Ok(match format {
-                Format::Json => Output::Json { result: json(&inspection), warnings },
+                Format::Json => Output::json(inspection, warnings),
                 Format::Text => Output::Text(inspect_text(&inspection, &warnings)),
             })
         }
@@ -112,8 +105,7 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 .into());
             }
             let comparison = diff::compare(&file_label(&base), &b, &file_label(&other), &o, options);
-            let report_warnings = comparison.warnings.clone();
-            let warnings: Vec<Warning> = report_warnings.iter().cloned().map(Warning::from).collect();
+            let warnings = comparison.warnings.clone();
             let formats = formats || kind.contains(&Kind::Format);
             let kinds = kind
                 .into_iter()
@@ -147,13 +139,10 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 // true and, unlike --summary without --formats, a sheet whose
                 // only changes are formatting is named.
                 overview.sheets.retain(|s| all || s.status != Status::Same);
-                let html = xldif::html::render_html(&listing, &b, &o, &report_warnings, formats);
+                let html = xldif::html::render_html(&listing, &b, &o, &warnings, formats);
                 let path = output.expect("checked above");
                 write_output(&path, html.as_bytes(), &[&base, &other], force)?;
-                return Ok(Output::Json {
-                    result: written(&overview, &path, html.len(), Some(listing.listed)),
-                    warnings,
-                });
+                return Ok(Output::json(Saved::new(overview, &path, html.len(), Some(listing.listed)), warnings));
             }
             let filter = Filter {
                 sheet,
@@ -163,30 +152,25 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 without_formatting: !formats,
                 without_computed: !computed,
             };
-            let (rendered, overview, listed) = if summary {
+            let (view, overview) = if summary {
                 let overview = comparison.overview(&filter);
-                let rendered = match format {
-                    CompareFormat::Text => Output::Text(summary_text(&overview, &warnings)),
-                    _ => Output::Json { result: json(&overview), warnings: warnings.clone() },
-                };
-                (rendered, overview, None)
+                (View::Counts(overview.clone()), overview)
             } else {
                 let (listing, overview) = comparison.list_with_overview(&filter);
-                let rendered = match format {
-                    CompareFormat::Text => Output::Text(compare_text(&listing, &warnings)),
-                    _ => Output::Json { result: json(&listing), warnings: warnings.clone() },
-                };
-                (rendered, overview, Some(listing.listed))
+                (View::Changes(listing), overview)
             };
-            let Some(path) = output else { return Ok(rendered) };
-            let text = match rendered {
-                Output::Text(text) => text,
-                Output::Json { result, .. } => {
-                    serde_json::to_string_pretty(&result).expect("JSON values always serialize")
-                }
+            let Some(path) = output else {
+                return Ok(match format {
+                    CompareFormat::Text => Output::Text(view.text(&warnings)),
+                    _ => Output::json(view, warnings),
+                });
+            };
+            let text = match format {
+                CompareFormat::Text => view.text(&warnings),
+                _ => serde_json::to_string_pretty(&view).expect("views always serialize"),
             };
             write_output(&path, text.as_bytes(), &[&base, &other], force)?;
-            Ok(Output::Json { result: written(&overview, &path, text.len(), listed), warnings })
+            Ok(Output::json(Saved::new(overview, &path, text.len(), view.listed()), warnings))
         }
         Command::Series { folder, recursive, min_edits, tolerance, format } => {
             crate::series::run(&folder, recursive, min_edits, tolerance, format, unsaved)
@@ -202,19 +186,45 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 .transpose()?;
             let wb = crate::excel::read(&book, unsaved)?;
             let limit = (limit > 0).then_some(limit);
-            let warnings: Vec<Warning> = wb.warnings.iter().cloned().map(Warning::from).collect();
+            let warnings = wb.warnings.clone();
             let Some(sheet) = sheet else {
                 let listed = views::all_cells(&wb, range, limit);
                 return Ok(match format {
-                    Format::Json => Output::Json { result: json(&listed), warnings },
+                    Format::Json => Output::json(listed, warnings),
                     Format::Text => Output::Text(all_cells_text(&listed, &warnings)),
                 });
             };
             let listed = views::cells(&wb, views::find_sheet(&wb, &sheet)?, range, limit);
             Ok(match format {
-                Format::Json => Output::Json { result: json(&listed), warnings },
+                Format::Json => Output::json(listed, warnings),
                 Format::Text => Output::Text(cells_text(&listed, &warnings)),
             })
+        }
+    }
+}
+
+/// What `compare` answers with: the changes, or with `--summary` how many
+/// there are.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum View {
+    Changes(Listing),
+    Counts(Overview),
+}
+
+impl View {
+    fn text(&self, warnings: &[Warning]) -> String {
+        match self {
+            Self::Changes(listing) => compare_text(listing, warnings),
+            Self::Counts(overview) => summary_text(overview, warnings),
+        }
+    }
+
+    /// How many changes it lists; a count lists none.
+    fn listed(&self) -> Option<usize> {
+        match self {
+            Self::Changes(listing) => Some(listing.listed),
+            Self::Counts(_) => None,
         }
     }
 }
@@ -222,14 +232,20 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
 /// What stdout carries when a comparison goes to a file: the overview
 /// `--summary` prints, plus where the file is, its size, and how many
 /// changes it lists.
-fn written(overview: &Overview, path: &Path, bytes: usize, listed: Option<usize>) -> Value {
-    let mut result = json(overview);
-    result["written"] = Value::from(path.display().to_string());
-    result["bytes"] = Value::from(bytes);
-    if let Some(listed) = listed {
-        result["listed"] = Value::from(listed);
+#[derive(Serialize)]
+struct Saved {
+    #[serde(flatten)]
+    overview: Overview,
+    written: String,
+    bytes: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    listed: Option<usize>,
+}
+
+impl Saved {
+    fn new(overview: Overview, path: &Path, bytes: usize, listed: Option<usize>) -> Self {
+        Self { overview, written: path.display().to_string(), bytes, listed }
     }
-    result
 }
 
 /// Writes a report through a temporary file and a rename, refusing to
