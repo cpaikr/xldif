@@ -944,16 +944,126 @@ fn an_object_on_a_listed_row_is_said_by_the_row() {
         assert!(added.len() == 1 && added[0].contains("OnlyOther B6"), "{added:?}");
         assert!(removed.len() == 1 && removed[0].contains("OnlyBase B6"), "{removed:?}");
     }
-    // Excel keeps no merge on the one cell that is left of it.
+    // Excel keeps no merge on the one cell that is left of it, and makes none
+    // of a cell and a new one.
     let merged = sheet(&more, &merges_xml(&["B5:B6"]), &[]);
-    assert_eq!(both_ways(&plain, &merged), [vec![], vec![]] as [Vec<String>; 2]);
+    assert_eq!(both_ways(&plain, &merged), [vec!["merge OnlyOther B5:B6"], vec![]]);
     let merged = sheet(&more, &merges_xml(&["B5:C6"]), &[]);
     assert_eq!(both_ways(&plain, &merged)[0], ["merge OnlyOther B5:C6"]);
+    // Nothing lists the blank rows of an inserted block.
+    let mut block = LINES.to_vec();
+    block.splice(5..5, ["added", "", "", ""]);
+    for (object, what) in [(merges_xml(&["B6:B9"]), "merge"), (rules_xml(&[("B6:B9", "B6&gt;0")]), "conditionalFormat")]
+    {
+        let found = both_ways(&plain, &sheet(&block, &object, &[]));
+        assert_eq!(found, [[format!("{what} OnlyOther B6:B9")], [format!("{what} OnlyBase B6:B9")]]);
+    }
     // No row says that a blank one is gone.
     let [three, two] = [["cash", "", "", "stock"], ["cash", "", "stock", "land"]];
     let blank = sheet(&three, &merges_xml(&["A2:C2", "A3:C3"]), &[]);
     let found = both_ways(&blank, &sheet(&two[..3], &merges_xml(&["A2:C2"]), &[]));
     assert_eq!(found, [["merge OnlyBase A3:C3"], ["merge OnlyOther A3:C3"]]);
+}
+
+/// A row that someone typed into, or over, is listed as inserted, but its
+/// rules, links, and merges were there. What was done to those it doesn't say.
+#[test]
+fn what_was_done_to_the_objects_of_a_row_typed_into_is_listed() {
+    let link = |to: &str| format!(r#"<hyperlinks><hyperlink ref="B4" location="{to}"/></hyperlinks>"#);
+    let limit = |cells: &str, n: u32| rules_xml(&[(cells, &format!("$C$1&gt;{n}"))]);
+    let there = ["heading", "cash", "stock", "", "bonds", "capital"];
+    let mut typed = there;
+    typed[3] = "loans";
+    // Into a blank row between two others or below them all, over a row, and
+    // over every row.
+    let more: Vec<&str> = there[..3].iter().copied().chain(["loans"]).collect();
+    let mut over = typed;
+    over[3] = "tax";
+    let all = ["title", "money", "goods", "debt", "notes", "equity"];
+    for (before, after) in [(&there[..], &typed[..]), (&there[..3], &more[..]), (&typed, &over), (&typed, &all)] {
+        let found = |base: &str, other: &str| both_ways(&sheet(before, base, &[]), &sheet(after, other, &[]));
+        // Its formula reads the row itself, the one above, or one cell.
+        let read =
+            [("B4", "B4"), ("B4", "B3"), ("B2:C9", "B2"), ("B3:C9", "$A2"), ("B4:C4 B12", "$C$4"), ("B4", "$C$1")];
+        for (cells, reads) in read {
+            let limit = |n: u32| rules_xml(&[(cells, &format!("{reads}&gt;{n}"))]);
+            assert_eq!(found(&limit(1), &limit(1)), [vec![], vec![]] as [Vec<String>; 2], "{cells} {reads}");
+            let changed = |a, b| {
+                let says = |n: u32| format!("type=expression; formula={reads}>{n}");
+                [format!("conditionalFormat Changed rule {}→{}", says(a), says(b))]
+            };
+            assert_eq!(found(&limit(1), &limit(5)), [changed(1, 5), changed(5, 1)]);
+        }
+        let [there, back] = found(&link("Entry!A1"), &link("Entry!A9"));
+        assert_eq!(there, ["hyperlink Changed rule #Entry!A1→#Entry!A9"]);
+        assert_eq!(back, ["hyperlink Changed rule #Entry!A9→#Entry!A1"]);
+        // A merge of the row and the one above it, which stayed or not.
+        let merge = merges_xml(&["B3:B4"]);
+        assert_eq!(found(&merge, &merge), [vec![], vec![]] as [Vec<String>; 2]);
+        let taken_off = [["merge OnlyBase B3:B4"], ["merge OnlyOther B3:B4"]];
+        assert!(before == typed && after == all || found(&merge, "") == taken_off, "{:?}", found(&merge, ""));
+    }
+    // A blank row had what is gone from it now, and one that was deleted takes
+    // it along.
+    let found =
+        |before: &[&str], base: &str, other: &str| both_ways(&sheet(before, base, &[]), &sheet(&typed, other, &[]));
+    let gone = [["conditionalFormat OnlyBase B4"], ["conditionalFormat OnlyOther B4"]];
+    assert_eq!(found(&there, &limit("B4", 1), ""), gone);
+    assert_eq!(found(&over, &limit("B4", 1), ""), [vec![], vec![]] as [Vec<String>; 2]);
+    let merges = |cells: &str| merges_xml(&[cells]);
+    let cut = |b, o| [format!("merge OnlyBase {b}"), format!("merge OnlyOther {o}")];
+    let shorter = found(&there, &merges("B3:C4"), &merges("B3:C3"));
+    assert_eq!(shorter, [cut("B3:C4", "B3:C3"), cut("B3:C3", "B3:C4")]);
+    assert_eq!(found(&there, &merges("B3:C3"), &merges("B3:C4")), [vec![], vec![]] as [Vec<String>; 2]);
+    let cut = |b, o| format!("conditionalFormat Changed ranges {b}→{o}");
+    assert_eq!(
+        found(&there, &limit("B2:B4", 1), &limit("B2:B3", 1)),
+        [[cut("B2:B4", "B2:B3")], [cut("B2:B3", "B2:B4")]]
+    );
+    let (whole, less) = (limit("B2:B9", 1), limit("B2:B3 B5:B9", 1));
+    assert_eq!(found(&there, &whole, &less), [[cut("B2:B9", "B2:B3 B5:B9")], [cut("B2:B3 B5:B9", "B2:B9")]]);
+    // What it did not have came with what was typed.
+    assert_eq!(found(&there, &less, &whole), [vec![], vec![]] as [Vec<String>; 2]);
+    assert_eq!(found(&over, &whole, &less), [vec![], vec![]] as [Vec<String>; 2]);
+    // One that was both extended and changed is one change.
+    let found = found(&there, &limit("B2:B3", 1), &limit("B2:B4", 5));
+    assert_eq!((found[0].len(), found[1].len()), (1, 1), "{found:?}");
+    assert!(found[0][0].starts_with("conditionalFormat Changed rule "), "{found:?}");
+    // Two that say the same, neither part of the other, each go with their own
+    // cells.
+    let duplicates = |cells: [&str; 2]| {
+        let rule = r#"<cfRule type="duplicateValues" priority="1"/>"#;
+        let rule = |cells: &str| format!(r#"<conditionalFormatting sqref="{cells}">{rule}</conditionalFormatting>"#);
+        cells.map(rule).concat()
+    };
+    let (two, extended) = (duplicates(["B2:B3", "C2:C3"]), duplicates(["C2:C4", "B2:B4"]));
+    assert_eq!(
+        both_ways(&sheet(&there, &two, &[]), &sheet(&typed, &extended, &[])),
+        [vec![], vec![]] as [Vec<String>; 2]
+    );
+    // A sheet with nothing but its rules, filled in.
+    let [there, back] = both_ways(&sheet(&[], &limit("B2:B9", 1), &[]), &sheet(&LINES, &limit("B2:B9", 5), &[]));
+    assert_eq!((there.len(), back.len()), (1, 1), "{there:?} {back:?}");
+}
+
+#[test]
+fn what_was_done_to_the_rule_of_a_column_typed_into_is_listed() {
+    let columns = [("name", 11), ("low", 23), ("high", 53)];
+    let lines = [2, 3, 4, 5, 6];
+    for kind in RULE_KINDS {
+        let with = |columns: &[(&str, u32)], cells, formula| table(kind, columns, &lines, (cells, formula));
+        let changes = |base: &xldif::model::Workbook, other: &xldif::model::Workbook| {
+            let c = compare("a", base, "b", other, CompareOptions::default());
+            assert_eq!(c.summary.columns_only_other, 1);
+            shown(&c, kind)
+        };
+        let base = with(&columns[..2], "C2:C6", "$A$2&gt;1");
+        assert!(changes(&base, &with(&columns, "C2:C6", "$A$2&gt;1")).is_empty());
+        let found = changes(&base, &with(&columns, "C2:C6", "$A$2&gt;5"));
+        assert!(found.len() == 1 && found[0].starts_with("Changed rule "), "{found:?}");
+        let found = changes(&base, &with(&columns, "B2:B6", "$A$2&gt;1"));
+        assert_eq!(found, ["Changed ranges C2:C6→B2:B6"]);
+    }
 }
 
 #[test]
@@ -1235,6 +1345,28 @@ fn a_rule_in_thousands_of_pieces_compares_quickly() {
     assert!(objects(&whole, &pieces(5_000, 10)).is_empty());
     assert_eq!(objects(&pieces(5_000, 10), &pieces(5_000, 9)).len(), 1);
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+/// Each range of this rule is within the next one's columns, so that to tell
+/// what it covers takes as much work as it has ranges, squared.
+#[test]
+fn a_rule_too_much_work_to_compare_hides_no_change() {
+    let nested = |first: u32| {
+        let range = |n: u32| {
+            let [from, to] = [n, 16_385 - n].map(xldif::cellref::col_name);
+            format!("{from}{}:{to}{}", first + 2 * n, first + 2 * n)
+        };
+        (1..=3_000).map(range).collect::<Vec<_>>().join(" ")
+    };
+    let [there, below] = [100, 101].map(nested);
+    let book = |lines: &[&str], nested: &str, last: &str| {
+        sheet(lines, &rules_xml(&[(nested, "$A$1&gt;1"), (last, "$A$1&gt;2")]), &[])
+    };
+    let (base, more) = (book(&LINES, &there, "B8"), inserted());
+    assert!(objects(&base, &base).is_empty());
+    assert!(objects(&base, &book(&more, &below, "B9")).is_empty());
+    // One that stayed where it was, though its row went down by one.
+    assert_eq!(objects(&base, &book(&more, &below, "B8")), ["conditionalFormat Changed ranges B9→B8"]);
 }
 
 /// A sheet of these lines with a merge and a note on row 5.

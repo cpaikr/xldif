@@ -262,21 +262,41 @@ fn layout_changes(
 }
 
 fn merge_changes(id: &str, b: &Sheet, o: &Sheet, common: &Common) -> Vec<Change> {
-    let covers = |side: usize, sheet: &Sheet| -> Option<Vec<Covers>> {
-        sheet.merges.iter().map(|&r| common.covers(side, &[r])).collect()
+    let merges = [&b.merges, &o.merges];
+    let covers = |side: usize| merges[side].iter().map(|&r| common.covers(side, &[r])).collect::<Option<Vec<_>>>();
+    let outline = |side: usize| merges[side].iter().map(|&r| common.outline(side, &[r])).collect::<Vec<_>>();
+    let covers = covers(BASE).zip(covers(OTHER)).map_or_else(
+        || {
+            common.renew();
+            [BASE, OTHER].map(outline)
+        },
+        |(b, o)| [b, o],
+    );
+    let there = covers.each_ref().map(|covers| covers.iter().collect::<HashSet<_>>());
+    let left = [BASE, OTHER].map(|side| {
+        let left = merges[side]
+            .iter()
+            .zip(&covers[side])
+            .filter(|(_, covers)| !matches!(covers, Covers::Cells(_)) || !there[1 - side].contains(covers));
+        left.map(|(&r, _)| r).collect::<Vec<Range>>()
+    });
+    // One that only goes on to a listed line, or no longer does, is the same.
+    let unlisted = |side: usize, r: Range| common.unlisted(side, &[r]).filter(|cells| !cells.is_empty());
+    let by_cells: HashMap<Vec<Range>, Range> = if common.has_typed() {
+        left[OTHER].iter().filter_map(|&r| Some((unlisted(OTHER, r)?, r))).collect()
+    } else {
+        HashMap::new()
     };
-    let as_written = |sheet: &Sheet| sheet.merges.iter().map(|&r| Covers::Cells(vec![r])).collect();
-    let (base, other) = covers(BASE, b).zip(covers(OTHER, o)).unwrap_or_else(|| (as_written(b), as_written(o)));
-    let [in_base, in_other] = [&base, &other].map(|covers| covers.iter().collect::<HashSet<_>>());
+    let same = left[BASE].iter().filter_map(|&r| {
+        let &there = by_cells.get(&unlisted(BASE, r)?)?;
+        (common.agree([&[r], &[there]])?).then_some([r, there])
+    });
+    let same: Vec<[Range; 2]> = if by_cells.is_empty() { Vec::new() } else { same.collect() };
     let mut out = Vec::new();
-    for (side, merges, covers, there) in [(BASE, &b.merges, &base, in_other), (OTHER, &o.merges, &other, in_base)] {
-        for (&r, covers) in merges.iter().zip(covers) {
-            let accounted_for = match covers {
-                Covers::Cells(_) => there.contains(covers) || common.is_left_one_cell(side, r),
-                Covers::Listed => true,
-                Covers::Nothing => false,
-            };
-            if !accounted_for {
+    for side in [BASE, OTHER] {
+        for &r in &left[side] {
+            let accounted_for = common.accounted_for(side, &[r]) || side == BASE && common.is_left_one_cell(r);
+            if !accounted_for && !same.iter().any(|same| same[side] == r) {
                 out.push(one_sided(id, Kind::Merge, side, &r.name(), range_location(r)));
             }
         }

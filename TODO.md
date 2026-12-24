@@ -102,6 +102,16 @@ Numbers are never reused; a missing one has landed.
     of either line changed too, or no figure on it occurs once among the lines
     that changed. The lines around it could tell.
 
+57. **A rule split beside an earlier piece of it** reads as cut, with another
+    one added. Where one rule is on `B2` and `C3:C9` and another one, on
+    `C3:C5`, stands between the two, a split into `C3:C7` and `C8:C9` joins
+    `C8:C9` to `B2` (`grouped` in `diff_rules.rs`). To tell would take the
+    order of the rules cell by cell.
+58. **Rows typed and rows inserted between the same two rows.** One reading is
+    taken for the whole gap, so a rule that ends in it can be listed though
+    nobody touched it: in 56 of 2,400 random pairs with up to three such
+    edits. To tell would take a reading for each row.
+
 ### Reproduced: the report
 
 27. Once a report has spent its budget for marking changed words, which texts

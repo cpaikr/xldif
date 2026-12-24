@@ -208,16 +208,24 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   written, and rules that say the same are one rule on all their cells unless
   their result depends on the other cells of their ranges, or another
   conditional format on the same cells stands between them. What is wholly on
-  a listed row or column is covered by that change; comments are listed all
-  the same. An object on blank rows the other sheet lacks is listed, since no
-  row says so. The alignment doesn't tell a row typed into a blank one from
-  one inserted beside it, so for each gap between two paired rows the reading
-  is taken under which more of the objects start and end on the same rows.
-  The work is counted in intervals: past 16 million for one sheet pair,
-  ranges compare as they are written, which can list a rule that was only
-  split. Past 32 million pairs of ranges, whether two conditional formats
-  share a cell is not known: rules are not joined then, and every one that
-  moved in the order is listed.
+  rows or columns listed on its side is covered by those changes; comments are
+  listed all the same. An object on blank rows the other sheet lacks is
+  listed, since no row says so, also when they came with an inserted one.
+  A blank row that was typed into is an inserted one to the alignment, one
+  that was cleared a deleted one, and one that was typed over is both. But
+  their objects were there before, so these rows have a number on both sides
+  too, and a change of a rule on one is listed. Only what the side has whose
+  row is listed came or went with that row: a rule extended to it is no
+  change. The alignment doesn't tell a row typed into a blank one from one
+  inserted beside it. Between two paired rows that are as far apart as they
+  were, someone typed. For any other gap that reading is taken under which
+  more of the objects start and end on the same rows.
+  The work is counted in intervals, of which a real sheet pair takes a few
+  hundred. Past a million for one sheet pair (about 100 MB), ranges compare
+  one by one. That can list a rule that was only split, or that passed one it
+  shares no cell with, but hides no change. Past 32 million pairs of ranges,
+  whether two conditional formats share a cell is not known: rules are not
+  joined then, and every one that moved in the order is listed.
 - **Stored values only.** The reader takes each cell's cached result as
   written; nothing is recalculated. `inspect` warns when values may be stale
   (manual calculation, recalculate-on-open, formulas without a result).
@@ -348,9 +356,10 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - [`crates/xldif/tests/objects.rs`](crates/xldif/tests/objects.rs) covers
   formats, layout, and every object kind on `rust_xlsxwriter` output,
   including an inserted row that every object must follow, and, on written
-  XML, rules in pieces, their order, what they leave unsaid, objects on
-  inserted, deleted, and blank rows, and rules whose ranges or formulas read
-  deleted, inserted, moved, or typed-over rows and other sheets.
+  XML, rules in pieces, their order, what they leave unsaid, rules past the
+  work limit, objects on inserted, deleted, blank, filled-in, and typed-over
+  rows, and rules whose ranges or formulas read deleted, inserted, moved, or
+  typed-over rows and other sheets.
 - [`crates/xldif/tests/compare.rs`](crates/xldif/tests/compare.rs) covers each
   alignment case: inserted, deleted, and moved rows, also with a figure
   changed; a remark, a category, or a heading put elsewhere; an inserted

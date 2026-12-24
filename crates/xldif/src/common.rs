@@ -11,27 +11,45 @@
 //! range is a few intervals of numbers, worked out from its ends, since it may
 //! cover a million blank rows.
 //!
-//! A line without a number is one that a listed change accounts for, inserted
-//! or deleted, or a blank one that the other side lacks. A blank line someone
-//! typed into is listed as inserted, and the blank line it was is accounted
-//! for by that. Whether a line was typed into a blank one or inserted beside
-//! it the lines alone don't say. The objects do: where they start and end
-//! moves with an inserted line and stays with a typed one.
+//! Last come the lines that are where they were though a change lists them: a
+//! blank one that was typed into, one that was cleared, and one that was typed
+//! over. The alignment has the first as inserted, the second as deleted, and
+//! the third as both. What differs on them is compared like anywhere else, but
+//! what only the side has whose line is listed came or went with that line.
+//!
+//! Any other line without a counterpart has no number: it was inserted or
+//! deleted, or is a blank one that the other side lacks. Whether a line was
+//! typed into a blank one or inserted beside it the lines alone don't say. The
+//! objects do: where they start and end moves with an inserted line and stays
+//! with a typed one.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
+
+use dif_core::align::fnv;
 
 use crate::cellref::{MAX_COL, MAX_ROW, Range};
 use crate::diff::Axis;
 use crate::formula::{AxisMap, Span};
 
-/// The most intervals looked at for the objects of one sheet pair. A rule in
-/// 5,000 pieces takes 5,000.
-const MAX_WORK: usize = 1 << 24;
+/// The most intervals looked at for the objects of one sheet pair, which take
+/// about 100 bytes each while they are. A rule in 5,000 pieces takes 5,000.
+const MAX_WORK: usize = 1 << 20;
+/// How many more once that was too few.
+const MORE_WORK: usize = 1 << 16;
 
 /// The base's side of a pair, and the other one.
 pub const BASE: usize = 0;
 pub const OTHER: usize = 1;
+
+/// The lines that are where they were though a change lists them, by the side
+/// it lists them on: [`BASE`] those that were cleared, [`OTHER`] those that were
+/// typed into, and here those that were typed over.
+const ON_BOTH: usize = 2;
+/// Which of these three kinds of line to look at.
+type Kinds = [bool; 3];
+const ALL: Kinds = [true; 3];
+const NONE: Kinds = [false; 3];
 
 pub struct Common {
     rows: Lines,
@@ -44,7 +62,7 @@ pub struct Common {
 pub enum Covers {
     /// These, by their numbers, in the one way these cells are written.
     Cells(Vec<Range>),
-    /// None, and a listed row or column accounts for that.
+    /// None, and listed rows or columns account for that.
     Listed,
     /// None, and nothing that is listed says so: blank lines the other sheet
     /// lacks.
@@ -71,21 +89,89 @@ impl Common {
     /// What ranges of one side cover; `None` once that has become too much
     /// work.
     pub fn covers(&self, side: usize, ranges: &[Range]) -> Option<Covers> {
-        // The columns by number, and the rows as they are.
-        let mut pieces: Vec<(Span, Span)> = Vec::with_capacity(ranges.len());
+        let cells = self.form(self.pieces(side, ranges, ALL)?)?;
+        Some(self.told(side, ranges, cells))
+    }
+
+    /// What they cover where telling that is too much work: each range by
+    /// itself. Two rules on the same cells then differ where one was split, but
+    /// two on other cells never read as the same.
+    pub fn outline(&self, side: usize, ranges: &[Range]) -> Covers {
+        let mut cells: Vec<Range> = Vec::with_capacity(ranges.len());
         for r in ranges {
-            let cols = self.numbers(&self.cols, side, (r.first_col, r.last_col))?;
-            pieces.extend(cols.into_iter().map(|cols| (cols, (r.first_row, r.last_row))));
+            let rows = self.rows.outline(side, (r.first_row, r.last_row));
+            for (first_col, last_col) in self.cols.outline(side, (r.first_col, r.last_col)) {
+                cells.extend(rows.iter().map(|&(first_row, last_row)| Range {
+                    first_row,
+                    first_col,
+                    last_row,
+                    last_col,
+                }));
+            }
         }
+        self.told(side, ranges, sorted(cells.into_iter()))
+    }
+
+    fn told(&self, side: usize, ranges: &[Range], cells: Vec<Range>) -> Covers {
+        match () {
+            () if !cells.is_empty() || ranges.is_empty() => Covers::Cells(cells),
+            () if self.accounted_for(side, ranges) => Covers::Listed,
+            () => Covers::Nothing,
+        }
+    }
+
+    /// Whether lines are listed that are where they were.
+    pub fn has_typed(&self) -> bool {
+        [&self.rows, &self.cols].into_iter().any(|lines| lines.typed.iter().any(|typed| !typed.is_empty()))
+    }
+
+    /// The cells these ranges cover on lines that no change lists, by number.
+    pub fn unlisted(&self, side: usize, ranges: &[Range]) -> Option<Vec<Range>> {
+        self.form(self.pieces(side, ranges, NONE)?)
+    }
+
+    /// Whether ranges of both sides cover the same cells but for some that came
+    /// or went with a listed line. A cell on a line that was typed into, which
+    /// a rule had and has no longer, did not.
+    pub fn agree(&self, ranges: [&[Range]; 2]) -> Option<bool> {
+        for side in [BASE, OTHER] {
+            let mut kinds = ALL;
+            (kinds[side], kinds[ON_BOTH]) = (false, false);
+            let mut both = self.pieces(side, ranges[side], kinds)?;
+            let there = self.pieces(1 - side, ranges[1 - side], ALL)?;
+            both.extend(there.iter().copied());
+            if self.form(both)? != self.form(there)? {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// Ranges of one side as spans of columns and of rows, both by number, with
+    /// these kinds of listed line.
+    fn pieces(&self, side: usize, ranges: &[Range], kinds: Kinds) -> Option<Vec<(Span, Span)>> {
+        let mut pieces = Vec::with_capacity(ranges.len());
+        for r in ranges {
+            let rows = self.numbers(&self.rows, side, (r.first_row, r.last_row), kinds)?;
+            for cols in self.numbers(&self.cols, side, (r.first_col, r.last_col), kinds)? {
+                self.spend(rows.len())?;
+                pieces.extend(rows.iter().map(|&rows| (cols, rows)));
+            }
+        }
+        Some(pieces)
+    }
+
+    /// The one way these cells are written: in bands of columns, as few as
+    /// there can be, with the rows of each.
+    fn form(&self, pieces: Vec<(Span, Span)>) -> Option<Vec<Range>> {
         // Between two of these, every column is in the same pieces.
         let cuts = sorted(pieces.iter().flat_map(|(cols, _)| [cols.0, cols.1 + 1]));
         let cut = |n: u32| cuts.partition_point(|&c| c < n);
         let mut rows: Vec<(usize, Span)> = Vec::with_capacity(pieces.len());
         for (cols, span) in pieces {
             let bands = cut(cols.0)..cut(cols.1 + 1);
-            let numbers = self.numbers(&self.rows, side, span)?;
-            self.spend(bands.len() * numbers.len())?;
-            rows.extend(bands.flat_map(|band| numbers.iter().map(move |&rows| (band, rows))));
+            self.spend(bands.len())?;
+            rows.extend(bands.map(|band| (band, span)));
         }
         rows.sort_unstable();
         let mut cells: Vec<Range> = Vec::new();
@@ -107,28 +193,28 @@ impl Common {
                 cells.extend(rows.into_iter().map(range));
             }
         }
-        Some(match () {
-            () if !cells.is_empty() => Covers::Cells(cells),
-            () if self.accounted_for(side, ranges) => Covers::Listed,
-            () => Covers::Nothing,
-        })
+        Some(cells)
     }
 
-    /// Whether a listed row or column accounts for these ranges of cells that
-    /// the other side has not: each has none of the rows left, or none of the
-    /// columns, and one that is listed.
-    fn accounted_for(&self, side: usize, ranges: &[Range]) -> bool {
-        let gone = |lines: &Lines, span| lines.count(side, span) == 0 && lines.has_listed(side, span);
-        ranges
-            .iter()
-            .all(|r| gone(&self.rows, (r.first_row, r.last_row)) || gone(&self.cols, (r.first_col, r.last_col)))
+    /// Whether each of these ranges is wholly on rows, or on columns, that are
+    /// listed on this side: what is there came or went with them. A blank row
+    /// of an inserted block is not listed, so nothing says what came with it.
+    pub fn accounted_for(&self, side: usize, ranges: &[Range]) -> bool {
+        let listed =
+            |lines: &Lines, span: Span| within(&lines.sides[side].listed, span).len() == (span.1 - span.0 + 1) as usize;
+        let mut each = ranges.iter();
+        !ranges.is_empty()
+            && each
+                .all(|r| listed(&self.rows, (r.first_row, r.last_row)) || listed(&self.cols, (r.first_col, r.last_col)))
     }
 
-    /// Whether one cell is left of a range because its other rows or columns
-    /// were deleted. Excel keeps no merge on one cell.
-    pub fn is_left_one_cell(&self, side: usize, r: Range) -> bool {
+    /// Whether one cell is left of a base range because its other rows or
+    /// columns were deleted. Excel keeps no merge on one cell. (It makes none
+    /// of a cell and a new one beside it: whoever inserted that merged them.)
+    pub fn is_left_one_cell(&self, r: Range) -> bool {
         let one = |lines: &Lines, span: Span| {
-            lines.count(side, span) == 1 && (span.0 == span.1 || lines.has_listed(side, span))
+            let deleted = !within(&lines.sides[BASE].listed, span).is_empty();
+            lines.count(BASE, span) == 1 && (span.0 == span.1 || deleted)
         };
         one(&self.rows, (r.first_row, r.last_row)) && one(&self.cols, (r.first_col, r.last_col))
     }
@@ -147,14 +233,16 @@ impl Common {
     /// Where a base cell is on the other side, when both sheets have it.
     pub fn cell(&self, row: u32, col: u32) -> Option<(u32, u32)> {
         let line = |lines: &Lines, line: u32| {
-            let moved = lines.moved(BASE, (line, line)).first().map(|m| m.1);
-            Some(lines.line(OTHER, moved.or_else(|| Some(lines.ordered(BASE, (line, line))?.0))?))
+            let here = (line, line);
+            let apart = lines.apart(BASE, here).next().map(|(_, number)| number);
+            Some(lines.line(OTHER, apart.or_else(|| Some(lines.ordered(BASE, here)?.0))?))
         };
         line(&self.rows, row).zip(line(&self.cols, col))
     }
 
     /// Cells by number, as ranges of the other sheet: with the rows inserted
-    /// among them, and without those that moved there from elsewhere.
+    /// among them, and without those that moved there from elsewhere or were
+    /// among them all along.
     pub fn written(&self, cells: &[Range]) -> Option<Vec<Range>> {
         let mut columns: BTreeMap<Vec<Span>, Vec<Span>> = BTreeMap::new();
         for band in cells.chunk_by(|a, b| a.first_col == b.first_col) {
@@ -178,10 +266,12 @@ impl Common {
         Some(out)
     }
 
-    /// The numbers of the lines `span` of one side.
-    fn numbers(&self, lines: &Lines, side: usize, span: Span) -> Option<Vec<Span>> {
+    /// The numbers of the lines `span` of one side, with these kinds of listed
+    /// line.
+    fn numbers(&self, lines: &Lines, side: usize, span: Span, kinds: Kinds) -> Option<Vec<Span>> {
         let moved = lines.moved(side, span);
-        let mut numbers: Vec<Span> = lines.ordered(side, span).into_iter().collect();
+        let typed = lines.typed(side, span).into_iter().zip(kinds).filter_map(|(typed, look)| typed.filter(|_| look));
+        let mut numbers: Vec<Span> = lines.ordered(side, span).into_iter().chain(typed).collect();
         if moved.len() == lines.moves.len() && !moved.is_empty() {
             // All that moved, as for a rule on a whole table that was sorted.
             let first = lines.first_moved();
@@ -206,19 +296,29 @@ impl Common {
             if first < first_moved {
                 let mut from = lines.line(OTHER, first);
                 let to = lines.line(OTHER, last.min(first_moved - 1));
-                let moved = lines.moved(OTHER, (from, to));
-                self.spend(moved.len())?;
-                for &(line, _) in moved.iter().filter(|m| !covered(m.1)) {
+                let mut others: Vec<u32> = Vec::new();
+                for (line, number) in lines.apart(OTHER, (from, to)) {
+                    self.spend(1)?;
+                    others.extend((!covered(number)).then_some(line));
+                }
+                others.sort_unstable();
+                for line in others {
                     out.extend((from < line).then(|| (from, line - 1)));
                     from = line + 1;
                 }
                 out.push((from, to));
             }
-            let moved = first.max(first_moved)..last + 1;
-            self.spend(moved.len())?;
-            out.extend(moved.map(|number| lines.line(OTHER, number)).map(|line| (line, line)));
+            let apart = first.max(first_moved)..last + 1;
+            self.spend(apart.len())?;
+            out.extend(apart.map(|number| lines.line(OTHER, number)).map(|line| (line, line)));
         }
         Some(joined(out))
+    }
+
+    /// Allows some more work where there is none left, to say where a few
+    /// ranges are and to compare what comes next.
+    pub fn renew(&self) {
+        self.work.set(self.work.get().max(MORE_WORK));
     }
 
     fn spend(&self, steps: usize) -> Option<()> {
@@ -238,17 +338,23 @@ struct Lines {
     /// The lines that moved, where they are on both sides, in the base's
     /// order: lines that moved together have numbers in a row.
     moves: Vec<[u32; 2]>,
+    /// The listed lines that are where they were, of each kind, where they are
+    /// on both sides, in order.
+    typed: [Vec<[u32; 2]>; 3],
 }
 
 struct Side {
     /// The lines paired in order.
     paired: Vec<u32>,
-    /// Those a listed change accounts for: inserted or deleted, or blank where
-    /// the other side has such a line in the same place.
+    /// Those a change lists: inserted or deleted.
     listed: Vec<u32>,
     /// Those that moved, with their numbers.
     moved: Vec<(u32, u32)>,
-    /// The listed and the moved ones, which have no number in their gap.
+    /// A sum over the first of them, for each number of them, by which two sets
+    /// of them are told apart.
+    sums: Vec<u64>,
+    /// Those that have no number in their gap: the listed, the moved, and the
+    /// blank ones that were typed into.
     skipped: Vec<u32>,
     max: u32,
 }
@@ -274,16 +380,16 @@ impl Lines {
         let side = |paired: Vec<u32>, listed: &[u32], side: usize| {
             let mut moved: Vec<(u32, u32)> = moves.iter().zip(0..).map(|(m, k)| (m[side], k)).collect();
             moved.sort_unstable();
-            Side { paired, listed: listed.to_vec(), moved, skipped: Vec::new(), max }
+            Side { paired, listed: listed.to_vec(), moved, sums: Vec::new(), skipped: Vec::new(), max }
         };
         let mut sides = [
             side(axis.pairs.iter().map(|p| p.0).collect(), &axis.lone_base, BASE),
             side(axis.pairs.iter().map(|p| p.1).collect(), &axis.lone_other, OTHER),
         ];
-        let typed = typed_into(&sides, ends);
-        for (side, typed) in sides.iter_mut().zip(typed) {
-            side.listed = sorted(side.listed.iter().copied().chain(typed));
-            side.skipped = sorted(side.listed.iter().copied().chain(side.moved.iter().map(|m| m.0)));
+        let typed = typed_lines(&sides, ends);
+        for (n, side) in sides.iter_mut().enumerate() {
+            let apart = side.moved.iter().map(|m| m.0).chain(typed.iter().flatten().map(|line| line[n]));
+            side.skipped = sorted(side.listed.iter().copied().chain(apart));
         }
         let mut starts = vec![1];
         let mut passed = [0, 0];
@@ -298,9 +404,18 @@ impl Lines {
             passed = [base.1, other.1];
             starts.push(starts[gap] + base.0.min(other.0) + 1);
         }
-        let mut lines = Self { sides, starts, moves };
+        let mut lines = Self { sides, starts, moves, typed };
         let first = lines.first_moved();
-        lines.sides.iter_mut().flat_map(|side| &mut side.moved).for_each(|m| m.1 += first);
+        for side in &mut lines.sides {
+            side.moved.iter_mut().for_each(|m| m.1 += first);
+            let hashes = side.moved.iter().map(|m| fnv(&[&m.1.to_le_bytes()]));
+            side.sums = std::iter::once(0)
+                .chain(hashes.scan(0, |sum: &mut u64, hash| {
+                    *sum = sum.wrapping_add(hash);
+                    Some(*sum)
+                }))
+                .collect();
+        }
         lines
     }
 
@@ -325,25 +440,60 @@ impl Lines {
     }
 
     /// Those of the lines `span` that moved, with their numbers.
-    fn moved(&self, side: usize, (first, last): Span) -> &[(u32, u32)] {
+    fn moved(&self, side: usize, span: Span) -> &[(u32, u32)] {
+        &self.sides[side].moved[self.moved_among(side, span)]
+    }
+
+    fn moved_among(&self, side: usize, (first, last): Span) -> std::ops::Range<usize> {
         let moved = &self.sides[side].moved;
-        &moved[moved.partition_point(|m| m.0 < first)..moved.partition_point(|m| m.0 <= last)]
+        moved.partition_point(|m| m.0 < first)..moved.partition_point(|m| m.0 <= last)
+    }
+
+    /// The numbers of the listed ones of the lines `span` that are where they
+    /// were, by their kind.
+    fn typed(&self, side: usize, (first, last): Span) -> [Option<Span>; 3] {
+        let mut start = self.first_moved() + self.moves.len() as u32;
+        [BASE, OTHER, ON_BOTH].map(|kind| {
+            let typed = &self.typed[kind];
+            let at = |line: u32| start + typed.partition_point(|lines| lines[side] < line) as u32;
+            let (from, until) = (at(first), at(last + 1));
+            start += typed.len() as u32;
+            (from < until).then(|| (from, until - 1))
+        })
+    }
+
+    /// Those of the lines `span` whose numbers are not in their order, with
+    /// their numbers.
+    fn apart(&self, side: usize, span: Span) -> impl Iterator<Item = (u32, u32)> {
+        let typed = self.typed(side, span).into_iter().flatten().flat_map(|(first, last)| first..=last);
+        self.moved(side, span).iter().copied().chain(typed.map(move |number| (self.line(side, number), number)))
+    }
+
+    /// The lines `span` in a few numbers, the same on both sides for the same
+    /// lines: those that moved in one of their own, however many they are.
+    fn outline(&self, side: usize, span: Span) -> Vec<Span> {
+        let moved = self.moved_among(side, span);
+        let sums = &self.sides[side].sums;
+        let sum = sums[moved.end].wrapping_sub(sums[moved.start]);
+        // Above every number a line has.
+        let of_moved = (!moved.is_empty()).then_some((1 << 31) | (sum ^ (sum >> 32)) as u32);
+        let typed = self.typed(side, span).into_iter().flatten();
+        self.ordered(side, span).into_iter().chain(typed).chain(of_moved.map(|n| (n, n))).collect()
     }
 
     /// How many of the lines `span` both sides have.
     fn count(&self, side: usize, span: Span) -> u32 {
-        self.ordered(side, span).map_or(0, |(first, last)| last - first + 1) + self.moved(side, span).len() as u32
-    }
-
-    /// Whether a listed change accounts for one of the lines `span`.
-    fn has_listed(&self, side: usize, span: Span) -> bool {
-        !within(&self.sides[side].listed, span).is_empty()
+        let numbers = self.ordered(side, span).into_iter().chain(self.typed(side, span).into_iter().flatten());
+        numbers.map(|(first, last)| last - first + 1).sum::<u32>() + self.moved(side, span).len() as u32
     }
 
     /// The line with this number.
     fn line(&self, side: usize, number: u32) -> u32 {
         if let Some(k) = number.checked_sub(self.first_moved()) {
-            return self.moves[k as usize][side];
+            let apart = self.typed.iter().fold((k as usize, &self.moves), |(k, lines), typed| {
+                if k < lines.len() { (k, lines) } else { (k - lines.len(), typed) }
+            });
+            return apart.1[apart.0][side];
         }
         let gap = self.starts.partition_point(|&start| start <= number) - 1;
         let side = &self.sides[side];
@@ -371,21 +521,22 @@ impl Lines {
                 place -= len;
             }
         });
-        let moved = spans.iter().flat_map(|&span| self.moved(BASE, span).iter().take(8).map(|m| m.1)).take(8);
-        ordered.chain(moved).map(|number| (self.line(BASE, number), self.line(OTHER, number))).collect()
+        let apart = spans.iter().flat_map(|&span| self.apart(BASE, span).take(8).map(|m| m.1)).take(8);
+        ordered.chain(apart).map(|number| (self.line(BASE, number), self.line(OTHER, number))).collect()
     }
 }
 
-/// On each side, the blank lines that someone typed into, where the other side
-/// has a line without a counterpart. The other lines without one were inserted
-/// beside the blank ones.
+/// The listed lines that are where they were, by the side they are listed on.
 ///
-/// Which it was, is said of a whole gap: that reading is taken under which
-/// more of the objects' ends in it agree. With as many, the lines were
-/// inserted, unless the gaps have not as many blank lines and an object ends
-/// as far from the line before the gap as another one did.
-fn typed_into(sides: &[Side; 2], ends: &[Vec<u32>; 2]) -> [Vec<u32>; 2] {
-    let mut typed = [Vec::new(), Vec::new()];
+/// A line in the place of a deleted one was typed over it. Where one side has a
+/// blank line instead, either someone typed into that or a line was inserted
+/// beside it, and which it was is said of a whole gap. Where it is as long as
+/// it was, before a pair, and has not as many blank lines, someone typed. After
+/// the last pair, and where it is not as long, that reading is taken under
+/// which more of the objects' ends in the gap agree; with as many, someone
+/// typed where it is as long and has not as many blank lines.
+fn typed_lines(sides: &[Side; 2], ends: &[Vec<u32>; 2]) -> [Vec<[u32; 2]>; 3] {
+    let mut typed: [Vec<[u32; 2]>; 3] = Default::default();
     let gaps = sorted(sides.iter().flat_map(|side| side.listed.iter().map(|&line| side.gap(line))));
     let moved = [BASE, OTHER].map(|n| sides[n].moved.iter().map(|m| m.0).collect::<Vec<_>>());
     for gap in gaps {
@@ -400,11 +551,16 @@ fn typed_into(sides: &[Side; 2], ends: &[Vec<u32>; 2]) -> [Vec<u32>; 2] {
             let lines = &sides[n].listed[within(&sides[n].listed, (around[n].0 + 1, around[n].1 - 1))];
             lines.iter().map(|&line| place(n, line)).collect::<Vec<_>>()
         });
-        let either = sorted(listed.iter().flatten().copied());
+        let [base, other] = [BASE, OTHER].map(|n| {
+            let there = &listed[1 - n];
+            listed[n].iter().copied().partition::<Vec<_>, _>(|place| there.binary_search(place).is_ok())
+        });
+        let (over, only) = (base.0, [base.1, other.1]);
         let size = [BASE, OTHER].map(|n| place(n, around[n].1));
         let least = size[BASE].min(size[OTHER]);
-        let blank = |listed: &[u32], place: u32| place - listed.partition_point(|&l| l < place) as u32;
-        let blanks = [BASE, OTHER].map(|n| blank(&listed[n], size[n]));
+        let before = |places: &[u32], place: u32| places.partition_point(|&p| p < place) as u32;
+        let blank = |n: usize, place: u32| place - before(&listed[n], place);
+        let blanks = [BASE, OTHER].map(|n| blank(n, size[n]));
         let ends = [BASE, OTHER].map(|n| {
             let here = within(&ends[n], (around[n].0 + 1, around[n].1));
             ends[n][here].iter().map(|&line| place(n, line)).collect::<Vec<_>>()
@@ -413,17 +569,19 @@ fn typed_into(sides: &[Side; 2], ends: &[Vec<u32>; 2]) -> [Vec<u32>; 2] {
             let [base, other] = [BASE, OTHER].map(|n| ends[n].iter().map(move |&place| number(n, place)));
             alike(base, other)
         };
-        let inserted = agree(&|n, place| blank(&listed[n], place).min(blanks[BASE].min(blanks[OTHER])));
-        let typed_over = agree(&|_, place| blank(&either, place.min(least)));
-        let as_far = || {
-            let [base, other] = [BASE, OTHER].map(|n| ends[n].iter().copied().filter(|&place| place > 0));
-            alike(base, other)
+        let inserted = agree(&|n, place| blank(n, place).min(blanks[BASE].min(blanks[OTHER])) + before(&over, place));
+        let typed_into = agree(&|_, place| place.min(least));
+        let as_long = size[BASE] == size[OTHER] && blanks[BASE] != blanks[OTHER];
+        let before_a_pair = gap < sides[BASE].paired.len();
+        let into = typed_into > inserted || as_long && (before_a_pair || typed_into == inserted);
+        let line = |n: usize, place: u32| AxisMap::nth_free(&moved[n], around[n].0, place);
+        let mut add = |kind: usize, places: &[u32]| {
+            let there = places.iter().filter(|&&place| place < least);
+            typed[kind].extend(there.filter_map(|&place| Some([line(BASE, place)?, line(OTHER, place)?])));
         };
-        if typed_over > inserted || typed_over == inserted && blanks[BASE] != blanks[OTHER] && as_far() > 0 {
-            for n in [BASE, OTHER] {
-                let there = listed[1 - n].iter().filter(|&&place| place < size[n]);
-                typed[n].extend(there.filter_map(|&place| AxisMap::nth_free(&moved[n], around[n].0, place)));
-            }
+        add(ON_BOTH, &over);
+        for kind in [BASE, OTHER].into_iter().filter(|_| into) {
+            add(kind, &only[kind]);
         }
     }
     typed
@@ -471,14 +629,14 @@ mod tests {
     use std::collections::{HashMap, HashSet};
 
     use super::{BASE, Common, Covers, OTHER};
-    use crate::cellref::Range;
+    use crate::cellref::{MAX_COL, Range};
     use crate::diff::Axis;
 
     impl Common {
-        /// With no work left.
-        pub fn worn_out() -> Self {
+        /// For two sheets that are the same, with this much work left.
+        pub fn with_work(work: usize) -> Self {
             let common = common(&axis(&[], &[], [&[], &[]]), [&[], &[]]);
-            common.work.set(0);
+            common.work.set(work);
             common
         }
     }
@@ -535,28 +693,76 @@ mod tests {
         let covers = |side, r| several.covers(side, &ranges(r)).unwrap();
         assert_eq!(covers(BASE, "C2:C9"), covers(OTHER, "C2:C9"));
         assert_ne!(covers(BASE, "B2:B9"), covers(OTHER, "B2:B10"));
-        // A line that was typed into is accounted for by the line there now.
-        assert_eq!(covers(BASE, "B3"), Covers::Listed);
-        assert_eq!(covers(OTHER, "B3"), Covers::Listed);
     }
 
     #[test]
-    fn a_line_is_typed_into_the_blank_one_in_its_place() {
-        let listed = |rows: &Axis, base: &str, other: &str| {
+    fn a_line_that_was_typed_into_is_the_blank_one_in_its_place() {
+        let on_both = |rows: &Axis, base: &str, other: &str| {
             let common = common(rows, [&[base], &[other]]);
-            [(BASE, base), (OTHER, other)].map(|(side, r)| common.covers(side, &ranges(r)).unwrap() == Covers::Listed)
+            let covers = [(BASE, base), (OTHER, other)].map(|(side, r)| common.covers(side, &ranges(r)).unwrap());
+            matches!(covers[0], Covers::Cells(_)) && covers[0] == covers[1]
         };
-        // Into the one blank row between two, which is none then.
+        // The one blank row between two, which is none then.
         let filled = axis(&[(1, 1), (2, 2), (4, 4)], &[], [&[], &[3]]);
-        assert_eq!(listed(&filled, "A3:C3", "A3:C3"), [true, true]);
+        assert!(on_both(&filled, "A3:C3", "A3:C3"));
+        let cleared = axis(&[(1, 1), (2, 2), (4, 4)], &[], [&[3], &[]]);
+        assert!(on_both(&cleared, "A3:C3", "A3:C3"));
         // A row that moved in before it is not counted.
         let moved_in = axis(&[(1, 1), (2, 2), (4, 5)], &[(9, 3)], [&[], &[4]]);
-        assert_eq!(listed(&moved_in, "A3:C3", "A4:C4"), [true, true]);
+        assert!(on_both(&moved_in, "A3:C3", "A4:C4"));
+        // Whatever ends where, there are as many rows as there were.
+        assert!(on_both(&filled, "A2:C4 A3", "A2:C4 A3") && !on_both(&filled, "A2:C3", "A2:C2"));
+        // One that is on neither side, and one inserted beside it.
+        assert!(!on_both(&filled, "A3:C3", "A9:C9"));
+        assert!(!on_both(&axis(&[(1, 1), (2, 2), (3, 4)], &[], [&[], &[3]]), "A2:C2", "A3:C3"));
         // One of the gaps is longer, and both rules go on to its end.
         let longer = axis(&[(1, 1), (2, 2), (6, 7)], &[], [&[3], &[3, 4]]);
         let common = common(&longer, [&["B3:B5", "C5"], &["B3:B6", "C5"]]);
         let covers = |side, r| common.covers(side, &ranges(r)).unwrap();
         assert_eq!(covers(BASE, "C5"), covers(OTHER, "C5"));
+        assert_ne!(covers(BASE, "C5"), covers(OTHER, "C6"));
+    }
+
+    #[test]
+    fn a_line_in_the_place_of_a_deleted_one_was_typed_over_it() {
+        // Row 3 was, and row 4 was deleted.
+        let common = common(&axis(&[(1, 1), (2, 2), (5, 4)], &[], [&[3, 4], &[3]]), [&[], &[]]);
+        let covers = |side, r| common.covers(side, &ranges(r)).unwrap();
+        assert_eq!(covers(BASE, "B3"), covers(OTHER, "B3"));
+        assert_eq!(covers(BASE, "B4"), Covers::Listed);
+        assert_eq!(covers(BASE, "B2:B5"), covers(OTHER, "B2:B4"));
+        assert_eq!((common.cell(3, 2), common.cell(4, 2)), (Some((3, 2)), None));
+        assert_eq!(common.few(&ranges("B3:B4"))[0], [(3, 3)]);
+    }
+
+    #[test]
+    fn a_rule_that_only_went_on_to_a_listed_line_covers_the_same() {
+        // Row 3 was blank, row 5 was typed over, and row 7 was cleared.
+        let rows = axis(&[(1, 1), (2, 2), (4, 4), (6, 6), (8, 8)], &[], [&[5, 7], &[3, 5]]);
+        let common = common(&rows, [&["D3", "D7"], &["D3", "D7"]]);
+        for (base, other, agree) in [
+            ("B2", "B2:B3", true),
+            // It covered row 3, which was there, and does no longer.
+            ("B2:B3", "B2", false),
+            ("B4", "B4:B5", true),
+            ("B4:B5", "B4", true),
+            ("B6:B7", "B6", true),
+            ("B6", "B6:B7", false),
+            ("B4:B5", "B5:B6", false),
+            ("B2", "B2 B4", false),
+            ("B2:B8", "B2:B8", true),
+            ("B2:B8", "B2:C8", false),
+        ] {
+            assert_eq!(common.agree([&ranges(base), &ranges(other)]), Some(agree), "{base} {other}");
+        }
+        let unlisted = |side, r| common.unlisted(side, &ranges(r)).unwrap();
+        assert_eq!(unlisted(BASE, "B2:B3"), unlisted(OTHER, "B2"));
+        assert_eq!(unlisted(BASE, "B3 B5"), []);
+        // Where no line is listed that is where it was, they agree on all.
+        let without = self::common(&axis(&[(1, 1), (2, 2), (3, 4)], &[], [&[], &[3]]), [&[], &[]]);
+        assert!(!without.has_typed() && common.has_typed());
+        assert_eq!(without.agree([&ranges("B1:B2"), &ranges("B1:B3")]), Some(true));
+        assert_eq!(without.agree([&ranges("B1:B2"), &ranges("B1")]), Some(false));
     }
 
     #[test]
@@ -569,22 +775,32 @@ mod tests {
         assert_eq!(covers("A5:C5"), Covers::Nothing);
         assert_eq!(covers("A2:C2 A5:C5"), Covers::Nothing);
         assert!(matches!(covers("A2:C3"), Covers::Cells(_)));
+        // Ranges that could not be read say nothing of any line.
+        assert_eq!(covers(""), Covers::Cells(Vec::new()));
+        assert!(!common.accounted_for(BASE, &[]));
         // One of its columns was deleted too, which leaves the others.
         let cols = axis(&[(1, 1), (3, 2)], &[], [&[2], &[]]);
         let narrower = Common::new(&rows, &cols, [&[], &[]]);
         assert_eq!(narrower.covers(BASE, &ranges("A5:C5")), Some(Covers::Nothing));
         // Of these one cell is left, because of the deleted row or not.
-        let left = |r: &str| common.is_left_one_cell(BASE, ranges(r)[0]);
+        let left = |r: &str| common.is_left_one_cell(ranges(r)[0]);
         assert_eq!(["A2:A3", "A4:A5", "A2:B3", "A1:A3"].map(left), [true, false, false, false]);
+        // A row that was typed over is left.
+        let typed_over = self::common(&axis(&[(1, 1), (2, 2), (4, 4)], &[], [&[3], &[3]]), [&[], &[]]);
+        assert!(!typed_over.is_left_one_cell(ranges("A2:A3")[0]));
+        // A new row, and a blank one with it, which nothing lists.
+        let two_more = self::common(&axis(&[(1, 1), (2, 2), (3, 5)], &[], [&[], &[3]]), [&[], &[]]);
+        let covers = ["B3", "B4", "B3:B4"].map(|r| two_more.covers(OTHER, &ranges(r)).unwrap());
+        assert_eq!(covers, [Covers::Listed, Covers::Nothing, Covers::Nothing]);
     }
 
     /// Each side's lines by number, worked out one by one, against what comes
     /// of the ends of ranges.
     #[test]
     fn ranges_cover_what_their_cells_do() {
-        // Two rows moved down past a third, one was deleted, two inserted,
-        // and there are blank ones in between.
-        let rows = axis(&[(1, 1), (6, 4), (9, 9), (12, 13)], &[(2, 6), (3, 7)], [&[8], &[5, 11]]);
+        // Two rows moved down past a third, one was deleted, one inserted, one
+        // typed over, and there are blank ones in between.
+        let rows = axis(&[(1, 1), (6, 4), (9, 9), (12, 13)], &[(2, 6), (3, 7)], [&[8, 11], &[5, 11]]);
         let common = common(&rows, [&[], &[]]);
         let numbers = |side: usize| -> HashMap<u32, u32> {
             let of = |row: u32| {
@@ -596,14 +812,15 @@ mod tests {
             (1..=20).filter_map(of).collect()
         };
         let numbers = [numbers(BASE), numbers(OTHER)];
-        for (b, o) in rows.pairs.iter().chain(&rows.moves) {
+        for (b, o) in rows.pairs.iter().chain(&rows.moves).chain(&[(11, 11)]) {
             assert_eq!(numbers[BASE][b], numbers[OTHER][o]);
         }
-        for lone in &rows.lone_base {
-            assert!(!numbers[BASE].contains_key(lone));
-        }
+        assert!(!numbers[BASE].contains_key(&8) && !numbers[OTHER].contains_key(&5));
         assert_eq!(common.cell(2, 3), Some((6, 3)));
         assert_eq!(common.cell(8, 3), None);
+        assert_eq!(common.cell(11, 3), Some((11, 3)));
+        // What each side's ranges cover, told exactly and in outline.
+        let mut told: [Vec<(Covers, Covers)>; 2] = Default::default();
         for side in [BASE, OTHER] {
             let distinct: HashSet<&u32> = numbers[side].values().collect();
             assert_eq!(distinct.len(), numbers[side].len());
@@ -618,7 +835,14 @@ mod tests {
                         _ => Vec::new(),
                     };
                     assert_eq!(found, expected, "side {side}, rows {first} to {last}");
+                    let range = [range];
+                    told[side].push((common.covers(side, &range).unwrap(), common.outline(side, &range)));
                 }
+            }
+        }
+        for (base, in_base) in &told[BASE] {
+            for (other, in_other) in &told[OTHER] {
+                assert_eq!(base == other, in_base == in_other, "{base:?} {other:?}");
             }
         }
     }
@@ -666,10 +890,19 @@ mod tests {
         assert_eq!(common.covers(BASE, &steps), None);
         assert_eq!(common.covers(BASE, &ranges("A1:A5")), None);
         assert_eq!(common.written(&ranges("A1:A5")), None);
+        common.renew();
+        assert!(common.covers(BASE, &ranges("A1:A5")).is_some());
+        // It is enough for many rules in thousands of pieces each, and not for
+        // thousands of ranges each within the next one's columns.
+        let common = Common::with_work(super::MAX_WORK);
+        let pieces: Vec<Range> = (1..=5_000).map(|n| Range::cell(n * 2, 2)).collect();
+        assert!((0..50).all(|_| common.covers(BASE, &pieces).is_some()));
+        let nested = |n| Range { first_row: n, first_col: n, last_row: n, last_col: MAX_COL - n };
+        assert_eq!(common.covers(BASE, &(1..=2_000).map(nested).collect::<Vec<_>>()), None);
         // A whole table that was sorted is as little work as one that wasn't.
         let moves: Vec<(u32, u32)> = (2..=99).map(|n| (n, 101 - n)).collect();
         let sorted = Common::new(&axis(&[(1, 1)], &moves, [&[], &[]]), &axis(&[(1, 1)], &[], [&[], &[]]), [&[], &[]]);
-        sorted.work.set(10);
+        sorted.work.set(20);
         assert_eq!(sorted.covers(BASE, &ranges("A1:A99")), sorted.covers(OTHER, &ranges("A1:A99")));
         assert!(sorted.covers(BASE, &ranges("A1:A99")).is_some());
     }

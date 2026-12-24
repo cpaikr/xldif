@@ -110,8 +110,11 @@ when Excel only wrote them another way:
   averages, duplicates) stays one for each of its lists of ranges.
 - A listed row or column covers the merges, rules, and links that are wholly
   on it. So a new row's rules aren't listed one by one, and neither is whether
-  a rule was extended to it: `ranges` counts only cells both workbooks have.
-  Look at the row itself if that matters.
+  a rule or a merge was extended to it: `ranges` counts only cells both
+  workbooks have. Look at the row itself if that matters.
+- A blank row that was filled in is listed as `onlyOther`, and one typed over
+  as `onlyBase` and `onlyOther`. The rules, merges, and links on it were there
+  before, so a change of one of them is listed as well.
 - A comment is always listed, on inserted and deleted rows too.
 - A rule that lost a reference because its row, column, or sheet was deleted
   is listed with `rule`, and `expected` is what the other workbook has: the

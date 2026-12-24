@@ -123,9 +123,10 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   [diff_rules.rs](crates/xldif/src/diff_rules.rs)). So a rule that Excel cut
   into pieces, or that another program wrote another way, is no change, and
   what lies wholly on an inserted or deleted row is covered by that row, but
-  for comments, which are always listed. A conditional format that passed
-  another one on the same cells is listed, and so is a rule that lost what it
-  read. Of 600 random pairs with such objects 2 differ from what was done, 163
+  for comments, which are always listed. A change of a rule, a merge, or a link
+  on a blank row that was filled in, or on a row typed over, is listed. A
+  conditional format that passed another one on the same cells is, and so is a
+  rule that lost what it read. Of 600 random pairs with such objects 2 differ from what was done, 163
   before; on 276 pairs of real workbooks 252 objects are listed instead of
   1,231, and nothing else changed.
 - The command lines. What xldif, pptdif, and docdif had copied from one another
@@ -184,8 +185,12 @@ order. 1, 2, and 5 have landed, and 6 is begun.
   tells agents to look. Alternative: list such a total with what it would be.
 - A rule, a merge, or a link that lies wholly on inserted or deleted rows or
   columns is not listed, since the row or column is, and neither is whether a
-  rule was extended to an inserted row. Comments are listed. Alternative: list
-  them all on inserted rows, as before.
+  rule or a merge was extended to an inserted row. Comments are listed.
+  Alternative: list them all on inserted rows, as before.
+- A row typed over counts as deleted and inserted there: a rule that was only
+  on it and is gone is not listed, while one that says something else now is.
+  Alternative: list it, which would also list the rules of every row that was
+  deleted with another inserted in its place.
 - Rules that say the same are one rule on all their cells, so one that Excel or
   a person split is no change. Alternative: list a split.
 - The names that belong to a sheet only one workbook has are covered by that

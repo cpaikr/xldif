@@ -55,7 +55,11 @@ type Side<'a> = Vec<(Group<'a>, Covered)>;
 struct Covered {
     /// The same for the same cells.
     number: usize,
-    /// The cells both sheets have, by number, unless there are none.
+    /// The same for the same cells but for those on a line that is listed
+    /// though it is where it was, unless there are none.
+    unlisted: Option<usize>,
+    /// The cells both sheets have, by number, unless there are none or it is
+    /// too much work to tell.
     cells: Option<Rc<[Range]>>,
 }
 
@@ -63,18 +67,29 @@ struct Covered {
 struct TooMuch;
 
 /// Finds what groups cover.
-#[derive(Default)]
 struct Cells<'a> {
-    /// Without it, what is written the same covers the same.
-    common: Option<&'a Common>,
+    common: &'a Common,
+    /// Whether what covers the same cells is the same however it is written.
+    /// To tell that may be too much work.
+    exact: bool,
     /// Blank rows the other sheet lacks are the same cells as no others.
     numbers: HashMap<(Option<usize>, Rc<[Range]>), usize>,
     /// What is known by the lists of ranges, which many rules may share.
     known: [HashMap<Vec<*const Range>, Option<Covered>>; 2],
 }
 
-impl Cells<'_> {
-    /// `None` for a group that a listed row or column accounts for.
+impl<'c> Cells<'c> {
+    fn new(common: &'c Common, exact: bool) -> Self {
+        Self { common, exact, numbers: HashMap::new(), known: Default::default() }
+    }
+
+    fn number(&mut self, place: (Option<usize>, Rc<[Range]>)) -> usize {
+        let next = self.numbers.len();
+        *self.numbers.entry(place).or_insert(next)
+    }
+
+    /// `None` for a group on rows or columns that only its side has, where they
+    /// are listed.
     fn of(&mut self, side: usize, group: &Group<'_>) -> Result<Option<Covered>, TooMuch> {
         let mut lists: Vec<*const Range> = group.rules.iter().map(|(_, rule)| rule.ranges.as_ptr()).collect();
         lists.dedup();
@@ -82,25 +97,28 @@ impl Cells<'_> {
             return Ok(covered.clone());
         }
         let ranges = group.ranges();
-        let covers = match self.common {
-            Some(common) if !ranges.is_empty() => common.covers(side, &ranges).ok_or(TooMuch)?,
-            _ => Covers::Cells(ranges.clone()),
-        };
-        let place = match covers {
-            Covers::Cells(cells) => Some((None, cells.into())),
-            Covers::Nothing => Some((Some(side), ranges.into())),
+        let common = self.common;
+        let covers =
+            if self.exact { common.covers(side, &ranges).ok_or(TooMuch)? } else { common.outline(side, &ranges) };
+        let unlisted =
+            if self.exact && common.has_typed() { common.unlisted(side, &ranges).ok_or(TooMuch)? } else { Vec::new() };
+        let unlisted = (!unlisted.is_empty()).then(|| self.number((None, unlisted.into())));
+        let covered = match covers {
+            Covers::Cells(cells) => {
+                let cells: Rc<[Range]> = cells.into();
+                let number = self.number((None, Rc::clone(&cells)));
+                Some(Covered { number, unlisted, cells: Some(cells).filter(|_| self.exact) })
+            }
+            Covers::Nothing => {
+                Some(Covered { number: self.number((Some(side), ranges.into())), unlisted, cells: None })
+            }
             Covers::Listed => None,
         };
-        let covered = place.map(|place: (Option<usize>, Rc<[Range]>)| {
-            let next = self.numbers.len();
-            let cells = place.0.is_none().then(|| Rc::clone(&place.1));
-            Covered { number: *self.numbers.entry(place).or_insert(next), cells }
-        });
         self.known[side].insert(lists, covered.clone());
         Ok(covered)
     }
 
-    /// Each side's groups but for those a listed row or column accounts for.
+    /// Each side's groups but for those [`Self::of`] has none for.
     fn sides<'a>(&mut self, groups: [Vec<Group<'a>>; 2]) -> Result<[Side<'a>; 2], [Vec<Group<'a>>; 2]> {
         let mut of = |side: usize| groups[side].iter().map(|group| self.of(side, group)).collect::<Result<Vec<_>, _>>();
         let (Ok(base), Ok(other)) = (of(BASE), of(OTHER)) else { return Err(groups) };
@@ -374,8 +392,9 @@ fn grouped<'a>(kind: Kind, mut rules: Vec<(&'a RangeRule, Says)>) -> Vec<Group<'
 /// Which of the matched rules, given by their places on both sides, are after
 /// another one than they were that they share a cell with. Of two that passed
 /// each other it is the one with fewer rules in their old order, and the same
-/// one whichever workbook is the base.
-fn reordered(pairs: &[(usize, usize)], [left, right]: [&Side<'_>; 2]) -> Vec<usize> {
+/// one whichever workbook is the base. Two that say the same are the same in
+/// either order.
+fn reordered(pairs: &[(usize, usize)], [left, right]: [&Side<'_>; 2], exact: bool) -> Vec<usize> {
     let mut by_base: Vec<usize> = (0..pairs.len()).collect();
     by_base.sort_unstable_by_key(|&k| pairs[k].0);
     if by_base.is_sorted_by_key(|&k| pairs[k].1) {
@@ -408,12 +427,14 @@ fn reordered(pairs: &[(usize, usize)], [left, right]: [&Side<'_>; 2]) -> Vec<usi
         on.cells.iter().chain(again).flat_map(|cells| cells.iter().copied())
     };
     let ranges = pairs.iter().enumerate().flat_map(|(k, &pair)| cells(pair).map(move |r| (k, r)));
-    let looked_at_all = overlapping(ranges.collect(), |a, b| {
-        if (pairs[a].0 < pairs[b].0) != (pairs[a].1 < pairs[b].1) {
-            passed[a] = true;
-            passed[b] = true;
-        }
-    });
+    let says = |k: usize| (left[pairs[k].0].0.says, right[pairs[k].1].0.says);
+    let looked_at_all = exact
+        && overlapping(ranges.collect(), |a, b| {
+            if (pairs[a].0 < pairs[b].0) != (pairs[a].1 < pairs[b].1) && says(a) != says(b) {
+                passed[a] = true;
+                passed[b] = true;
+            }
+        });
     by_base.into_iter().filter(|k| !kept.contains(k) && (passed[*k] || !looked_at_all)).collect()
 }
 
@@ -446,22 +467,32 @@ fn loses(base: &RangeRule, other: &RangeRule) -> bool {
     formulas.any(|(b, o)| formula::loses(&formula::tokenize(b), &formula::tokenize(o)))
 }
 
+/// Which cells of a rule are looked at, if any, by number; `None` where it has
+/// none of these.
+type CellsOf = fn(&Covered) -> Option<Option<usize>>;
+
 /// The rules of both sides that are one rule, by their places. First those that
 /// say the same of the same cells. Then those that say the same of other
 /// cells, and those that say something else of the same cells. A link is known
-/// by its cells before its address.
+/// by its cells before its address. The same cells are first all of them, and
+/// then those that did not come or go with a listed line.
 fn matched(kind: Kind, [left, right]: [&Side<'_>; 2]) -> Vec<(usize, usize)> {
     let mut done = [vec![false; left.len()], vec![false; right.len()]];
     let mut pairs = Vec::new();
-    let (by_cells, by_text) = ((true, false), (false, true));
-    let then = if kind == Kind::Hyperlink { [by_cells, by_text] } else { [by_text, by_cells] };
-    for (cells, text) in [(true, true)].into_iter().chain(then) {
-        let key =
-            |(group, covered): &(Group<'_>, Covered)| (cells.then_some(covered.number), text.then_some(group.says));
+    let (all, unlisted, any): (CellsOf, CellsOf, CellsOf) =
+        (|on| Some(Some(on.number)), |on| on.unlisted.map(Some), |_| Some(None));
+    let passes = if kind == Kind::Hyperlink {
+        [(all, true), (unlisted, true), (all, false), (unlisted, false), (any, true)]
+    } else {
+        [(all, true), (unlisted, true), (any, true), (all, false), (unlisted, false)]
+    };
+    for (cells, text) in passes {
+        let key = |(group, on): &(Group<'_>, Covered)| Some((cells(on)?, text.then_some(group.says)));
         let mut there: HashMap<_, VecDeque<usize>> = HashMap::new();
         for (j, r) in right.iter().enumerate().filter(|(j, _)| !done[OTHER][*j]) {
             there.entry(key(r)).or_default().push_back(j);
         }
+        there.remove(&None);
         for (i, l) in left.iter().enumerate() {
             if done[BASE][i] {
                 continue;
@@ -501,8 +532,8 @@ impl<'a> Rules<'a> {
         Reader { carry: self.carry, at: written_for(ranges), rows, cols }
     }
 
-    /// The groups of both sides with what they cover, but for those a listed
-    /// row or column accounts for, and whether that is by number.
+    /// The groups of both sides with what they cover, but for those on rows or
+    /// columns that only their side has, and whether that is exact.
     fn sides(&self) -> ([Side<'a>; 2], bool) {
         let mut texts = Texts::default();
         let mut read = [Vec::with_capacity(self.base.len()), Vec::with_capacity(self.other.len())];
@@ -515,12 +546,13 @@ impl<'a> Rules<'a> {
             let formulas = rule.formulas.iter().map(|f| read_other(f, written_for(&rule.ranges)));
             read[OTHER].push((rule, texts.says(rule, formulas)));
         }
-        let mut cells = Cells { common: Some(self.common), ..Cells::default() };
+        let mut cells = Cells::new(self.common, true);
         let sides = cells.sides(read.map(|rules| grouped(self.kind, rules))).unwrap_or_else(|groups| {
-            cells = Cells::default();
+            self.common.renew();
+            cells = Cells::new(self.common, false);
             cells.sides(groups).unwrap_or_default()
         });
-        (cells.divided(&sides).unwrap_or(sides), cells.common.is_some())
+        (cells.divided(&sides).unwrap_or(sides), cells.exact)
     }
 
     fn change(&self, base: &Shown<'_>, other: &Shown<'_>, properties: Vec<Property>) -> Change {
@@ -555,34 +587,41 @@ impl<'a> Rules<'a> {
     }
 
     fn changes(&self) -> Vec<Change> {
-        let ([left, right], numbered) = self.sides();
+        let ([left, right], exact) = self.sides();
         let pairs = matched(self.kind, [&left, &right]);
         let mut passed = vec![false; pairs.len()];
         if self.kind == Kind::ConditionalFormat {
-            for k in reordered(&pairs, [&left, &right]) {
+            for k in reordered(&pairs, [&left, &right], exact) {
                 passed[k] = true;
             }
         }
-        // Where base cells are now.
-        let now_at = |cells: &[Range]| if numbered { self.common.written(cells) } else { None };
+        // Where base ranges are now.
+        let now_at = |ranges: &[Range]| match self.common.covers(BASE, ranges)? {
+            Covers::Cells(cells) => self.common.written(&cells),
+            _ => None,
+        };
         let mut out = Vec::new();
         for (&(i, j), passed) in pairs.iter().zip(passed) {
             let ((l, on), (r, on_now)) = (&left[i], &right[j]);
             let same_text = l.says == r.says;
+            let same_cells = on.number == on_now.number
+                || self.common.has_typed()
+                    && on.cells.is_some()
+                    && on_now.cells.is_some()
+                    && self.common.agree([&l.ranges(), &r.ranges()]) == Some(true);
             // Rules that lost different references say the same now, but did
             // not before.
             let mut lost: BTreeMap<Vec<String>, Vec<(usize, &RangeRule)>> = BTreeMap::new();
             for &(place, rule) in l.rules.iter().filter(|(_, rule)| same_text && loses(rule, r.first())) {
                 lost.entry(formulas_at(rule, HERE)).or_default().push((place, rule));
             }
-            if same_text && on.number == on_now.number && !passed && lost.is_empty() {
+            if same_text && same_cells && !passed && lost.is_empty() {
                 continue;
             }
             let (was, now) = (Shown::new(l.first(), l.ranges()), Shown::new(r.first(), r.ranges()));
             let mut properties = Vec::new();
-            if on.number != on_now.number {
-                let should = on.cells.as_ref().and_then(|cells| now_at(cells));
-                let should = should.map_or_else(|| was.name(), |ranges| ranges_name(&ranges));
+            if !same_cells {
+                let should = now_at(&was.ranges).map_or_else(|| was.name(), |ranges| ranges_name(&ranges));
                 let is = now.name();
                 let (should, is) = apart(&should, &is, MAX_SHOWN);
                 properties.push(Property::new("ranges", should.into_owned(), is.into_owned()));
@@ -604,9 +643,7 @@ impl<'a> Rules<'a> {
             for rules in lost.into_values() {
                 let part = Group { rules, says: l.says };
                 let was = Shown::new(part.first(), part.ranges());
-                let cells = self.common.covers(BASE, &was.ranges);
-                let ranges = if let Some(Covers::Cells(cells)) = cells { now_at(&cells) } else { None };
-                let now = Shown::new(now.rule, ranges.unwrap_or_else(|| now.ranges.clone()));
+                let now = Shown::new(now.rule, now_at(&was.ranges).unwrap_or_else(|| now.ranges.clone()));
                 out.push(self.says_now(&was, &now, true));
             }
         }
@@ -617,7 +654,9 @@ impl<'a> Rules<'a> {
         for (side, groups, done) in [(BASE, left, in_base), (OTHER, right, in_other)] {
             for ((group, _), _) in groups.iter().zip(done).filter(|(_, done)| !done) {
                 let here = Shown::new(group.first(), group.ranges());
-                out.push(one_sided(self.id, self.kind, side, &here.name(), here.location()));
+                if !self.common.accounted_for(side, &here.ranges) {
+                    out.push(one_sided(self.id, self.kind, side, &here.name(), here.location()));
+                }
             }
         }
         out
@@ -678,25 +717,44 @@ mod tests {
         RangeRule { ranges, rule, formulas: Vec::new(), priority: None, joins: true }
     }
 
-    /// The changes of rules on a sheet pair with no work left to number its
-    /// cells, by their ids and how many properties they have.
-    fn changes(kind: Kind, base: &[RangeRule], other: &[RangeRule]) -> Vec<String> {
+    /// The changes of rules on two sheets that are the same, by their ids and
+    /// how many properties they have.
+    fn changes(kind: Kind, base: &[RangeRule], other: &[RangeRule], common: &Common) -> Vec<String> {
         let whole = || SheetMap { rows: AxisMap::identity(MAX_ROW), cols: AxisMap::identity(MAX_COL) };
         let ways = Ways { to: whole(), back: whole() };
         let (sheets, naming) = (HashMap::new(), Naming::new(&[], &[], []));
         let carry = Carry { this: &ways, sheets: &sheets, naming: &naming };
-        let found = rule_changes("s", kind, [base, other], carry, &Common::worn_out());
+        let found = rule_changes("s", kind, [base, other], carry, common);
         found.iter().map(|c| format!("{} {}", c.id, c.properties.len())).collect()
     }
 
     #[test]
-    fn ranges_compare_as_written_when_their_cells_are_too_much_work() {
-        let changes = |base: &[RangeRule], other: &[RangeRule]| changes(Kind::Validation, base, other);
+    fn ranges_compare_one_by_one_when_their_cells_are_too_much_work() {
+        let changes = |kind, base: &[RangeRule], other: &[RangeRule]| changes(kind, base, other, &Common::with_work(0));
         let base = [rule("B2:B9 C2:C9", "a"), rule("D2:D9", "b")];
-        assert!(changes(&base, &base).is_empty());
-        assert!(changes(&base, &[rule("D2:D9", "b"), rule("C2:C9 B2:B9", "a")]).is_empty());
-        let found = changes(&base, &[rule("B2:C9", "a"), rule("D2:D9", "b")]);
-        assert_eq!(found, ["s:validation:B2:B9 C2:C9:B2:C9 1"]);
+        for kind in [Kind::Validation, Kind::ConditionalFormat] {
+            assert!(changes(kind, &base, &base).is_empty());
+            let found = changes(kind, &base, &[rule("B2:C9", "a"), rule("D2:D9", "b")]);
+            assert_eq!(found, [format!("s:{}:B2:B9 C2:C9:B2:C9 1", kind.as_str())]);
+        }
+        let swapped = [rule("D2:D9", "b"), rule("C2:C9 B2:B9", "a")];
+        assert!(changes(Kind::Validation, &base, &swapped).is_empty());
+        // Whether two conditional formats share a cell is not known then.
+        assert_eq!(changes(Kind::ConditionalFormat, &base, &swapped).len(), 1);
+    }
+
+    #[test]
+    fn two_rules_that_say_the_same_are_the_same_in_either_order() {
+        let common = Common::with_work(100);
+        // Rules of one kind that are never joined, such as those that find
+        // duplicates, on ranges that share cells.
+        let alone = |ranges: &str, text: &str| RangeRule { joins: false, ..rule(ranges, text) };
+        let base = [alone("A1:A9", "a"), alone("A1:B9", "a"), alone("A1:C9", "b")];
+        let mut other = base.clone();
+        other.swap(0, 1);
+        assert!(changes(Kind::ConditionalFormat, &base, &other, &common).is_empty());
+        other.swap(0, 2);
+        assert_eq!(changes(Kind::ConditionalFormat, &base, &other, &common).len(), 1);
     }
 
     #[test]
@@ -708,7 +766,7 @@ mod tests {
             base.extend([rule("A20:A29", "a"), rule("C20:C29", "c")]);
             let mut other = base.clone();
             other.swap(count, count + 1);
-            changes(Kind::ConditionalFormat, &base, &other).len()
+            changes(Kind::ConditionalFormat, &base, &other, &Common::with_work(1 << 20)).len()
         };
         assert_eq!(passed(100), 0);
         assert_eq!(passed((2 * MAX_PAIRS).isqrt() + 8), 1);
