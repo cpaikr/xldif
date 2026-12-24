@@ -2150,6 +2150,23 @@ fn formulas_read_a_renamed_table_under_its_new_name() {
         assert_eq!(summary(&other), (0, 1, 1), "{range}");
         assert!(table_changes(&base, &other)[0].contains(" name: Sales → Costs"));
     }
+    // However it names the table; a text, a function, and the table of another
+    // workbook keep their names.
+    for formula in [
+        "SUM(Sales)",
+        "SUM(sales[Amount])",
+        "SUM(Sales[[#Totals],[Amount]])",
+        "SUM(Sales[[#This Row],[Qty]:[Amount]])",
+        "SUM(Sales[It'[em]*2)",
+        "COUNT(Sales[],\"Sales\",Sales(1))",
+        "SUM(Sales[Amount])+[1]!Sales[Amount]+[1]!Sales",
+    ] {
+        let base = tabled(&TABLE_LINES, &[table("Sales", "A1:C5")], formula);
+        let renamed = formula.replacen("Sales", "Costs", 1).replacen("sales", "Costs", 1);
+        let other = tabled(&TABLE_LINES, &[table("Costs", "A1:C5")], &renamed);
+        let s = compare("a", &base, "b", &other, CompareOptions::default()).summary;
+        assert_eq!((s.formula, s.formulas_adjusted, s.objects), (0, 1, 1), "{formula}");
+    }
     // The formula was not adjusted, or names another column.
     for formula in ["SUM(Sales[Amount])", "SUM(Costs[Qty])"] {
         let other = tabled(&TABLE_LINES, &[table("Costs", "A1:C5")], formula);
