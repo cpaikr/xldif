@@ -447,6 +447,14 @@ impl<'a> Formats<'a> {
         }
     }
 
+    /// Whether a number shows as the name of a weekday and nothing else of its
+    /// date.
+    pub fn only_weekday(&self, style: u32) -> bool {
+        let weekday = |t: &Tok| matches!(t, Tok::KoreanDay(_) | Tok::Day(3..));
+        let f = self.get(style);
+        f.numeric.first().is_some_and(|s| s.date && s.toks.iter().filter(|t| is_date_tok(t)).all(weekday))
+    }
+
     /// The text a cell shows, always.
     pub fn shown(&self, style: u32, v: &Value) -> String {
         let f = self.get(style);

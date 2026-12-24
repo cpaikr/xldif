@@ -437,78 +437,112 @@ fn years_typed_as_text_are_headers() {
     assert_eq!(brief(&c.sheets[0]), ["value Changed B2→B2"]);
 }
 
-/// Twelve months of three accounts, each figure `add` more, with a column
-/// inserted before them or not.
-fn months(heading: impl Fn(u32) -> String, first: u32, add: u32, inserted: bool) -> Vec<Vec<String>> {
-    let line = |name: &str, remark: &str, cells: Vec<String>| {
-        let remark = inserted.then(|| remark.to_owned());
-        [name.to_owned()].into_iter().chain(remark).chain(cells).collect()
-    };
-    let figures = |from: u32| (0..12).map(|m| (from + m * 7 + add).to_string()).collect();
-    vec![
-        line("Item", "Remark", (1..=12).map(heading).collect()),
-        line("Sales", "checked", figures(first)),
-        line("Cost", "checked", figures(first + 3_000)),
-        line("Wages", "checked", figures(first + 6_000)),
-    ]
+/// A sheet of numbers, numbers in a format ("46022 aaa"), text that is typed
+/// like a number ("'2,025"), other text, and empty cells.
+fn sheet_of(rows: &[Vec<String>]) -> xldif::model::Workbook {
+    use xldif_fixtures::rust_xlsxwriter::{Format, Workbook};
+    let mut book = Workbook::new();
+    let sheet = book.add_worksheet().set_name("S").unwrap();
+    for (r, row) in (0u32..).zip(rows) {
+        for (c, cell) in (0u16..).zip(row) {
+            if let Some(text) = cell.strip_prefix('\'') {
+                sheet.write_string(r, c, text).unwrap();
+            } else if let Some((n, format)) = cell.split_once(' ') {
+                let format = Format::new().set_num_format(format);
+                sheet.write_number_with_format(r, c, n.parse::<f64>().unwrap(), &format).unwrap();
+            } else if let Ok(n) = cell.parse::<f64>() {
+                sheet.write_number(r, c, n).unwrap();
+            } else if !cell.is_empty() {
+                sheet.write_string(r, c, cell).unwrap();
+            }
+        }
+    }
+    read_bytes(book.save_to_buffer().unwrap()).unwrap()
 }
 
-/// The kinds of changes when a column is inserted and every figure changes.
-fn inserted_beside_months(heading: impl Fn(u32) -> String + Copy, first: u32) -> (usize, usize) {
-    let book = |add, inserted| {
-        let rows = months(heading, first, add, inserted);
-        let rows: Vec<Vec<&str>> = rows.iter().map(|row| row.iter().map(String::as_str).collect()).collect();
-        let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
-        read_bytes(grid_book(&[("S", &rows)])).unwrap()
-    };
-    let c = compare("a", &book(0, false), "b", &book(13, true), CompareOptions::default());
-    let count = |kind| c.sheets[0].changes.iter().filter(|c| c.kind == kind).count();
-    (count(Kind::Column), count(Kind::Value))
-}
-
+/// Every figure of a schedule is another one in the other workbook, so only the
+/// headings pair its columns: beside a remark that was put in before them, and
+/// when one of them was deleted.
 #[test]
-fn months_that_are_plain_numbers_head_their_columns() {
-    assert_eq!(inserted_beside_months(|m| m.to_string(), 11_950), (1, 36));
-}
-
-/// June is deleted and every other figure changed: the months left, 1 to 5 and
-/// 7 to 12, are headings as they were.
-#[test]
-fn a_month_that_was_deleted_leaves_the_others_their_headings() {
-    let book = |add: u32, june: bool| {
-        let mut rows = months(|m| m.to_string(), 5_000, add, false);
-        rows.iter_mut().filter(|_| !june).for_each(|row| drop(row.remove(6)));
-        let rows: Vec<Vec<&str>> = rows.iter().map(|row| row.iter().map(String::as_str).collect()).collect();
-        let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
-        read_bytes(grid_book(&[("S", &rows)])).unwrap()
-    };
-    let c = compare("a", &book(0, true), "b", &book(13, false), CompareOptions::default());
-    let changes = brief(&c.sheets[0]);
-    assert_eq!(changes.iter().filter(|c| c.starts_with("column")).collect::<Vec<_>>(), ["column OnlyBase G→-"]);
-    assert_eq!(changes.len(), 34);
-}
-
-/// 1,950 to 2,027 under the months, which are 1,963 to 2,040 in the other.
-#[test]
-fn an_amount_that_looks_like_a_year_heads_nothing() {
-    assert_eq!(inserted_beside_months(|m| format!("{m}월"), 1_950), (1, 36));
-    assert_eq!(inserted_beside_months(|m| m.to_string(), 1_950), (1, 36));
-}
-
-/// The quantities of the first row, 3 and 4, step like months.
-#[test]
-fn small_quantities_under_headings_head_nothing() {
-    let base: Grid = &[&["Item", "In", "Out"], &["Bolts", "3", "4"], &["Nuts", "1", "5"], &["Rods", "2", "2"]];
-    let other: Grid = &[
-        &["Item", "Remark", "In", "Out"],
-        &["Bolts", "checked", "4", "5"],
-        &["Nuts", "checked", "2", "1"],
-        &["Rods", "checked", "3", "3"],
+fn headings_pair_the_columns_when_every_figure_changes() {
+    let words = |text: &str| text.split('|').map(str::to_owned).collect::<Vec<String>>();
+    let numbers = |from: u32, to: u32| (from..=to).map(|n| n.to_string()).collect::<Vec<String>>();
+    let week = |format: &str| (46_022..46_029).map(|d| format!("{d} {format}")).collect::<Vec<String>>();
+    let months = numbers(1, 12);
+    let amounts = (1_000, 999_999, "");
+    // Amounts from 1,900 to 2,100 look like years, typed as text also.
+    let like_years = (1_900, 2_100, "");
+    let like_years_as_text = (1_900, 2_100, "'");
+    let cases = [
+        // Years, also with a month, in any order and whatever is above.
+        (vec![words("2025|2024|2023")], amounts),
+        (vec![words("2023|2025|2024")], amounts),
+        (vec![words("2023|2024|2025.06")], amounts),
+        (vec![words("2025.03|2025.06|2025.09|2025.12")], amounts),
+        (vec![numbers(202_501, 202_506)], amounts),
+        (vec![words("500||"), words("2025|2024|2023")], amounts),
+        (vec![words("46022 yyyy-mm-dd||"), words("46022 yyyy-mm-dd||"), words("2025|2024|2023")], amounts),
+        (vec![words("당기|전기|전전기"), words("2025|2024|2023")], amounts),
+        // The days of a week and their weekdays, on which nothing depends.
+        (vec![week("yyyy-mm-dd"), week("aaa")], amounts),
+        (vec![week("ddd"), week("yyyy-mm-dd")], amounts),
+        // Months and quarters.
+        (vec![months.clone()], amounts),
+        (vec![words("1|2|3|4")], amounts),
+        (vec![words("2025|||||||||||"), months.clone()], amounts),
+        (vec![words("1분기|||2분기|||3분기|||4분기||"), months.clone()], amounts),
+        (vec![vec!["2025".to_owned(); 12], months.clone()], amounts),
+        (vec![[words("2024"), months.clone()].concat()], amounts),
+        (vec![[months.clone(), words("2025")].concat()], amounts),
+        // Figures that look like years or months.
+        (vec![months], like_years),
+        (vec![words("당기|전기")], like_years),
+        (vec![words("당기|전기")], like_years_as_text),
+        (vec![words("2025|2024|2023")], like_years),
+        (vec![words("취득|처분")], (2_015, 2_025, "")),
+        (vec![words("수량|단가|재고")], (1, 10, "")),
     ];
-    let c = content(&[("S", base)], &[("S", other)]);
-    let changes = brief(sheet(&c, "S"));
-    assert_eq!(changes.iter().filter(|c| c.starts_with("column")).collect::<Vec<_>>(), ["column OnlyOther -→B"]);
-    assert_eq!(changes.iter().filter(|c| c.starts_with("value")).count(), 6);
+    let mut state = 1u64;
+    let mut random = |from: u64, to: u64| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        from + (state >> 33) % (to - from + 1)
+    };
+    for (headings, (from, to, typed)) in cases {
+        let columns = headings[0].len();
+        let mut table = || {
+            let mut rows: Vec<Vec<String>> = headings.iter().map(|row| [words(""), row.clone()].concat()).collect();
+            for name in ["매출", "원가", "급여", "임차료", "감가상각비", "지급수수료", "복리후생비"]
+            {
+                let figures = (0..columns).map(|_| {
+                    let n = random(from, to).to_string();
+                    if typed.is_empty() { n } else { format!("{typed}{},{}", &n[..1], &n[1..]) }
+                });
+                rows.push([name.to_owned()].into_iter().chain(figures).collect());
+            }
+            rows
+        };
+        let pairs = |base: &[Vec<String>], other: &[Vec<String>]| -> Vec<(u32, u32)> {
+            let c = compare("a", &sheet_of(base), "b", &sheet_of(other), CompareOptions::default());
+            let runs = &c.sheets[0].alignment.as_ref().unwrap().cols;
+            runs.iter().flat_map(|[b, o, n]| (0..*n).map(move |i| (b + i, o + i))).collect()
+        };
+        let last = u32::try_from(columns).unwrap() + 1;
+        for deleted in [2, last.div_ceil(2) + 1, last] {
+            let (base, mut remark, mut fewer) = (table(), table(), table());
+            for (k, row) in (1..).zip(&mut remark) {
+                let note = if k < headings.len() { "" } else { ["비고", "확인"][usize::from(k > headings.len())] };
+                row.insert(1, note.to_owned());
+            }
+            let moved = (1..=last).map(|c| (c, c + u32::from(c > 1))).collect::<Vec<_>>();
+            assert_eq!(pairs(&base, &remark), moved, "a remark before {headings:?}");
+            for row in &mut fewer {
+                row.remove(deleted as usize - 1);
+            }
+            let left =
+                (1..=last).filter(|c| *c != deleted).map(|c| (c, c - u32::from(c > deleted))).collect::<Vec<_>>();
+            assert_eq!(pairs(&base, &fewer), left, "without {deleted} of {headings:?}");
+        }
+    }
 }
 
 #[test]
