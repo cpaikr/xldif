@@ -291,20 +291,22 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   formula with openpyxl, an independent reader, and counts the known,
   intended differences it skips.
 - [`crates/xldif/tests/formulas.rs`](crates/xldif/tests/formulas.rs) covers
-  formulas adjusted by inserted rows and by other sheets' rows, renamed
-  and deleted sheets, rewrites with `expected`, formulas replaced by values, unchanged
+  formulas adjusted by inserted rows and by other sheets' rows, renamed and
+  deleted sheets, references lost with a deleted row or sheet, ranges on rows
+  that moved, rewrites with `expected`, formulas replaced by values, unchanged
   text that reads a different cell after rows moved, references over a row
-  typed over, malformed formulas, folding, external links renumbered or
-  pointed at another file, and defined names.
+  typed over, malformed formulas, folding down and across, external links
+  renumbered or pointed at another file, and defined names.
 - [`crates/xldif/tests/objects.rs`](crates/xldif/tests/objects.rs) covers
   formats, layout, and every object kind on `rust_xlsxwriter` output,
   including an inserted row that every object must follow, and, on written
   XML, rules whose ranges or formulas read deleted, inserted, moved, or
   typed-over rows and other sheets.
 - [`crates/xldif/tests/compare.rs`](crates/xldif/tests/compare.rs) covers each
-  alignment case: inserted, deleted, and moved rows; an inserted column with
-  inserted rows; spacer rows; renumbered labels; renamed and moved sheets;
-  swap symmetry; rows under one repeated label; a tolerance.
+  alignment case: inserted, deleted, and moved rows, also with a figure
+  changed; an inserted column with inserted rows; spacer rows; renumbered
+  labels; renamed and moved sheets; swap symmetry; rows under one repeated
+  label; a tolerance.
 - [`crates/xldif/tests/properties.rs`](crates/xldif/tests/properties.rs)
   holds two properties over random small workbooks: a workbook against
   itself shows nothing in JSON or in the report, and swapping the files
