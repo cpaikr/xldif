@@ -114,8 +114,9 @@ pub enum Command {
     /// an inserted row is one `row` change. Values are compared on paired
     /// rows and columns; formulas are compared after Excel's adjustment for
     /// inserted and deleted rows; hidden rows and columns, merges, comments,
-    /// validation, conditional formats, hyperlinks, sheet visibility, defined
-    /// names, the theme, and the files external links name are compared too.
+    /// validation, conditional formats, hyperlinks, sheet visibility and
+    /// protection, defined names, the theme, and the files external links name
+    /// are compared too.
     /// Formatting (cell formats, row heights, column widths, and row and
     /// column styles) is compared only with --formats.
     #[command(after_help = "Examples:

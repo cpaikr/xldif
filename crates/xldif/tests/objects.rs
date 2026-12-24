@@ -1637,6 +1637,47 @@ fn newer_conditional_formats_of_a_library_are_read() {
     }
 }
 
+/// A sheet that is no longer protected, or allows more than it did, is a
+/// change of the sheet. Another password is not.
+#[test]
+fn the_protection_of_a_sheet_is_compared() {
+    let book = |lock: &str| sheet(&LINES, lock, &[]);
+    let protected = |attrs: &str| book(&format!(r"<sheetProtection {attrs}/>"));
+    // As Excel writes it, by default and with sorting and filtering allowed.
+    let usual = r#"algorithmName="SHA-512" hashValue="aGFzaA==" saltValue="c2FsdA==" spinCount="100000" sheet="1" objects="1" scenarios="1""#;
+    let sorted = format!(r#"{usual} sort="0" autoFilter="0""#);
+    let changes = |base: &xldif::model::Workbook, other: &xldif::model::Workbook| {
+        let c = compare("a", base, "b", other, CompareOptions::default());
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        let sheets = of_kind(&c, Kind::Sheet);
+        assert!(sheets.iter().all(|c| c.id == "s0:sheet:protection"), "{sheets:?}");
+        sheets
+            .iter()
+            .map(|c| format!("{} {}→{}", c.properties[0].name, c.properties[0].base, c.properties[0].other))
+            .collect::<Vec<_>>()
+    };
+    let select = "selectLockedCells, selectUnlockedCells";
+    for (base, other, change) in [
+        (book(""), protected(usual), format!("none→on, allowing {select}")),
+        (
+            protected(usual),
+            protected(&sorted),
+            format!("on, allowing {select}→on, allowing selectLockedCells, sort, autoFilter, selectUnlockedCells"),
+        ),
+        (
+            protected(r#"sheet="true" objects="1" scenarios="1" selectLockedCells="1" selectUnlockedCells="1""#),
+            protected(r#"sheet="1""#),
+            format!("on→on, allowing objects, scenarios, {select}"),
+        ),
+    ] {
+        assert_eq!(changes(&base, &other), [format!("protection {change}")]);
+    }
+    let again = r#"password="CC1A" sheet="1" objects="1" scenarios="1" formatCells="1" selectLockedCells="0" pivotTables="true""#;
+    assert_eq!(changes(&protected(usual), &protected(again)), [""; 0]);
+    // One that is off protects nothing, whatever else it says.
+    assert_eq!(changes(&book(""), &protected(r#"sheet="0" objects="1" sort="0""#)), [""; 0]);
+}
+
 /// The sheet's own change says that its names went, or came, with it.
 #[test]
 fn names_of_a_sheet_only_one_workbook_has_are_not_listed() {

@@ -13,7 +13,7 @@ use crate::common::{BASE, Common, Covers, OTHER};
 use crate::diff::{Axis, Change, Kind, Location, Place, Property, Status};
 use crate::diff_rules::{rule_changes, sharing_ranges};
 use crate::formula::AxisMap;
-use crate::model::{Cell, Comment, LineProps, Sheet, Value, Visibility, line_at};
+use crate::model::{Cell, Comment, LineProps, Sheet, Value, line_at};
 use crate::rich::{self, Rich};
 use crate::styles::Styles;
 
@@ -453,11 +453,19 @@ pub fn sheet_object_changes(
             out.extend(rule_changes(id, kind, [base, other], carry, &common));
         }
     }
-    if b.visibility != o.visibility {
-        let mut c = change(format!("{id}:sheet:visibility"), Kind::Sheet, Status::Changed, None, None);
-        let named = |v: Visibility| format!("{v:?}").to_lowercase();
-        c.properties = vec![Property::new("visibility", named(b.visibility), named(o.visibility))];
-        out.push(c);
+    let visibility = |s: &Sheet| format!("{:?}", s.visibility).to_lowercase();
+    let protection = |s: &Sheet| match s.protection.as_deref() {
+        None => "none".to_owned(),
+        Some([]) => "on".to_owned(),
+        Some(allowed) => format!("on, allowing {}", allowed.join(", ")),
+    };
+    for (name, was, now) in [("visibility", visibility(b), visibility(o)), ("protection", protection(b), protection(o))]
+    {
+        if was != now {
+            let mut c = change(format!("{id}:sheet:{name}"), Kind::Sheet, Status::Changed, None, None);
+            c.properties = vec![Property::new(name, was, now)];
+            out.push(c);
+        }
     }
     // Several objects can share a location (two rules on one range); their
     // ids stay unique, and stable as long as the rules keep their order.

@@ -1285,7 +1285,6 @@ fn kinds_named(list: &str) -> String {
         ("comment boxes and form controls", "메모 상자와 양식 컨트롤"),
         ("drawings (charts, pictures, shapes)", "그리기 개체(차트, 그림, 도형)"),
         ("workbook protection", "통합 문서 보호"),
-        ("sheet protection", "시트 보호"),
         ("pivot tables", "피벗 테이블"),
         ("query tables", "쿼리 테이블"),
         ("chart sheets", "차트 시트"),
@@ -1429,6 +1428,7 @@ mod tests {
             "ranges: '적용 범위'",
             "rule: '규칙'",
             "priority: '우선순위'",
+            "protection: '시트 보호'",
             "resolved: '해결됨'",
             "arrayRange: '배열 수식 범위'",
             "'text.runs': '일부 글자 서식'",
@@ -1448,9 +1448,9 @@ mod tests {
         assert_eq!(
             notice(
                 "not_compared",
-                "other: this workbook has parts xldif does not read: sheet protection (1), tables (2)"
+                "other: this workbook has parts xldif does not read: tables (2), workbook protection (1)"
             ),
-            (Some(1), "읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 시트 보호 (1), 표 (2).".to_owned())
+            (Some(1), "읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 표 (2), 통합 문서 보호 (1).".to_owned())
         );
         for (message, text) in [
             (r#"sheet "Data": part of the sheet was too large"#, r#""Data" 시트: 너무 커서"#),

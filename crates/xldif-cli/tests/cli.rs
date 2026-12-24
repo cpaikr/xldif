@@ -832,16 +832,16 @@ fn a_property_that_one_side_lacks_says_so() {
 fn compare_warns_about_content_it_does_not_read() {
     let work = Work::new();
     let main = xldif_fixtures::raw::MAIN_NS;
-    let protected = xldif_fixtures::raw::RawBook::new()
+    let planned = xldif_fixtures::raw::RawBook::new()
         .sheet_part(
             "S",
             &format!(
-                r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetProtection sheet="1"/></worksheet>"#
+                r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><scenarios><scenario name="low"/></scenarios></worksheet>"#
             ),
         )
         .build();
     let plain = xldif_fixtures::raw::RawBook::new().sheet("S", r#"<row r="1"><c r="A1"><v>1</v></c></row>"#).build();
-    let (base, other) = (work.file("plain.xlsx", &plain), work.file("protected.xlsx", &protected));
+    let (base, other) = (work.file("plain.xlsx", &plain), work.file("planned.xlsx", &planned));
     let env = ok(&xldif(["compare", s(&base), s(&other)]), "compare");
     // Nothing the model holds changed, and the warning says what it leaves out.
     assert_eq!(env["result"]["summary"]["sheetsChanged"], 0);
@@ -853,14 +853,14 @@ fn compare_warns_about_content_it_does_not_read() {
         .collect();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].0, "not_compared");
-    assert!(warnings[0].1.starts_with("other: ") && warnings[0].1.ends_with("sheet protection (1)"), "{warnings:?}");
+    assert!(warnings[0].1.starts_with("other: ") && warnings[0].1.ends_with("scenarios (1)"), "{warnings:?}");
     let inspected = ok(&xldif(["inspect", s(&other)]), "inspect");
     assert_eq!(inspected["warnings"][0]["code"], "not_compared");
     // The report a person reads carries it too.
     let report = work.0.join("report.html");
     ok(&xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&report)]), "compare");
     let html = std::fs::read_to_string(&report).unwrap();
-    assert!(html.contains("이후 파일: 읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 시트 보호 (1)."), "{html}");
+    assert!(html.contains("이후 파일: 읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 시나리오 (1)."), "{html}");
     assert!(html.contains("title=\"other: "), "the original is the tooltip");
 }
 

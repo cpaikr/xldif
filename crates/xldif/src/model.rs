@@ -141,6 +141,9 @@ pub struct Sheet {
     pub name: String,
     pub kind: SheetKind,
     pub visibility: Visibility,
+    /// What may still be done on a protected sheet; `None` for one that is not
+    /// protected.
+    pub protection: Option<Vec<&'static str>>,
     /// The `<dimension>` the file declares, which may be stale.
     pub dimension: Option<String>,
     /// Sorted by row index; rows without written cells are absent.

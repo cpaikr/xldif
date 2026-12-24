@@ -171,6 +171,36 @@ pub fn col_props(e: &Element) -> Result<Option<LineProps>, Error> {
     Ok((size.is_some() || hidden || style.is_some()).then_some(LineProps { index, last, size, hidden, style }))
 }
 
+/// What a protected sheet may lock, by the attributes of its
+/// `<sheetProtection>` (ECMA-376 Part 1, 18.3.1.85), each with whether it does
+/// when nothing says so.
+const LOCKS: &[(&str, bool)] = &[
+    ("objects", false),
+    ("scenarios", false),
+    ("formatCells", true),
+    ("formatColumns", true),
+    ("formatRows", true),
+    ("insertColumns", true),
+    ("insertRows", true),
+    ("insertHyperlinks", true),
+    ("deleteColumns", true),
+    ("deleteRows", true),
+    ("selectLockedCells", false),
+    ("sort", true),
+    ("autoFilter", true),
+    ("pivotTables", true),
+    ("selectUnlockedCells", false),
+];
+
+/// What a sheet with this `<sheetProtection>` still allows, unless it is off.
+/// The password's hash is left out: it is another one each time a sheet is
+/// protected.
+pub fn protection(e: &Element) -> Option<Vec<&'static str>> {
+    let locked = |name, unsaid| e.attr(name).map_or(unsaid, |v| truthy(Some(v)));
+    let allowed = LOCKS.iter().filter(|(name, unsaid)| !locked(name, *unsaid)).map(|(name, _)| *name);
+    truthy(e.attr("sheet")).then(|| allowed.collect())
+}
+
 /// Reads a `<dataValidation>` (just started) into a rule.
 ///
 /// Newer Excel keeps some in the worksheet's extension list. There the ranges

@@ -174,7 +174,7 @@ fn book_with_unread_content() -> Vec<u8> {
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     // Two pictures, an error as it is, and an error of a formula, which Excel
     // may tell more of.
-    let pictures = r##"<c r="B1" t="e" vm="1"><v>#VALUE!</v></c><c r="C1" t="e" vm="2"><v>#VALUE!</v></c><c r="D1" t="e"><v>#VALUE!</v></c><c r="E1" t="e" vm="3"><f>F1:F9</f><v>#VALUE!</v></c>"##;
+    let pictures = r#"<c r="B1" t="e" vm="1"><v>#VALUE!</v></c><c r="C1" t="e" vm="2"><v>#VALUE!</v></c><c r="D1" t="e"><v>#VALUE!</v></c><c r="E1" t="e" vm="3"><f>F1:F9</f><v>#VALUE!</v></c>"#;
     // A query that fills a table is related to the table, named here twice.
     let query = format!(
         r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/queryTable" Target="../queryTables/queryTable1.xml"/></Relationships>"#
@@ -240,7 +240,6 @@ fn content_the_model_does_not_hold_is_named_in_one_warning() {
         "protected ranges (2)",
         "query tables (2)",
         "scenarios (1)",
-        "sheet protection (1)",
         "slicer caches (1)",
         "slicers (1)",
         "sparklines (1)",
@@ -281,7 +280,6 @@ fn a_setting_that_does_nothing_is_not_warned_of() {
     for lock in ["lockStructure", "lockWindows", "lockRevision"] {
         assert_eq!(codes("", &format!(r#"{lock}="true""#), "").1, "workbook protection (1)");
     }
-    assert_eq!(codes("", "", r#"sheet="1""#).1, "sheet protection (1)");
     let all = ["manual_calculation", "full_calc_on_load", "iterative_calculation", "precision_as_displayed"];
     assert_eq!(codes("<f>B1</f>", "", ""), (all.to_vec(), String::new()));
 }
