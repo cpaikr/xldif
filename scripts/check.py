@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Repository checks: skill package rules, Rust format/lint/tests, and a CLI
-smoke run of the built executable.
+"""Repository checks: skill package rules, Rust format/lint/tests, a CLI smoke
+run of the built executable, and the licence notices of a release.
 
 Usage: python scripts/check.py [--excel]
 
@@ -128,6 +128,18 @@ def cli_smoke() -> None:
         fail("smoke: invalid invocation is not a JSON failure with exit 2")
     if len(errors) == before:
         print("ok   cli smoke")
+
+
+def licence_notices() -> None:
+    """The release workflow can gather the notices of all that xldif.exe links:
+    a dependency without a licence file shows here, not at a release's tag."""
+    packaged = TARGET / "xldif-notices.md"
+    shutil.copyfile(ROOT / "LICENSE.md", packaged)
+    proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "notices.py"), str(packaged)])
+    if proc.returncode != 0:
+        fail("licence notices")
+    else:
+        print("ok   licence notices")
 
 
 def private_books() -> list[Path]:
@@ -338,6 +350,7 @@ def main() -> int:
             check_skill(skill)
     run_cargo()
     cli_smoke()
+    licence_notices()
     parity()
     compare_smoke()
     display_parity(corpus="--excel" in sys.argv[1:])

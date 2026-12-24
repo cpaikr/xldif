@@ -401,7 +401,8 @@ fn a_file_of_the_command_at_the_cache_path_is_left_alone() {
     let book = std::fs::read(fixture.directory.path().join("a.xlsx")).unwrap();
     std::fs::write(&cache, &book).unwrap();
     quiet(&["inspect", path]);
-    quiet(&["compare", "b.xlsx", path]);
+    // Under another name for it too.
+    quiet(&["compare", "b.xlsx", "cache/release-check-v2.json"]);
     assert_eq!(std::fs::read(&cache).unwrap(), book);
     std::fs::remove_file(&cache).unwrap();
     quiet(&["compare", "a.xlsx", "b.xlsx", "--format", "html", "-o", path]);

@@ -267,7 +267,27 @@ impl Installation {
         let directory = executable.parent().map(Path::to_path_buf).ok_or_else(|| {
             unchanged("upgrade_failed", &format!("{name} cannot tell which directory its executable is in"))
         })?;
-        Ok(Self { app: *app, target, version, executable, directory })
+        let installation = Self { app: *app, target, version, executable, directory };
+        installation.refuse_leftover()?;
+        Ok(installation)
+    }
+
+    /// Someone may run what an upgrade that was cut off left behind, to recover.
+    /// Upgrading that file in place would leave the installed one missing.
+    fn refuse_leftover(&self) -> Result<(), Failure> {
+        let own = self.executable.file_name().unwrap_or_default().to_string_lossy();
+        if !self.is_leftover(&own) {
+            return Ok(());
+        }
+        let name = self.app.name;
+        let mut failure =
+            unchanged("upgrade_recovery_required", &format!("an earlier {name} upgrade left {own} behind"));
+        failure.hint = Some(format!(
+            "run {} instead; if there is none, rename {} to it first",
+            self.directory.join(format!("{name}{EXE_SUFFIX}")).display(),
+            self.executable.display()
+        ));
+        Err(failure)
     }
 
     fn report(&self, status: Status, latest: Version) -> Report {
@@ -309,8 +329,12 @@ impl Installation {
     /// to tool, since two of them may share a folder. One name is enough under
     /// the lock, and cleaning up then removes exactly this file.
     fn staged(&self) -> PathBuf {
+        self.directory.join(self.staged_name())
+    }
+
+    fn staged_name(&self) -> String {
         let initial = self.app.name.chars().next().unwrap_or_default();
-        self.directory.join(format!(".{initial}new.exe"))
+        format!(".{initial}new.exe")
     }
 
     /// The installed executable while the new one takes its place, and on
@@ -319,21 +343,25 @@ impl Installation {
         self.directory.join(format!(".{}-old-{}{EXE_SUFFIX}", self.app.name, std::process::id()))
     }
 
+    /// Whether a file of this name is one that an upgrade puts beside the
+    /// executable: the new one while it is checked, or the replaced one.
+    fn is_leftover(&self, name: &str) -> bool {
+        // Windows runs a file whatever the case its name is typed in.
+        let name = name.to_ascii_lowercase();
+        // `-new-` is what earlier releases called the new executable.
+        name == self.staged_name()
+            || ["old", "new"].iter().any(|kind| name.starts_with(&format!(".{}-{kind}-", self.app.name)))
+    }
+
     /// Removes what earlier upgrades left behind. Runs under the lock, so no
     /// other upgrade still needs them; an old executable that is still running
     /// cannot be removed on Windows and stays until a later upgrade.
     fn remove_leftovers(&self) {
-        let _ = fs::remove_file(self.staged());
         let Ok(entries) = fs::read_dir(&self.directory) else {
             return;
         };
-        // `-new-` is what earlier releases called the new executable.
-        let prefixes = ["old", "new"].map(|kind| format!(".{}-{kind}-", self.app.name));
         for entry in entries.flatten() {
-            let name = entry.file_name();
-            let leftover = name.to_str().is_some_and(|name| prefixes.iter().any(|prefix| name.starts_with(prefix)));
-            // Someone may be running the old executable itself, to recover.
-            if leftover && entry.path() != self.executable {
+            if entry.file_name().to_str().is_some_and(|name| self.is_leftover(name)) {
                 let _ = fs::remove_file(entry.path());
             }
         }
@@ -350,8 +378,16 @@ impl Installation {
     }
 
     fn stage(&self, staged: &Path, executable: &[u8], version: Version) -> Result<(), Failure> {
-        write_new(staged, executable).map_err(|error| {
-            failed("could not write the new executable beside the installed one", &error, self.write_hint(&error))
+        // An antivirus may still hold the one that an earlier upgrade staged.
+        patiently(SWAP_PATIENCE, || {
+            match fs::remove_file(staged) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            write_new(staged, executable)
+        })
+        .map_err(|error| {
+            failed("could not write the new executable beside the installed one", &error, self.swap_hint(&error))
         })?;
         // A shell started by a packaged Windows app can redirect writes to
         // private storage that other programs cannot see; refuse to replace an
@@ -371,11 +407,18 @@ impl Installation {
 
     /// Swaps the staged executable in, restoring the installed one on failure.
     fn publish(&self, staged: &Path) -> Result<(), Failure> {
+        const NOT_MOVED_IN: &str = "could not move the new executable into place";
+        // On Windows no executable is installed between the two moves below, so
+        // whatever holds the new one, most likely an antivirus that saw it run,
+        // is waited for before the first. Renaming a file to its own name changes
+        // nothing, and fails while the file cannot be moved.
+        patiently(SWAP_PATIENCE, || fs::rename(staged, staged))
+            .map_err(|error| failed(NOT_MOVED_IN, &error, self.swap_hint(&error)))?;
         let backup = self.backup();
         patiently(SWAP_PATIENCE, || set_aside(&self.executable, &backup))
             .map_err(|error| failed("could not move the installed executable aside", &error, self.swap_hint(&error)))?;
         if let Err(error) = patiently(SWAP_PATIENCE, || fs::rename(staged, &self.executable)) {
-            return Err(self.restore(&backup, "could not move the new executable into place", &error));
+            return Err(self.restore(&backup, NOT_MOVED_IN, &error));
         }
         if let Err(error) = sync_directory(&self.directory) {
             return Err(self.restore(&backup, "could not make the replacement durable", &error));
@@ -415,16 +458,19 @@ impl Installation {
         })
     }
 
-    /// What to do when a swap failed, in a directory that could be written to
-    /// a moment before.
+    /// What to do when a file could not be replaced: something may have held it,
+    /// or the user may not replace it. Windows says the same (5) of both.
     fn swap_hint(&self, error: &io::Error) -> Option<String> {
-        if may_be_held(error) {
-            let name = self.app.name;
-            return Some(format!(
+        let name = self.app.name;
+        let held = may_be_held(error).then(|| {
+            format!(
                 "another program, such as an antivirus or another {name}, may have been using the file: run `{name} upgrade` again"
-            ));
+            )
+        });
+        match (held, self.write_hint(error)) {
+            (Some(held), Some(write)) => Some(format!("{held}; if that does not help, {write}")),
+            (held, write) => held.or(write),
         }
-        self.write_hint(error)
     }
 }
 
@@ -668,13 +714,23 @@ mod tests {
     #[test]
     fn a_failed_swap_restores_the_installed_executable() {
         let (directory, installation) = installation();
-        // Nothing is staged, so moving it into place fails after the installed
-        // executable was set aside.
+        // Nothing is staged, which shows before the installed one moves.
         let failure = installation.publish(&installation.staged()).unwrap_err();
         assert_eq!(failure.code, "upgrade_failed");
-        assert!(failure.message.ends_with("; the previous executable was restored"), "{}", failure.message);
-        assert_eq!(fs::read_to_string(&installation.executable).unwrap(), "installed");
+        assert!(failure.message.ends_with("; the installation was not changed"), "{}", failure.message);
         assert_eq!(files(directory.path()), ["tooldif.exe"]);
+        // Only here does a folder that can be moved not take a file's place.
+        #[cfg(unix)]
+        {
+            let folder = directory.path().join("folder");
+            fs::create_dir(&folder).unwrap();
+            let failure = installation.publish(&folder).unwrap_err();
+            assert_eq!(failure.code, "upgrade_failed");
+            assert!(failure.message.ends_with("; the previous executable was restored"), "{}", failure.message);
+            assert_eq!(fs::read_to_string(&installation.executable).unwrap(), "installed");
+            fs::remove_dir(&folder).unwrap();
+            assert_eq!(files(directory.path()), ["tooldif.exe"]);
+        }
 
         // Windows renames it aside, so for a moment none is installed.
         let cause = io::Error::other("why");
@@ -720,6 +776,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn what_an_earlier_upgrade_staged_is_replaced() {
+        let (_directory, installation) = installation();
+        let staged = installation.staged();
+        fs::write(&staged, "left").unwrap();
+        #[cfg(windows)]
+        let holder = hold(&staged, Duration::from_millis(700));
+        // It is written and then run, which this one cannot be.
+        let failure = installation.stage(&staged, b"no program", installation.version).unwrap_err();
+        assert_eq!(failure.code, "verification_failed", "{}", failure.message);
+        assert_eq!(fs::read(&staged).unwrap(), b"no program");
+        #[cfg(windows)]
+        holder.join().unwrap();
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_file_held_for_long_leaves_the_installed_executable() {
@@ -736,8 +807,21 @@ mod tests {
         assert!(failure.hint.unwrap().contains("run `tooldif upgrade` again"));
         assert_eq!(fs::read_to_string(&held.executable).unwrap(), "installed");
 
-        // The new one cannot be moved in, and the old one is held too, for
-        // longer than a swap waits: putting it back waits longer.
+        // The new one cannot be moved in. That shows while the old one is still
+        // in its place, so none is missing however long the wait is.
+        let holder = hold(&staged, SWAP_PATIENCE * 2);
+        let failure = held.publish(&staged).unwrap_err();
+        assert!(
+            failure.message.contains("into place") && failure.message.contains("os error 32"),
+            "{}",
+            failure.message
+        );
+        assert!(failure.message.ends_with("; the installation was not changed"), "{}", failure.message);
+        assert_eq!(fs::read_to_string(&held.executable).unwrap(), "installed");
+        holder.join().unwrap();
+
+        // The old one, already set aside, is held for longer than a swap waits:
+        // putting it back waits longer.
         let (_directory, swapped) = installation();
         let backup = swapped.backup();
         fs::rename(&swapped.executable, &backup).unwrap();
@@ -756,6 +840,13 @@ mod tests {
         assert!(hint.contains(&directory.path().display().to_string()) && hint.contains("move tooldif"), "{hint}");
         assert_eq!(installation.write_hint(&io::ErrorKind::StorageFull.into()), None);
         assert_eq!(installation.swap_hint(&io::ErrorKind::StorageFull.into()), None);
+        assert_eq!(installation.swap_hint(&io::ErrorKind::PermissionDenied.into()), Some(hint.clone()));
+        // Windows denies access to a file that something holds, and to one that
+        // the user may not replace.
+        if cfg!(windows) {
+            let either = installation.swap_hint(&io::Error::from_raw_os_error(5)).unwrap();
+            assert!(either.contains("run `tooldif upgrade` again; ") && either.ends_with(&hint), "{either}");
+        }
     }
 
     #[test]
@@ -783,23 +874,26 @@ mod tests {
     }
 
     #[test]
-    fn leftovers_go_but_never_the_running_executable() {
+    fn leftovers_go_and_are_never_upgraded_themselves() {
         let (directory, mut installation) = installation();
-        let staged = installation.staged().file_name().unwrap().to_str().unwrap().to_owned();
+        let staged = installation.staged_name();
         assert!(staged.len() <= "tooldif.exe".len(), "it starts wherever the installed one does");
-        for name in [
-            ".tooldif-old-1.exe",
-            ".tooldif-old-2.exe",
-            ".tooldif-new-3.exe",
-            &staged,
-            ".tooldif-notes.txt",
-            ".xnew.exe",
-        ] {
+        let leftovers = [".tooldif-old-1.exe", ".tooldif-new-3.exe", &staged];
+        for name in leftovers.into_iter().chain([".tooldif-notes.txt", ".xnew.exe"]) {
             fs::write(directory.path().join(name), "x").unwrap();
         }
-        installation.executable = directory.path().join(".tooldif-old-2.exe");
         installation.remove_leftovers();
-        assert_eq!(files(directory.path()), [".tooldif-notes.txt", ".tooldif-old-2.exe", ".xnew.exe", "tooldif.exe"]);
+        assert_eq!(files(directory.path()), [".tooldif-notes.txt", ".xnew.exe", "tooldif.exe"]);
+
+        installation.refuse_leftover().unwrap();
+        for name in leftovers.into_iter().chain([".TNEW.EXE"]) {
+            installation.executable = directory.path().join(name);
+            let failure = installation.refuse_leftover().unwrap_err();
+            assert_eq!(failure.code, "upgrade_recovery_required");
+            assert!(failure.message.contains(name), "{}", failure.message);
+            let hint = failure.hint.unwrap();
+            assert!(hint.contains(&format!("{name} to it first")) && hint.contains("tooldif"), "{hint}");
+        }
     }
 
     #[cfg(unix)]

@@ -222,6 +222,36 @@ fn an_upgrade_started_through_a_link_replaces_the_file_it_leads_to() {
     assert_eq!(std::fs::read_dir(elsewhere.path()).unwrap().count(), 1, "nothing is left beside the link");
 }
 
+/// An upgrade that was cut off between its two moves left these and no xldif.
+#[test]
+fn a_file_an_upgrade_left_behind_is_not_upgraded_in_its_place() {
+    let fixture = Fixture::new();
+    fixture.publish(CURRENT, &new_executable(), None);
+    let left = [format!(".xldif-old-1{EXE_SUFFIX}"), ".xnew.exe".to_owned(), ".xldif-new-1.exe".to_owned()];
+    for name in &left {
+        std::fs::copy(fixture.executable(), fixture.directory.path().join(name)).unwrap();
+    }
+    std::fs::remove_file(fixture.executable()).unwrap();
+    for name in &left {
+        let started = fixture.directory.path().join(name);
+        for args in [&["upgrade"][..], &["upgrade", "--check"]] {
+            let refused = envelope(&fixture.run_as(&started, Some(OLDER), args), false);
+            assert_eq!(refused["error"]["code"], "upgrade_recovery_required", "{refused}");
+            let hint = refused["error"]["hint"].as_str().unwrap();
+            assert!(hint.contains(&format!("{name} to it first")), "{hint}");
+        }
+    }
+    assert_eq!(fixture.origin.heads().len(), 0);
+    let mut kept = fixture.leftovers();
+    kept.sort();
+    assert_eq!(kept, [".xldif-new-1.exe", &left[0], ".xnew.exe"], "nothing was removed");
+
+    std::fs::rename(fixture.directory.path().join(&left[0]), fixture.executable()).unwrap();
+    let upgraded = envelope(&fixture.run(Some(OLDER), &["upgrade"]), true);
+    assert_eq!(upgraded["result"]["status"], "upgraded");
+    assert_eq!(fixture.installed(), new_executable());
+}
+
 #[test]
 fn a_failed_verification_leaves_the_installation_unchanged() {
     let fixture = Fixture::new();

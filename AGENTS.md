@@ -68,15 +68,16 @@
 ## Validation
 
 - `python scripts/check.py` runs skill package checks, `cargo fmt`, `clippy`
-  (pedantic, warnings denied), `test`, a CLI smoke run, and reader parity
-  against openpyxl on the public fixtures. When `fixtures/private/` exists it
-  also runs parity and a compare smoke run (self-compares, swapped version
-  pairs, `--summary` counts, HTML reports) over the private corpus, printing counts only.
-  Parity needs `openpyxl`. On Windows with Excel and `pywin32` it also
-  checks display text against Excel on a synthetic probe and resolved cell
-  formats against Excel on the Excel-saved fixtures, and runs the tests
-  that drive Excel; `--excel` adds the private corpus to both checks (about
-  five minutes).
+  (pedantic, warnings denied), `test`, a CLI smoke run, `scripts/notices.py`
+  (a dependency without a licence file fails here, not at a release), and
+  reader parity against openpyxl on the public fixtures. When
+  `fixtures/private/` exists it also runs parity and a compare smoke run
+  (self-compares, swapped version pairs, `--summary` counts, HTML reports)
+  over the private corpus, printing counts only. Parity needs `openpyxl`. On
+  Windows with Excel and `pywin32` it also checks display text against Excel
+  on a synthetic probe and resolved cell formats against Excel on the
+  Excel-saved fixtures, and runs the tests that drive Excel; `--excel` adds
+  the private corpus to both checks (about five minutes).
 - Run it after any change to code, the skill, or fixtures.
 - CI runs it with Rust 1.89, the oldest version the workspace supports, whose
   clippy refuses some code that newer ones accept. With that toolchain

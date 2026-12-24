@@ -12,8 +12,8 @@ The crates are xldif-cli's normal dependencies for the release target, from
 `cargo tree`; build scripts, procedural macros, and test dependencies are not in
 the executable. Their licence files are copied, and the standard library's
 notices come from the page the toolchain ships, each text once. Fails when a
-crate carries no licence file or the page does not read as expected, so none
-drops out unseen. Standard library only.
+crate has no licence file of its own, or that page has no text for a crate that a
+Windows program may link, so none drops out unseen. Standard library only.
 """
 
 from __future__ import annotations
@@ -28,6 +28,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-msvc"
 LICENCE_FILE = re.compile(r"(un)?licen[sc]e|copying|copyright|notice", re.IGNORECASE)
+# The toolchain's page may lack the texts of these, which only programs for Intel
+# SGX, VEX robots, and WebAssembly link.
+ELSEWHERE = re.compile(r"fortanix-sgx-abi|vex-sdk|wasi|wasm|wit-")
 RULE = "\n\n" + "=" * 78 + "\n\n"
 
 
@@ -58,6 +61,7 @@ class RustNotices(HTMLParser):
     def __init__(self, page: str) -> None:
         super().__init__(convert_charrefs=True)
         self.lines: list[str] = []
+        self.crates: set[str] = set()
         self.texts: list[tuple[str, str]] = []
         self.crate = self.text = ""
         self.feed(page)
@@ -81,6 +85,7 @@ class RustNotices(HTMLParser):
         elif tag == "/h3":
             # A parcel stands before the name.
             self.crate = self.text.split()[-1]
+            self.crates.add(self.crate)
             self.lines += ["", self.crate]
         elif tag != "/summary" and (line := " ".join(self.text.split())) not in {"", "Notices:"}:
             self.lines += ["", line] if tag.startswith("/h") else [line]
@@ -91,10 +96,13 @@ class RustNotices(HTMLParser):
 
 
 def crate_texts(crate: dict) -> list[str]:
+    """The texts of its licence files; none unless one of them is its own."""
     folder = Path(crate["manifest_path"]).parent
-    # Vendored code (aws-lc-sys) keeps its licences in subfolders.
+    # Vendored code (aws-lc-sys) keeps its licences in subfolders, and they say
+    # nothing of the crate around it.
     files = sorted(f for f in folder.rglob("*") if LICENCE_FILE.match(f.name) and f.is_file())
-    return [file.read_text(encoding="utf-8") for file in files]
+    own = any(file.parent == folder for file in files)
+    return [file.read_text(encoding="utf-8") for file in files] if own else []
 
 
 def notices(crates: list[dict], rust: RustNotices) -> str:
@@ -115,9 +123,12 @@ def notices(crates: list[dict], rust: RustNotices) -> str:
         if not texts:
             missing.append(name)
     if missing:
-        sys.exit(f"no licence file in: {', '.join(missing)}")
-    if len(rust.texts) < 10 or not all(owner for owner, _ in rust.texts):
+        sys.exit(f"no licence file at the top of: {', '.join(missing)}")
+    with_text = {owner for owner, _ in rust.texts}
+    if not with_text or not with_text <= rust.crates:
         sys.exit("the standard library's notices do not read as expected")
+    if silent := {crate for crate in rust.crates - with_text if not ELSEWHERE.match(crate)}:
+        sys.exit(f"the standard library's notices give no text for: {', '.join(sorted(silent))}")
     for owner, text in rust.texts:
         add(f"{owner} (Rust's standard library)", text)
     parts = [

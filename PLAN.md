@@ -737,10 +737,13 @@ shipped with, so what is looser here helps only the releases after v0.4.1.
   keeps a hard-link backup and renames over it. Where the command is a
   link, the file it leads to is replaced. A file that another program is
   using is tried again for 10 seconds, and for 30 to put the old executable
-  back. A failed move restores the old executable, or fails with
-  `upgrade_recovery_required` naming the rename that restores it. The next
-  upgrade removes leftovers, those of released versions too
-  (`.xldif-new-<pid>.exe`), but never the executable that is running.
+  back. The new one is waited for before the old one moves, since on Windows
+  there is no `xldif.exe` between the two moves. A failed move restores the
+  old executable, or fails with `upgrade_recovery_required` naming the rename
+  that restores it. The next upgrade removes leftovers, those of released
+  versions too (`.xldif-new-<pid>.exe`). A leftover that someone runs to
+  recover refuses to upgrade, with the same code and the name it should
+  have: the new version would otherwise be installed under the leftover's.
 - **Concurrency.** `.xldif-upgrade.lock` beside the executable, held with
   `File::try_lock` (Rust 1.89, the reason for the toolchain bump) before
   the manifest is read, so an upgrade that waited on another never

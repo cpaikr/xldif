@@ -26,12 +26,12 @@ pub enum Output {
 /// A result and its warnings, to be written into an envelope. They are written
 /// as they are, not made into a tree of JSON values first, which takes several
 /// times the memory of either.
-pub struct Json(Box<dyn FnOnce(&Success<'_>) -> String>);
+pub struct Json(Box<dyn FnOnce(&Success<'_>) -> String + Send>);
 
 impl Output {
     /// A command's result, with warnings in the tool's own form: each a `code`
     /// and a `message`, and what else it says.
-    pub fn json(result: impl Serialize + 'static, warnings: Vec<impl Serialize + 'static>) -> Self {
+    pub fn json(result: impl Serialize + Send + 'static, warnings: Vec<impl Serialize + Send + 'static>) -> Self {
         Self::Json(Json(Box::new(move |success| success.around(&result, &warnings))))
     }
 }

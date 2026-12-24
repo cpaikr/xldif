@@ -30,6 +30,10 @@ pub trait Tool: clap::Parser {
     /// its cache. `None` for a command that never checks.
     fn files_beside_a_check(&self) -> Option<Vec<PathBuf>>;
 
+    /// Runs the command. A tool that needs a deeper stack runs it on a thread of
+    /// its own, and passes that thread's panic on with
+    /// [`std::panic::resume_unwind`]: unwrapping what `join` returns would panic
+    /// again, and hide the first one's message.
     fn run(self) -> Result<Output, Failure>;
 }
 
@@ -149,11 +153,18 @@ mod tests {
 
     #[derive(Subcommand)]
     enum Command {
-        Compare { base: String, other: String },
+        Compare {
+            base: String,
+            other: String,
+        },
         Text,
         Fail,
         Panic,
         PanicLate,
+        Deep {
+            #[arg(long)]
+            panic: bool,
+        },
     }
 
     /// A result that cannot be written.
@@ -175,6 +186,7 @@ mod tests {
                 Command::Fail => "fail",
                 Command::Panic => "panic",
                 Command::PanicLate => "panic-late",
+                Command::Deep { .. } => "deep",
             }
         }
 
@@ -195,6 +207,14 @@ mod tests {
                 Command::Fail => Err(Failure::new("io_error", "no", None)),
                 Command::Panic => panic!("a\nbug"),
                 Command::PanicLate => Ok(Output::json(Broken, Vec::<Value>::new())),
+                Command::Deep { panic } => {
+                    let command = move || {
+                        assert!(!panic, "deep down");
+                        Ok(Output::json(json!({"deep": true}), Vec::<Value>::new()))
+                    };
+                    let thread = std::thread::Builder::new().stack_size(16 << 20).spawn(command).unwrap();
+                    thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                }
             }
         }
     }
@@ -249,9 +269,17 @@ mod tests {
     }
 
     #[test]
+    fn a_command_may_run_on_a_thread_of_its_own() {
+        let (text, code) = run(&["deep"]);
+        assert_eq!(code, 0, "{text}");
+        assert!(text.contains(r#""result":{"deep":true}"#), "{text}");
+    }
+
+    #[test]
     fn a_panic_becomes_an_internal_error() {
-        for (command, said) in [("panic", "a bug"), ("panic-late", "late")] {
-            let envelope = failure(&[command], 1);
+        let commands = [(&["panic"][..], "a bug"), (&["panic-late"], "late"), (&["deep", "--panic"], "deep down")];
+        for (command, said) in commands {
+            let envelope = failure(command, 1);
             assert_eq!(envelope["error"]["code"], "internal_error");
             let message = envelope["error"]["message"].as_str().unwrap();
             assert!(message.starts_with("tooldif hit an internal error: "), "{message}");

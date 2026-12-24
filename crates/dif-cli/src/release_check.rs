@@ -282,7 +282,9 @@ impl Settings<'_> {
     }
 
     fn refresh(&self, directory: Option<&Path>, record: &mut CacheRecord, problems: &mut Vec<String>, now: Timestamp) {
-        match self.fetch_within_budget(now) {
+        let (app, https_only) = (*self.app, self.https_only);
+        let url = format!("{}{}", self.origin, release::latest_manifest_path(self.app));
+        match within_budget(move || fetch(&app, &url, https_only, now)) {
             Ok(evidence) => {
                 record.evidence = Some(evidence);
                 record.last_failure_at = None;
@@ -310,26 +312,6 @@ impl Settings<'_> {
         }
     }
 
-    /// Asks on another thread and waits at most the budget. The request's own
-    /// timeout bounds the network, but not a DNS lookup or, on Windows, the
-    /// check whether a certificate was revoked. A thread left behind ends with
-    /// the process.
-    fn fetch_within_budget(&self, now: Timestamp) -> Result<Evidence, String> {
-        let (send, receive) = mpsc::channel();
-        let (app, https_only) = (*self.app, self.https_only);
-        let url = format!("{}{}", self.origin, release::latest_manifest_path(self.app));
-        std::thread::Builder::new()
-            .name("release-check".to_owned())
-            .spawn(move || _ = send.send(fetch(&app, &url, https_only, now)))
-            .map_err(|error| format!("the release check could not start: {error}"))?;
-        receive.recv_timeout(REFRESH_BUDGET).unwrap_or_else(|error| {
-            Err(match error {
-                mpsc::RecvTimeoutError::Timeout => over_budget(),
-                mpsc::RecvTimeoutError::Disconnected => "the release check stopped unexpectedly".to_owned(),
-            })
-        })
-    }
-
     /// A cache that cannot be read is reported and treated as absent.
     fn load(&self, directory: &Path) -> Result<CacheRecord, String> {
         let path = directory.join(CACHE_FILE);
@@ -351,6 +333,24 @@ impl Settings<'_> {
         let same = record.target.as_deref() == TARGET && record.origin.as_deref() == self.test_origin();
         Ok(if same { record } else { CacheRecord::default() })
     }
+}
+
+/// Asks on another thread and waits at most the budget. The request's own
+/// timeout bounds the network, but not a DNS lookup or, on Windows, the
+/// check whether a certificate was revoked. A thread left behind ends with
+/// the process.
+fn within_budget(ask: impl FnOnce() -> Result<Evidence, String> + Send + 'static) -> Result<Evidence, String> {
+    let (send, receive) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("release-check".to_owned())
+        .spawn(move || _ = send.send(ask()))
+        .map_err(|error| format!("the release check could not start: {error}"))?;
+    receive.recv_timeout(REFRESH_BUDGET).unwrap_or_else(|error| {
+        Err(match error {
+            mpsc::RecvTimeoutError::Timeout => over_budget(),
+            mpsc::RecvTimeoutError::Disconnected => "the release check stopped unexpectedly".to_owned(),
+        })
+    })
 }
 
 /// Adds a problem not already there: reading and writing the cache can fail
@@ -387,27 +387,31 @@ fn report(app: &App, record: &CacheRecord, now: Timestamp, problems: Vec<String>
         Some(_) if has_fresh_evidence(record, now) => Freshness::Fresh,
         Some(_) => Freshness::Stale,
     };
-    let archive_url = |latest: Latest| {
-        let target = TARGET.filter(|_| latest.archive)?;
-        Some(format!("{}{}", release::GITHUB, release::archive_path(app, latest.version, target)))
-    };
+    let (distribution, archive_url) = latest.map(|latest| distribution(app, latest, TARGET)).unzip();
     ReleaseCheck {
         current_version: app.version,
         target: TARGET,
         comparison,
         latest_version: latest.map(|latest| latest.version),
         release_url: latest.map(|latest| release::page(app, latest.version)),
-        archive_url: latest.and_then(archive_url),
-        distribution: latest.map(|latest| {
-            let complete = latest.archive || TARGET.is_none();
-            if complete { Distribution::Complete } else { Distribution::IncompleteDistribution }
-        }),
+        archive_url: archive_url.flatten(),
+        distribution,
         freshness,
         observed_at: evidence.map(|evidence| evidence.observed_at),
         // A time in the future has no age.
         age_seconds: evidence.and_then(|evidence| now.0.checked_sub(evidence.observed_at.0)),
         last_refresh_failed_at: record.last_failure_at,
         problems,
+    }
+}
+
+/// Whether a release has what a platform installs from, and where that is.
+fn distribution(app: &App, latest: Latest, target: Option<&str>) -> (Distribution, Option<String>) {
+    let archive = |target| format!("{}{}", release::GITHUB, release::archive_path(app, latest.version, target));
+    match target {
+        Some(target) if latest.archive => (Distribution::Complete, Some(archive(target))),
+        Some(_) => (Distribution::IncompleteDistribution, None),
+        None => (Distribution::Complete, None),
     }
 }
 
@@ -591,6 +595,31 @@ mod tests {
         check.distribution = Some(Distribution::IncompleteDistribution);
         let incomplete = check.update_help(&TEST, true).unwrap();
         assert!(incomplete.contains("no archive for this platform yet"), "{incomplete}");
+    }
+
+    #[test]
+    fn a_release_is_complete_where_the_platform_has_no_archive_to_miss() {
+        let version = Version::parse("1.2.4").unwrap();
+        let of = |archive, target| distribution(&TEST, Latest { version, archive }, target);
+        let url =
+            "https://github.com/cpaikr/tooldif/releases/download/v1.2.4/tooldif-v1.2.4-x86_64-pc-windows-msvc.zip";
+        let windows = Some("x86_64-pc-windows-msvc");
+        assert_eq!(of(true, windows), (Distribution::Complete, Some(url.to_owned())));
+        assert_eq!(of(false, windows), (Distribution::IncompleteDistribution, None));
+        assert_eq!(of(false, None), (Distribution::Complete, None));
+    }
+
+    /// What the request's own timeout does not bound: a DNS lookup, or a look
+    /// at whether a certificate was revoked.
+    #[test]
+    fn a_command_waits_no_longer_than_the_budget() {
+        let began = std::time::Instant::now();
+        let late = within_budget(|| {
+            std::thread::sleep(Duration::from_secs(20));
+            Err("answered".to_owned())
+        });
+        assert_eq!(late, Err(over_budget()));
+        assert!(began.elapsed() < Duration::from_secs(10), "{:?}", began.elapsed());
     }
 
     #[test]
