@@ -667,6 +667,10 @@ fn compare_writes_a_self_contained_html_report() {
     for needle in ["<script src", "<link", "<img", "url(http", "@import"] {
         assert!(!html.contains(needle), "{needle}");
     }
+    // The policy lets nothing load, and nothing run but the report's own script.
+    // It blocks a style written on an element too, so there is none.
+    let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'sha256-";
+    assert!(html.contains(policy) && !html.contains(" style="));
     // J and K step through the changes, read by physical key so a Korean
     // input method does not swallow them; N and P are not shortcuts.
     assert!(html.contains("<kbd>J</kbd></dt><dd>다음 변경</dd><dt><kbd>K</kbd></dt><dd>이전 변경</dd>"));

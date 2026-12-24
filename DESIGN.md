@@ -143,6 +143,12 @@ while a search is on. At 900px and below the panel becomes a strip of
 switches over a short sheet list; at 600px and below the panes stack.
 Hiding the panel (B) gives its width to the grids.
 
+A column is 92px wide, enough for an amount of nine digits, and wider only
+where a longer number is drawn in it, on either side, up to 160px (fifteen
+digits). Both grids have the same widths. A text is cut at the column's edge,
+where its start still tells what it is; an amount without its end is another
+amount.
+
 ## Components
 
 ### Header

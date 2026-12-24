@@ -1,0 +1,6 @@
+# The report names its style and script by their hashes, which a line end
+# that Git changed would break.
+* text=auto eol=lf
+*.xlsx binary
+*.xlsm binary
+*.png binary

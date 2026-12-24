@@ -1275,6 +1275,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "sha2",
  "xldif-fixtures",
 ]
 

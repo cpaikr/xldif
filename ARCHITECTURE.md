@@ -203,6 +203,10 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   holds where it is as a typed `Place`, and `cell`, `range`, `row`, and
   `column` are written from it only when a change is serialized. No two
   changes of a comparison share an id.
+- **A report runs nothing but its own script.** Its content security policy
+  names the one style and the one script by their hashes, so whatever a browser
+  made of a workbook's text could neither run nor load anything. Neither an
+  element's own `style` nor an inline handler works in it.
 - **Swapped files mirror.** Each sheet pair is aligned in a fixed order,
   whichever file is the base, so the rows, columns, and values reported for
   `A B` are those for `B A` with the sides exchanged. Formula changes have

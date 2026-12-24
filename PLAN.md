@@ -955,8 +955,10 @@ shipped with, so what is looser here helps only the releases after v0.4.1.
     Tone Rule).
 - **Grid:**
   - Each pane shows its own row numbers and column letters.
-  - Every column has the same width, so that as many as possible fit in a
-    pane; a cell too narrow for its text shows all of it as a tooltip.
+  - A column is as narrow as an amount of nine digits allows, so that as many
+    as possible fit in a pane, and wider only for a longer number, since an
+    amount without its end reads as another one (2026-12-24). A cell too narrow
+    for its text shows all of it as a tooltip.
   - Inserted and deleted rows and columns appear as blank placeholder rows
     and columns opposite them, and moved rows are marked.
   - A changed row's number and a changed column's letter take the tone of

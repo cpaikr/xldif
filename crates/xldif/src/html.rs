@@ -8,6 +8,7 @@
 //! it adds no comparison logic of its own. It only reorders: sheets read in
 //! the later workbook's order (see [`reading_order`]).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -31,9 +32,12 @@ const FULL_GRID_CELLS: usize = 20_000;
 /// Above this many drawn cells, a sheet has no grid and its changes are
 /// listed instead.
 const MAX_GRID_CELLS: usize = 250_000;
-/// Every column's width in pixels: wide enough for a formatted amount.
+/// A column's width in pixels: wide enough for an amount of nine digits.
 /// Columns as wide as their longest text left few of them on screen.
 const COL_WIDTH: usize = 92;
+/// The width a column takes at most, for longer numbers: fifteen digits, all
+/// that Excel keeps of one, with their commas and a sign.
+const MAX_COL_WIDTH: usize = 160;
 /// The row-number column's width: a six-digit row number and its review
 /// mark side by side.
 const ROW_NUMBER_WIDTH: usize = 60;
@@ -77,6 +81,46 @@ fn cell_value(sheet: &Sheet, row: u32, col: u32) -> Option<&crate::model::Cell> 
     let r = sheet.rows.binary_search_by_key(&row, |r| r.index).ok()?;
     let cells = &sheet.rows[r].cells;
     cells.binary_search_by_key(&col, |c| c.col).ok().map(|i| &cells[i])
+}
+
+/// Each column's width in pixels, the same in both grids so that they stay
+/// aligned: what the longest number drawn in it needs. A text cut short is
+/// known by its start, but an amount without its end is another amount.
+fn column_widths(
+    rows: &[Slot],
+    cols: &[Slot],
+    draw: &[bool],
+    sheets: [&Sheet; 2],
+    formats: [&Formats; 2],
+) -> Vec<usize> {
+    let mut widths = vec![COL_WIDTH; cols.len()];
+    for side in [0, 1] {
+        let of = |slot: &Slot| if side == 0 { slot.base } else { slot.other };
+        let place: HashMap<u32, usize> = cols.iter().enumerate().filter_map(|(i, c)| Some((of(c)?, i))).collect();
+        let drawn = rows.iter().zip(draw).filter(|(_, draw)| **draw).filter_map(|(row, _)| of(row));
+        for cell in drawn.filter_map(|row| cell_row(sheets[side], row)).flatten() {
+            if let (Value::Number(_), Some(&i)) = (&cell.value, place.get(&cell.col)) {
+                widths[i] = widths[i].max(number_width(&formats[side].shown(cell.style, &cell.value)));
+            }
+        }
+    }
+    widths
+}
+
+/// The pixels a column needs to show a number whole. The reader's font is
+/// unknown, so each character takes what it does in the widest of the
+/// stylesheet's fonts, the Mac's system font, at the grid's 12 pixels and
+/// semibold as a changed value is (measured in Chrome).
+fn number_width(text: &str) -> usize {
+    let hundredths = |c: char| match c {
+        ',' | '.' | ':' | ' ' => 397,
+        '-' | '(' | ')' | '/' => 576,
+        '0'..='9' | '+' | 'E' | '$' => 789,
+        _ => 1_200,
+    };
+    // The cell's padding and its border.
+    let width = 13 + text.chars().map(hundredths).sum::<usize>().div_ceil(100);
+    width.min(MAX_COL_WIDTH)
 }
 
 /// An axis's slots in display order: the paired numbers, moved items at
@@ -149,9 +193,42 @@ fn unmarked(changes: &[Change]) -> HashSet<usize> {
     objects.into_iter().filter_map(past).collect()
 }
 
-/// The row (or column) numbers a row or column change covers on one side.
-fn lines(loc: Option<&Location>) -> Vec<u32> {
-    loc.and_then(Location::lines).map(|(a, b)| (a..=b).take(20_000).collect()).unwrap_or_default()
+/// Which changes name each row, or each column, of one side. One change may
+/// name a million rows, so a row is looked up among the runs and never listed.
+struct Lines {
+    /// The lines where the changes are not those of the line before, in order,
+    /// each with its own.
+    from: Vec<(u32, Vec<usize>)>,
+}
+
+impl Lines {
+    fn new(changes: &[Change], kind: Kind, side: usize) -> Self {
+        let runs = || {
+            changes.iter().enumerate().filter(|(_, c)| c.kind == kind).filter_map(|(i, c)| {
+                let loc = if side == 0 { &c.base } else { &c.other };
+                loc.as_ref().and_then(Location::lines).map(|(first, last)| (first, last, i))
+            })
+        };
+        let mut starts: Vec<u32> = runs().flat_map(|(first, last, _)| [first, last + 1]).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let mut from: Vec<(u32, Vec<usize>)> = starts.into_iter().map(|line| (line, Vec::new())).collect();
+        // A line came, went, or moved once, and has one layout, so the runs
+        // that cover it are few.
+        for (first, last, change) in runs() {
+            let start = from.partition_point(|(line, _)| *line < first);
+            for (_, on) in from[start..].iter_mut().take_while(|(line, _)| *line <= last) {
+                on.push(change);
+            }
+        }
+        Self { from }
+    }
+
+    /// The changes that name `line`.
+    fn at(&self, line: Option<u32>) -> &[usize] {
+        let before = line.map_or(0, |line| self.from.partition_point(|(from, _)| *from <= line));
+        before.checked_sub(1).map_or(&[], |i| &self.from[i].1)
+    }
 }
 
 fn kind_class(k: Kind) -> &'static str {
@@ -207,9 +284,9 @@ fn bit_classes(prefix: &str, mask: u8) -> String {
 
 /// ` h g<bit>…` for an element whose changes all sit behind filters, one
 /// `g` per filter: the element is inert in a view that turns none of them
-/// on. Empty when one of its changes always shows.
+/// on. Empty when one of its changes always shows, or it has none.
 fn hidden_class(filters: &[u8], ids: &[usize]) -> String {
-    if ids.iter().any(|&i| filters[i] == 0) {
+    if ids.is_empty() || ids.iter().any(|&i| filters[i] == 0) {
         return String::new();
     }
     format!(" h{}", bit_classes("g", ids.iter().fold(0, |all, &i| all | filters[i])))
@@ -225,8 +302,12 @@ const fn filter_name(bit: u8) -> &'static str {
     }
 }
 
-fn join_ids(ids: &[usize]) -> String {
-    ids.iter().map(usize::to_string).collect::<Vec<_>>().join(" ")
+/// ` data-c="…"`, the changes of an element, or nothing for none.
+fn change_ids(ids: &[usize]) -> String {
+    if ids.is_empty() {
+        return String::new();
+    }
+    format!(" data-c=\"{}\"", ids.iter().map(usize::to_string).collect::<Vec<_>>().join(" "))
 }
 
 /// One sheet pair's two grids and its per-cell change index, inside the
@@ -254,32 +335,20 @@ fn render_sheet(
 
     // Which change ids touch each cell, row, and column, by side.
     let mut on_cell: [HashMap<(u32, u32), Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
-    let mut on_row: [HashMap<u32, Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
-    let mut on_col: [HashMap<u32, Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
+    let on_row = [0, 1].map(|side| Lines::new(&s.changes, Kind::Row, side));
+    let on_col = [0, 1].map(|side| Lines::new(&s.changes, Kind::Column, side));
     // Which change ids touch a cell in each row, by side: a row's review
     // mark takes its colour from them.
     let mut in_row: [HashMap<u32, Vec<usize>>; 2] = [HashMap::new(), HashMap::new()];
     let unmarked = unmarked(&s.changes);
     for (i, c) in s.changes.iter().enumerate() {
+        if matches!(c.kind, Kind::Row | Kind::Column) || unmarked.contains(&i) {
+            continue;
+        }
         for (side, loc) in [(0, c.base.as_ref()), (1, c.other.as_ref())] {
-            match c.kind {
-                Kind::Row => {
-                    for n in lines(loc) {
-                        on_row[side].entry(n).or_default().push(i);
-                    }
-                }
-                Kind::Column => {
-                    for n in lines(loc) {
-                        on_col[side].entry(n).or_default().push(i);
-                    }
-                }
-                _ if unmarked.contains(&i) => {}
-                _ => {
-                    for p in touched(c.kind, loc) {
-                        on_cell[side].entry(p).or_default().push(i);
-                        in_row[side].entry(p.0).or_default().push(i);
-                    }
-                }
+            for p in touched(c.kind, loc) {
+                on_cell[side].entry(p).or_default().push(i);
+                in_row[side].entry(p.0).or_default().push(i);
             }
         }
     }
@@ -287,18 +356,17 @@ fn render_sheet(
     // near a change the view shows.
     let filters: Vec<u8> = s.changes.iter().map(filter_of).collect();
     let rows_changed = |view: u8| -> Vec<bool> {
-        let counts = |ids: &Vec<usize>| ids.iter().any(|&i| shows(filters[i], view));
-        let marked_rows: [HashSet<u32>; 2] =
-            [0, 1].map(|side| on_cell[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| k.0).collect());
-        let on_row: [HashSet<u32>; 2] =
-            [0, 1].map(|side| on_row[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| *k).collect());
+        let counts = |ids: &[usize]| ids.iter().any(|&i| shows(filters[i], view));
+        let marked = |side: usize, row: Option<u32>| {
+            counts(on_row[side].at(row)) || row.and_then(|row| in_row[side].get(&row)).is_some_and(|ids| counts(ids))
+        };
         // Content in an inserted, deleted, or moved column is a change for
         // every row that has some.
         let changed_cols: [HashSet<u32>; 2] = [0, 1].map(|side| {
             cols.iter()
-                .filter(|c| c.status != Status::Same)
-                .filter_map(|c| if side == 0 { c.base } else { c.other })
-                .chain(on_col[side].iter().filter(|(_, ids)| counts(ids)).map(|(k, _)| *k))
+                .map(|c| (c.status, if side == 0 { c.base } else { c.other }))
+                .filter(|&(status, col)| status != Status::Same || counts(on_col[side].at(col)))
+                .filter_map(|(_, col)| col)
                 .collect()
         });
         let touches_changed_col = |sheet: &Sheet, side: usize, r: Option<u32>| {
@@ -308,8 +376,8 @@ fn render_sheet(
         rows.iter()
             .map(|r| {
                 r.status != Status::Same
-                    || r.base.is_some_and(|b| on_row[0].contains(&b) || marked_rows[0].contains(&b))
-                    || r.other.is_some_and(|o| on_row[1].contains(&o) || marked_rows[1].contains(&o))
+                    || marked(0, r.base)
+                    || marked(1, r.other)
                     || touches_changed_col(base, 0, r.base)
                     || touches_changed_col(other, 1, r.other)
             })
@@ -397,30 +465,33 @@ fn render_sheet(
     };
     // Both grids have the same widths, so they stay aligned when scrolled
     // together.
-    let total = ROW_NUMBER_WIDTH + COL_WIDTH * cols.len();
+    let widths = column_widths(&rows, &cols, &draw, [base, other], formats);
+    let total = ROW_NUMBER_WIDTH + widths.iter().sum::<usize>();
     out.push_str("<div class=\"panes\">");
     for (side, sheet) in [(0usize, base), (1usize, other)] {
         let _ = write!(
             out,
-            "<div class=\"col\"><div class=\"pane-label\"><b>{}</b><span class=\"sheet\">{}</span><span class=\"file\">{}</span></div><div class=\"pane {}\"><table class=\"grid\" style=\"width:{total}px\"><colgroup><col style=\"width:{ROW_NUMBER_WIDTH}px\">",
+            "<div class=\"col\"><div class=\"pane-label\"><b>{}</b><span class=\"sheet\">{}</span><span class=\"file\">{}</span></div><div class=\"pane {}\"><table class=\"grid\" width=\"{total}\"><colgroup><col width=\"{ROW_NUMBER_WIDTH}\">",
             if side == 0 { "이전" } else { "이후" },
             esc(&sheet.name),
             esc(files[side]),
             if side == 0 { "b" } else { "o" }
         );
-        if !cols.is_empty() {
-            let _ = write!(out, "<col span=\"{}\" style=\"width:{COL_WIDTH}px\">", cols.len());
+        for run in widths.chunk_by(|a, b| a == b) {
+            let _ = write!(out, "<col span=\"{}\" width=\"{}\">", run.len(), run[0]);
         }
         out.push_str("</colgroup><thead><tr><th class=\"rn\"></th>");
         for c in &cols {
             let n = if side == 0 { c.base } else { c.other };
-            let ids = n.and_then(|n| on_col[side].get(&n));
-            let hidden = ids.map(|ids| hidden_class(&filters, ids)).unwrap_or_default();
-            let _ = write!(out, "<th class=\"ch{}{hidden}\"", col_class(c));
-            if let Some(ids) = ids {
-                let _ = write!(out, " data-c=\"{}\"", join_ids(ids));
-            }
-            let _ = write!(out, ">{}</th>", n.map(col_name).unwrap_or_default());
+            let ids = on_col[side].at(n);
+            let _ = write!(
+                out,
+                "<th class=\"ch{}{}\"{}>{}</th>",
+                col_class(c),
+                hidden_class(&filters, ids),
+                change_ids(ids),
+                n.map(col_name).unwrap_or_default()
+            );
         }
         out.push_str("</tr></thead><tbody>");
         for (i, r) in rows.iter().enumerate() {
@@ -439,20 +510,14 @@ fn render_sheet(
                 if let (Some(first), Some(last)) = (number(r), number(&rows[i + hidden - 1])) {
                     // The hidden rows' own numbers: a moved row's number can
                     // lie between them.
-                    let mut ids: Vec<usize> = rows[i..i + hidden]
-                        .iter()
-                        .filter_map(|slot| on_row[side].get(&number(slot)?))
-                        .flatten()
-                        .copied()
-                        .collect();
+                    let mut ids: Vec<usize> =
+                        rows[i..i + hidden].iter().flat_map(|slot| on_row[side].at(number(slot))).copied().collect();
                     ids.sort_unstable();
                     ids.dedup();
-                    if !ids.is_empty() {
-                        let _ = write!(out, " data-c=\"{}\"", join_ids(&ids));
-                    }
                     let _ = write!(
                         out,
-                        "><th class=\"rn\">⋮</th><td colspan=\"{span}\">{first} ~ {last}행 사이 {hidden}개 행은 그리지 않았습니다</td></tr>"
+                        "{}><th class=\"rn\">⋮</th><td colspan=\"{span}\">{first} ~ {last}행 사이 {hidden}개 행은 그리지 않았습니다</td></tr>",
+                        change_ids(&ids)
                     );
                 } else {
                     let _ = write!(out, "><th class=\"rn\"></th><td class=\"void\" colspan=\"{span}\"></td></tr>");
@@ -472,20 +537,13 @@ fn render_sheet(
                     }
                 }
             }
-            let _ = write!(out, "<tr class=\"r{status}{flags}\" data-i=\"{i}\"");
-            let row_ids = n.and_then(|n| on_row[side].get(&n));
-            if let Some(ids) = row_ids {
-                let _ = write!(out, " data-c=\"{}\"", join_ids(ids));
-            }
+            let row_ids = on_row[side].at(n);
             let _ = write!(
                 out,
-                "><th class=\"rn{}{}\">{}</th>",
-                row_ids.map(|ids| hidden_class(&filters, ids)).unwrap_or_default(),
-                if n.is_some() {
-                    row_mark(&filters, r.status, [row_ids, n.and_then(|n| in_row[side].get(&n))])
-                } else {
-                    String::new()
-                },
+                "<tr class=\"r{status}{flags}\" data-i=\"{i}\"{}><th class=\"rn{}{}\">{}</th>",
+                change_ids(row_ids),
+                hidden_class(&filters, row_ids),
+                n.map(|n| row_mark(&filters, r.status, row_ids, in_row[side].get(&n))).unwrap_or_default(),
                 n.map(|n| n.to_string()).unwrap_or_default()
             );
             for c in &cols {
@@ -527,7 +585,7 @@ fn render_sheet(
                 }
                 let _ = write!(out, "<td class=\"{}\"", class.trim());
                 if let Some(ids) = ids {
-                    let _ = write!(out, " data-c=\"{}\" data-a=\"{}\"", join_ids(ids), cell_name(row, col));
+                    let _ = write!(out, "{} data-a=\"{}\"", change_ids(ids), cell_name(row, col));
                 }
                 // A changed cell's formula is for the card, not the
                 // browser's tooltip, which would cover it.
@@ -551,17 +609,16 @@ fn render_sheet(
 /// (`tf`). The stylesheet shows the mark while a filter shows one of them
 /// and colours it by the first shown, value before formula before object
 /// before format. A row with no change has no mark.
-fn row_mark(filters: &[u8], status: Status, ids: [Option<&Vec<usize>>; 2]) -> String {
+fn row_mark(filters: &[u8], status: Status, on_row: &[usize], in_row: Option<&Vec<usize>>) -> String {
     match status {
         Status::OnlyBase => return " tk tb".into(),
         Status::OnlyOther => return " tk to".into(),
         Status::Moved => return " tk tm".into(),
         _ => {}
     }
-    let ids: Vec<usize> = ids.into_iter().flatten().flatten().copied().collect();
     let mut classes = String::new();
     for (filter, class) in [(INPUTS, " tv"), (RESULTS, " tc"), (FORMULAS, " tx"), (0, " tj"), (FORMATS, " tf")] {
-        if ids.iter().any(|&i| filters[i] == filter) {
+        if on_row.iter().chain(in_row.into_iter().flatten()).any(|&i| filters[i] == filter) {
             classes.push_str(class);
         }
     }
@@ -621,80 +678,142 @@ struct GroupCells {
     marks: Vec<(usize, Option<Marks>)>,
 }
 
-/// [`GroupCells`] of every folded formula change whose cells the grids mark;
-/// `firsts` holds the first cells' marks ([`text_marks`]).
+/// [`GroupCells`] of a folded formula change whose cells the grids mark, if
+/// there is any; `first` holds its first cell's marks.
 fn group_cells(
-    changes: &[Change],
+    change: &Change,
     sheets: [&Sheet; 2],
-    firsts: &BTreeMap<String, Marks>,
+    first: Option<&Marks>,
     marker: &mut Marker,
     room: &Room,
-) -> BTreeMap<usize, GroupCells> {
-    let mut out = BTreeMap::new();
-    for (i, change) in changes.iter().enumerate().filter(|(_, c)| c.kind == Kind::Formula) {
-        let [base, other] = [&change.base, &change.other].map(|loc| touched(change.kind, loc.as_ref()));
-        let cells: Vec<_> = base.into_iter().zip(other).collect();
-        let Some((&(_, first), rest)) = cells.split_first() else { continue };
-        let mut group = GroupCells::default();
-        // Every cell's expected formula has one position-free form, so the
-        // first cell's, filled down, is each cell's own.
-        if let Some(expected) = &change.expected {
-            let tokens = formula::tokenize(expected);
-            let filled = |&(_, (row, col)): &(_, (u32, u32))| {
-                let (down, right) = (i64::from(row) - i64::from(first.0), i64::from(col) - i64::from(first.1));
-                room.place(formula::render(&formula::shift(&tokens, down, right)))
-            };
-            group.expected = rest.iter().map(filled).collect();
-        }
-        let mut marks = |(base, other): ((u32, u32), (u32, u32))| {
-            let text = |side: usize, (row, col)| {
-                cell_value(sheets[side], row, col)?.formula.as_ref().map(|f| format!("={}", f.text))
-            };
-            marker.marks(&text(0, base)?, &text(1, other)?)
+) -> Option<GroupCells> {
+    let [base, other] = [&change.base, &change.other].map(|loc| touched(change.kind, loc.as_ref()));
+    let cells: Vec<_> = base.into_iter().zip(other).collect();
+    let (&(_, start), rest) = cells.split_first()?;
+    let mut group = GroupCells::default();
+    // Every cell's expected formula has one position-free form, so the
+    // first cell's, filled down, is each cell's own.
+    if let Some(expected) = &change.expected {
+        let tokens = formula::tokenize(expected);
+        let filled = |&(_, (row, col)): &(_, (u32, u32))| {
+            let (down, right) = (i64::from(row) - i64::from(start.0), i64::from(col) - i64::from(start.1));
+            room.place(formula::render(&formula::shift(&tokens, down, right)))
         };
-        let mut last = firsts.get(&i.to_string()).cloned();
-        for (n, &cell) in cells.iter().enumerate().skip(1) {
-            let own = marks(cell);
-            if own != last {
-                group.marks.push((n, own.clone()));
-                last = own;
-            }
-        }
-        if group != GroupCells::default() {
-            out.insert(i, group);
+        group.expected = rest.iter().map(filled).collect();
+    }
+    let mut marks = |(base, other): ((u32, u32), (u32, u32))| {
+        let text = |side: usize, (row, col)| {
+            cell_value(sheets[side], row, col)?.formula.as_ref().map(|f| format!("={}", f.text))
+        };
+        marker.marks(&text(0, base)?, &text(1, other)?)
+    };
+    let mut last = first.cloned();
+    for (n, &cell) in cells.iter().enumerate().skip(1) {
+        let own = marks(cell);
+        if own != last {
+            group.marks.push((n, own.clone()));
+            last = own;
         }
     }
-    out
+    (group != GroupCells::default()).then_some(group)
+}
+
+/// The report's data for each sheet, in the order its sections come.
+/// `books` are the pair's sheets, where both workbooks have it.
+fn sheet_data<'a>(
+    sheets: &[&'a [Change]],
+    books: &[Option<[&Sheet; 2]>],
+    formats: [&Formats; 2],
+) -> Vec<SheetData<'a>> {
+    let mut data: Vec<SheetData<'_>> = sheets
+        .iter()
+        .zip(books)
+        .map(|(&changes, sheets)| SheetData {
+            changes,
+            marks: BTreeMap::new(),
+            fmt: changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
+            dif: sheets.map_or_else(BTreeMap::new, |sheets| {
+                changes.iter().enumerate().filter_map(|(i, c)| Some((i, number_dif(c, sheets, formats)?))).collect()
+            }),
+            cells: BTreeMap::new(),
+        })
+        .collect();
+    let mut marker = Marker::default();
+    for Pair { sheet, key, base, other } in text_pairs(sheets) {
+        if let Some(marks) = marker.marks(&base, &other) {
+            data[sheet].marks.insert(key, marks);
+        }
+    }
+    // Then the other cells of folded formula changes, in such an order too.
+    let mut groups: Vec<(usize, usize)> = Vec::new();
+    for (sheet, changes) in sheets.iter().enumerate() {
+        groups.extend((0..changes.len()).filter(|&i| changes[i].kind == Kind::Formula).map(|i| (sheet, i)));
+    }
+    let texts = |(sheet, i): (usize, usize)| {
+        let of = |loc: &'a Option<Location>| loc.as_ref().and_then(|loc| loc.formula.as_deref()).unwrap_or_default();
+        unordered(of(&sheets[sheet][i].base), of(&sheets[sheet][i].other))
+    };
+    groups.sort_by(|&x, &y| texts(x).cmp(&texts(y)));
+    let room = Room::new(EXPECTED_ROOM);
+    for (sheet, i) in groups {
+        let Some(books) = books[sheet] else { continue };
+        let first = data[sheet].marks.get(&i.to_string());
+        if let Some(cells) = group_cells(&sheets[sheet][i], books, first, &mut marker, &room) {
+            data[sheet].cells.insert(i, cells);
+        }
+    }
+    data
 }
 
 /// One side of a value or formula change as the card shows it,
 /// when that is text: the formula, else a text value. The script's `val`
 /// chooses the same way, and the marks index what it returns.
-fn shown(loc: Option<&Location>) -> Option<String> {
+fn shown(loc: Option<&Location>) -> Option<Cow<'_, str>> {
     let loc = loc?;
     match (&loc.formula, &loc.value) {
-        (Some(formula), _) => Some(format!("={formula}")),
-        (None, Some(JsonValue::Text(text))) => Some(text.to_string()),
+        (Some(formula), _) => Some(Cow::Owned(format!("={formula}"))),
+        (None, Some(JsonValue::Text(text))) => Some(Cow::Borrowed(text)),
         (None, _) => None,
     }
 }
 
-fn text_marks(changes: &[Change], marker: &mut Marker) -> BTreeMap<String, Marks> {
-    let mut out = BTreeMap::new();
-    for (i, change) in changes.iter().enumerate() {
-        if matches!(change.kind, Kind::Value | Kind::Formula)
-            && let (Some(base), Some(other)) = (shown(change.base.as_ref()), shown(change.other.as_ref()))
-            && let Some(marks) = marker.marks(&base, &other)
-        {
-            out.insert(i.to_string(), marks);
-        }
-        for (k, property) in change.properties.iter().enumerate() {
-            if let Some(marks) = marker.marks(&property.base, &property.other) {
-                out.insert(format!("{i}.{k}"), marks);
+/// Two texts of one change, as the card shows them.
+struct Pair<'a> {
+    sheet: usize,
+    /// The change's index for its value or formula, `index.property` for one
+    /// of its properties.
+    key: String,
+    base: Cow<'a, str>,
+    other: Cow<'a, str>,
+}
+
+/// The pairs of texts of every sheet's changes, shortest first. Marking them
+/// shares one budget, so this order decides which it reaches: it is the same
+/// whichever file is the base.
+fn text_pairs<'a>(sheets: &[&'a [Change]]) -> Vec<Pair<'a>> {
+    let mut pairs = Vec::new();
+    for (sheet, changes) in sheets.iter().enumerate() {
+        for (i, change) in changes.iter().enumerate() {
+            if matches!(change.kind, Kind::Value | Kind::Formula)
+                && let (Some(base), Some(other)) = (shown(change.base.as_ref()), shown(change.other.as_ref()))
+            {
+                pairs.push(Pair { sheet, key: i.to_string(), base, other });
             }
+            pairs.extend(change.properties.iter().enumerate().map(|(k, property)| Pair {
+                sheet,
+                key: format!("{i}.{k}"),
+                base: Cow::Borrowed(&property.base),
+                other: Cow::Borrowed(&property.other),
+            }));
         }
     }
-    out
+    pairs.sort_by(|x, y| unordered(&x.base, &x.other).cmp(&unordered(&y.base, &y.other)));
+    pairs
+}
+
+/// Two texts as a key that is the same for either order of them.
+fn unordered<'a>(base: &'a str, other: &'a str) -> (usize, &'a str, &'a str) {
+    (base.len() + other.len(), base.min(other), base.max(other))
 }
 
 // The report's look and behaviour follow pptdif's report (DESIGN.md,
@@ -702,6 +821,12 @@ fn text_marks(changes: &[Change], marker: &mut Marker) -> BTreeMap<String, Marks
 // sheets, one tone per status, and a card for the current change.
 const STYLE: &str = include_str!("html/report.css");
 const SCRIPT: &str = include_str!("html/report.js");
+/// Their SHA-256 in base64, by which the page's policy allows them and nothing
+/// else: whatever a browser made of a workbook's text, it could neither run
+/// nor load anything. A test checks them, and prints the new ones after an
+/// edit.
+const STYLE_HASH: &str = "MSYvW8/l4uDJIMbRRZD84UyfmSUdNYc4KJopM4t+IY8=";
+const SCRIPT_HASH: &str = "ZCkyHY47Br7eaWHdArQ79KWrFfVcBKnrOIhEYDIl3s8=";
 
 /// A plain number change's difference as the report writes it.
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -920,7 +1045,7 @@ pub fn render_html(
         .collect();
     let _ = write!(
         out,
-        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{} → {}</title><style>{STYLE}</style></head><body class=\"only{classes}\">",
+        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'sha256-{STYLE_HASH}'; script-src 'sha256-{SCRIPT_HASH}'; base-uri 'none'; form-action 'none'\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{} → {}</title><style>{STYLE}</style></head><body class=\"only{classes}\">",
         esc(files[0]),
         esc(files[1]),
     );
@@ -942,9 +1067,6 @@ pub fn render_html(
     }
 
     let (fb, fo) = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
-    let mut marker = Marker::default();
-    let room = Room::new(EXPECTED_ROOM);
-    let mut sheet_data = Vec::with_capacity(order.len());
     for (k, &i) in order.iter().enumerate() {
         let sheet = &cmp.sheets[i];
         let b = places[i].0.map(|p| &base.sheets[p]);
@@ -960,27 +1082,6 @@ pub fn render_html(
         );
         render_sheet(&mut out, sheet, b, o, [&fb, &fo], files);
         out.push_str("<ul class=\"off\" hidden></ul></section>");
-        let dif = match (b, o) {
-            (Some(b), Some(o)) => sheet
-                .changes
-                .iter()
-                .enumerate()
-                .filter_map(|(k, c)| Some((k, number_dif(c, [b, o], [&fb, &fo])?)))
-                .collect(),
-            _ => BTreeMap::new(),
-        };
-        let marks = text_marks(&sheet.changes, &mut marker);
-        let cells = match (b, o) {
-            (Some(b), Some(o)) => group_cells(&sheet.changes, [b, o], &marks, &mut marker, &room),
-            _ => BTreeMap::new(),
-        };
-        sheet_data.push(SheetData {
-            changes: &sheet.changes,
-            marks,
-            fmt: sheet.changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
-            dif,
-            cells,
-        });
     }
     if !cmp.objects.is_empty() {
         let _ = write!(
@@ -990,7 +1091,10 @@ pub fn render_html(
         );
     }
     out.push_str("</div></main><div id=\"tip\" role=\"tooltip\" hidden></div><div id=\"desc\" hidden></div>");
-    let data = Data { sheets: sheet_data, objects: &cmp.objects };
+    let changes: Vec<&[Change]> = order.iter().map(|&i| &cmp.sheets[i].changes[..]).collect();
+    let pairs =
+        order.iter().map(|&i| Some([&base.sheets[places[i].0?], &other.sheets[places[i].1?]])).collect::<Vec<_>>();
+    let data = Data { sheets: sheet_data(&changes, &pairs, [&fb, &fo]), objects: &cmp.objects };
     let _ = write!(out, "<script type=\"application/json\" id=\"data\">{}</script>", json_for_script(&data));
     let _ = write!(out, "<script>{SCRIPT}</script></body></html>");
     out
@@ -1048,13 +1152,11 @@ fn header(out: &mut String, cmp: &Listing, files: [&str; 2], initial: u8) {
     out.push_str("<div class=\"ride\"><button type=\"button\" id=\"prev\" title=\"이전 변경 (K), Shift+K는 이전 변경 시트\">이전</button><output id=\"pos\" aria-live=\"polite\"></output><button type=\"button\" id=\"next\" title=\"다음 변경 (J), Shift+J는 다음 변경 시트\">다음</button></div></header>");
 }
 
-/// The switches over the sheet list: which rows show, and one per kind of
-/// cell change (a typed value, a value a formula recalculated, a formula,
-/// formatting), each naming its key.
-/// The switches: 변경된 행만, then one filter per kind of cell change. A
-/// filter for a kind the comparison does not have is disabled (`present`
-/// lacks it), and says so; the script disables 변경된 행만 where it would
-/// hide nothing.
+/// The switches over the sheet list, each naming its key: 변경된 행만, then
+/// one filter per kind of cell change (a typed value, a value a formula
+/// recalculated, a formula, formatting). A filter for a kind the comparison
+/// does not have is disabled (`present` lacks it), and says so; the script
+/// disables 변경된 행만 where it would hide nothing.
 fn toggles(out: &mut String, initial: u8, present: u8) {
     let switch = |out: &mut String, id: &str, on: bool, live: bool, label: &str, title: &str, key: char| {
         let _ = write!(
@@ -1327,17 +1429,23 @@ fn sheet_name(sheet: &SheetComparison) -> String {
 
 #[cfg(test)]
 mod tests {
-    use dif_core::textdiff::{Marker, Part};
+    use dif_core::textdiff::Part;
+    use sha2::Digest as _;
 
-    use super::{Slot, heading_number, notice, percent, reading_order, sheet_number, slots, text_marks, warning_list};
-    use crate::diff::{Axis, Change, Kind, Property, Status};
-    use crate::model::Warning;
+    use super::{
+        COL_WIDTH, Lines, MAX_COL_WIDTH, SCRIPT, SCRIPT_HASH, STYLE, STYLE_HASH, SheetData, Slot, heading_number,
+        notice, number_width, percent, reading_order, sheet_data, sheet_number, slots, text_pairs, warning_list,
+    };
+    use crate::diff::{Axis, Change, Kind, Location, Place, Property, Status};
+    use crate::model::{Sheet, Warning};
+    use crate::numfmt::Formats;
+    use crate::styles::Styles;
 
-    #[test]
-    fn a_changed_property_is_marked_under_its_own_key() {
-        let change = |properties: Vec<Property>| Change {
+    /// A change of `kind` with these properties and no place.
+    fn change(kind: Kind, properties: Vec<Property>) -> Change {
+        Change {
             id: String::new(),
-            kind: Kind::Comment,
+            kind,
             status: Status::Changed,
             base: None,
             other: None,
@@ -1345,15 +1453,31 @@ mod tests {
             computed: false,
             expected: None,
             properties,
-        };
+        }
+    }
+
+    /// The report's data for these sheets' changes, without their workbooks.
+    fn data_of<'a>(sheets: &[&'a [Change]]) -> Vec<SheetData<'a>> {
+        let styles = Styles::default();
+        let formats = Formats::new(&styles, false);
+        let books: Vec<Option<[&Sheet; 2]>> = vec![None; sheets.len()];
+        sheet_data(sheets, &books, [&formats, &formats])
+    }
+
+    #[test]
+    fn a_changed_property_is_marked_under_its_own_key() {
         let changes = [
-            change(vec![]),
-            change(vec![
-                Property::new("author", "Kim", "Lee"),
-                Property::new("text", "Agreed to the ledger at year end", "Agreed to the ledger at period end"),
-            ]),
+            change(Kind::Comment, vec![]),
+            change(
+                Kind::Comment,
+                vec![
+                    Property::new("author", "Kim", "Lee"),
+                    Property::new("text", "Agreed to the ledger at year end", "Agreed to the ledger at period end"),
+                ],
+            ),
         ];
-        let marks = text_marks(&changes, &mut Marker::default());
+        let data = data_of(&[&changes]);
+        let marks = &data[0].marks;
         // The script looks a property's marks up as `change.property`.
         assert_eq!(marks.keys().collect::<Vec<_>>(), ["1.1"]);
         assert_eq!(
@@ -1395,6 +1519,80 @@ mod tests {
                 s(Some(5), Some(5), Status::Same),
             ]
         );
+    }
+
+    #[test]
+    fn texts_are_marked_shortest_first_whichever_file_is_the_base() {
+        let texts =
+            [("a loan from a bank", "a loan from the bank"), ("b", "a"), ("a", "b"), ("note", "note 2"), ("aa", "b")];
+        let of = |swapped: bool| {
+            texts.map(|(base, other)| {
+                let (base, other) = if swapped { (other, base) } else { (base, other) };
+                change(Kind::Comment, vec![Property::new("text", base, other)])
+            })
+        };
+        let order = |changes: &[Change]| text_pairs(&[changes]).into_iter().map(|pair| pair.key).collect::<Vec<_>>();
+        assert_eq!(order(&of(false)), ["1.0", "2.0", "4.0", "3.0", "0.0"]);
+        assert_eq!(order(&of(true)), order(&of(false)));
+    }
+
+    #[test]
+    fn a_row_finds_the_changes_that_name_it() {
+        let named = |first, last| Change {
+            other: Some(Location { place: Place::Rows { first, last }, ..Location::default() }),
+            ..change(Kind::Row, vec![])
+        };
+        // A million rows inserted at once, some of them with a layout of their
+        // own, and a run right after them.
+        let changes = [named(5, 1_000_000), named(700_000, 700_009), named(1_000_001, 1_000_002)];
+        let lines = Lines::new(&changes, Kind::Row, 1);
+        for (row, on) in [
+            (4, &[][..]),
+            (5, &[0]),
+            (699_999, &[0]),
+            (700_000, &[0, 1]),
+            (700_009, &[0, 1]),
+            (700_010, &[0]),
+            (1_000_000, &[0]),
+            (1_000_001, &[2]),
+            (1_000_003, &[]),
+        ] {
+            assert_eq!(lines.at(Some(row)), on, "row {row}");
+        }
+        assert!(lines.at(None).is_empty());
+        // The other side has none of them, and columns are asked for apart.
+        assert!(Lines::new(&changes, Kind::Row, 0).at(Some(5)).is_empty());
+        assert!(Lines::new(&changes, Kind::Column, 1).at(Some(5)).is_empty());
+    }
+
+    #[test]
+    fn a_column_is_as_wide_as_its_longest_number_needs() {
+        assert!(number_width("123,456,789") <= COL_WIDTH, "nine digits fit today's width");
+        assert!(number_width("1,204,500,000") > COL_WIDTH);
+        assert!(number_width("-1,204,500,000,000") <= MAX_COL_WIDTH);
+        assert_eq!(number_width(&"9".repeat(40)), MAX_COL_WIDTH);
+        // A won sign or a Korean unit is wider than a digit.
+        assert!(number_width("₩1,204,500") > number_width("$1,204,500"));
+    }
+
+    /// Standard base64, as a policy writes a hash.
+    fn base64(bytes: &[u8]) -> String {
+        const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::new();
+        for chunk in bytes.chunks(3) {
+            let n = chunk.iter().fold(0, |n, b| n << 8 | usize::from(*b)) << (8 * (3 - chunk.len()));
+            for k in 0..4 {
+                out.push(if k <= chunk.len() { ABC[n >> (18 - 6 * k) & 63].into() } else { '=' });
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_policy_names_the_style_and_script_by_their_hashes() {
+        assert_eq!([base64(b"fo"), base64(b"foo"), base64(b"foob")], ["Zm8=", "Zm9v", "Zm9vYg=="]);
+        let hash = |text: &str| base64(&sha2::Sha256::digest(text.as_bytes()));
+        assert_eq!((STYLE_HASH, SCRIPT_HASH), (hash(STYLE).as_str(), hash(SCRIPT).as_str()), "the constants are stale");
     }
 
     #[test]
@@ -1443,11 +1641,11 @@ mod tests {
             "'alignment.readingOrder': '텍스트 방향'",
             "'alignment.justifyLastLine': '마지막 줄 균등 분할'",
         ] {
-            assert!(super::SCRIPT.contains(named), "{named}");
+            assert!(SCRIPT.contains(named), "{named}");
         }
         // The card, its marked words, and the list all say it.
-        assert_eq!(super::SCRIPT.matches("propOf(p)").count(), 4);
-        assert_eq!(super::SCRIPT.matches("p.name").count(), 2);
+        assert_eq!(SCRIPT.matches("propOf(p)").count(), 4);
+        assert_eq!(SCRIPT.matches("p.name").count(), 2);
     }
 
     #[test]

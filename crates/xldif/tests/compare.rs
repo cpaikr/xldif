@@ -944,13 +944,51 @@ fn the_report_draws_a_small_changed_sheet_whole() {
     let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], true);
     assert_eq!(drawn_rows(&html), 2 * 4);
     // Every column has the same width, whatever its text, in both grids.
-    let columns = "<colgroup><col style=\"width:60px\"><col span=\"2\" style=\"width:92px\"></colgroup>";
+    let columns = "<colgroup><col width=\"60\"><col span=\"2\" width=\"92\"></colgroup>";
     assert_eq!(html.matches(columns).count(), 2);
-    assert_eq!(html.matches("<table class=\"grid\" style=\"width:244px\">").count(), 2);
+    assert_eq!(html.matches("<table class=\"grid\" width=\"244\">").count(), 2);
     // Each sheet waits in a template until it is opened; its heading does
     // not.
     assert!(html.contains("<section class=\"sheet changed\" data-s=\"0\"><h2>"));
     assert_eq!(html.matches("</h2><template>").count(), 1);
+}
+
+#[test]
+fn a_long_amount_widens_its_column_in_both_grids() {
+    // Eleven digits on one side only, and a text far longer than any amount.
+    let book = |amount: &str| {
+        let total = ["합계", amount, "7"];
+        let rows: Vec<&[&str]> = vec![&["매출채권 및 기타 유동자산의 합계", "100", "300"], &total];
+        read_bytes(grid_book(&[("S", &rows)])).unwrap()
+    };
+    let (b, o) = (book("12045000000"), book("7"));
+    for (b, o) in [(&b, &o), (&o, &b)] {
+        let c = compare("a", b, "b", o, CompareOptions::default());
+        let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), b, o, &[], true);
+        let columns =
+            "<col width=\"60\"><col span=\"1\" width=\"92\"><col span=\"1\" width=\"100\"><col span=\"1\" width=\"92\">";
+        assert_eq!(html.matches(columns).count(), 2);
+        assert_eq!(html.matches("<table class=\"grid\" width=\"344\">").count(), 2);
+    }
+}
+
+#[test]
+fn every_row_the_report_draws_of_a_long_run_can_be_selected() {
+    // More rows than the report once listed one by one.
+    let book = |n: usize| {
+        let rows: Vec<[String; 1]> = (0..n).map(|r| [format!("item {r}")]).collect();
+        let rows: Vec<[&str; 1]> = rows.iter().map(|r| [r[0].as_str()]).collect();
+        let rows: Vec<&[&str]> = rows.iter().map(<[&str; 1]>::as_slice).collect();
+        read_bytes(grid_book(&[("S", &rows)])).unwrap()
+    };
+    let (b, o) = (book(3), book(20_100));
+    let c = compare("a", &b, "b", &o, CompareOptions::default());
+    assert_eq!(c.summary.rows_only_other, 20_097);
+    let html = xldif::html::render_html(&c.list(&Filter { all: true, ..Filter::default() }), &b, &o, &[], true);
+    let added: Vec<&str> = html.split("<tr class=\"r ro").skip(1).collect();
+    let of_the_later: Vec<&&str> = added.iter().filter(|row| !row.contains("<td class=\"void\"")).collect();
+    assert_eq!(of_the_later.len(), 5 + 1 + 5);
+    assert!(of_the_later.iter().all(|row| row.split('>').next().unwrap().contains("data-c=\"")), "{of_the_later:?}");
 }
 
 #[test]

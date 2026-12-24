@@ -63,9 +63,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: the report
 
-27. Once a report has spent its budget for marking changed words, which texts
-    are still marked depends on which file is the base. docdif sorts the
-    texts first (`mark` in its `diff.rs`).
 41. The card's `예상 수식` row shows `(없음)` in the old column.
 42. **Nothing bounds what a report writes.** It lists every change, about 1 KB
     each, and writes a text again for each cell that has it: one text of
@@ -75,8 +72,7 @@ Numbers are never reused; a missing one has landed.
     the list says how many it leaves out. The counts stay whole.
 46. **The card strikes out what did not change.** With a memo changed on an
     amount, `표시` shows the amount struck out and then the same amount in
-    bold. And an amount of ten digits or more is cut in the grids, because
-    every column has one width.
+    bold.
 49. **Two texts that read alike.** One that differs only in a trailing space, a
     no-break space, the form of a line break, or composed against decomposed
     Hangul shows in the card as the same word twice, struck out and bold.
@@ -91,9 +87,6 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 - If xldif is killed while Excel converts a workbook, the copy stays in
   `%TEMP%\xldif-<pid>-<n>`. A later run could remove folders whose process is
   gone; it needs Windows to test.
-- A run of more than 20,000 inserted or deleted rows: `html.rs::lines` keeps
-  the first 20,000, so the last rows the report draws cannot be selected.
-- The report has no content security policy; docdif's has one.
 - A number format's `formatCode16`, which newer Excel reads instead of its
   `formatCode`, is not read. A literal `오전/오후` in a code shows as those
   letters. A note's number typed as `(1)` and changed to `(2)` has a `delta`,
