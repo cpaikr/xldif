@@ -418,6 +418,45 @@ fn each_use_of_a_shared_text_counts_toward_the_limit() {
     }
 }
 
+/// `cells` cells with one text of `parts` parts, each with a font of its own
+/// and every other one in this color.
+fn formatted_parts(parts: usize, cells: usize, color: &str) -> Vec<u8> {
+    let part = |k: usize| {
+        let color = if k.is_multiple_of(2) { color } else { "FF00FF00" };
+        format!(r#"<r><rPr><color rgb="{color}"/></rPr><t>ab</t></r>"#)
+    };
+    let text: String = (0..parts).map(part).collect();
+    let rows: String = (1..=cells).map(|r| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#)).collect();
+    RawBook::new().sheet("S", &rows).shared_strings(&format!("<si>{text}</si>")).build()
+}
+
+#[test]
+fn each_part_of_a_text_and_each_use_of_it_counts_toward_the_limit() {
+    let read = |cells: usize, max_records: usize| {
+        let limits = Limits { max_records, ..Limits::default() };
+        read_bytes_with(formatted_parts(100, cells, "FFFF0000"), &limits).map(|_| ()).map_err(|e| e.code)
+    };
+    // The sheet, the text, and three records for the font of each part. A cell
+    // is one, its row another, and it has all of the parts.
+    for (cells, records) in [(0, 302), (50, 302 + 50 * 102)] {
+        assert_eq!(read(cells, records), Ok(()));
+        assert_eq!(read(cells, records - 1), Err(ErrorCode::InvalidArchive));
+    }
+}
+
+/// What differs in one text is worked out once: a file of 5 KB has 2,000,000
+/// parts here, which took minutes as tests are built.
+#[test]
+fn many_cells_with_one_text_of_many_parts_compare_at_once() {
+    let [red, blue] = ["FFFF0000", "FF0000FF"].map(|color| formatted_parts(1_000, 2_000, color));
+    let [red, blue] = [red, blue].map(|book| read_bytes(book).unwrap());
+    let start = std::time::Instant::now();
+    let changed = compare("a", &red, "b", &blue, CompareOptions::default());
+    assert_eq!(against_itself(&red), Summary::default());
+    assert!(start.elapsed().as_secs() < 10, "took {:?}", start.elapsed());
+    assert_eq!((changed.summary.format, changed.sheets[0].changes.len()), (1, 1));
+}
+
 /// Each rule and each range is small, but a list of ranges for each rule is
 /// not: 100,000,000 ranges here, of which 1.6 GB were kept.
 #[test]

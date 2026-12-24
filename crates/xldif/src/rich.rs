@@ -5,7 +5,7 @@ use dif_core::xml::{Event, Parser};
 
 use crate::diff::Property;
 use crate::limits::{Budget, MAX_SHOWN, apart};
-use crate::styles::{CellFormat, Font, read_font};
+use crate::styles::{Font, read_font};
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
@@ -55,6 +55,7 @@ pub fn read(p: &mut Parser<'_>, budget: &mut Budget) -> Result<(String, Vec<Text
 }
 
 /// The text of a cell, its pieces, and the font of the cell.
+#[derive(PartialEq)]
 pub struct Rich<'a> {
     pub text: &'a str,
     pub runs: &'a [TextRun],
@@ -72,7 +73,7 @@ struct Piece<'a> {
 
 impl Rich<'_> {
     fn pieces(&self) -> Vec<Piece<'_>> {
-        let cell = CellFormat { font: self.font.clone(), ..CellFormat::default() };
+        let cell = self.font.properties();
         let all = self.text.chars().count();
         let mut pieces: Vec<Piece<'_>> = Vec::new();
         let (mut at, mut before) = (0, 0);
@@ -84,13 +85,14 @@ impl Rich<'_> {
             if let Some(font) = &run.font {
                 let mut font = font.clone();
                 if font.name.is_empty() {
-                    font.name.clone_from(&cell.font.name);
+                    font.name.clone_from(&self.font.name);
                 }
                 if font.size.is_empty() {
-                    font.size.clone_from(&cell.font.size);
+                    font.size.clone_from(&self.font.size);
                 }
-                let differences = cell.differences(&CellFormat { font, ..CellFormat::default() });
-                let says: Vec<String> = differences.iter().map(|(name, _, own)| format!("{name} {own}")).collect();
+                let own = font.properties();
+                let unlike = own.iter().zip(&cell).filter(|(own, cell)| own != cell);
+                let says: Vec<String> = unlike.map(|((name, value), _)| format!("{name} {value}")).collect();
                 let says = says.join(", ");
                 match pieces.last_mut() {
                     // One look written in two pieces.
@@ -112,6 +114,9 @@ impl Rich<'_> {
 /// differ, each by its first and last character. Where the text changed too, a
 /// piece that only moved with its words, or was edited where it is, is the same.
 pub fn difference(base: &Rich<'_>, other: &Rich<'_>) -> Option<Property> {
+    if base == other {
+        return None;
+    }
     let (b, o) = (base.pieces(), other.pieces());
     let in_place = |a: &Piece<'_>, b: &Piece<'_>| a.before == b.before && a.after == b.after;
     let same = |(a, b): (&Piece<'_>, &Piece<'_>)| {

@@ -28,7 +28,14 @@ pub struct StylePairs<'a> {
     /// What differs in the formatting of part of a text, by its number.
     runs: Vec<Property>,
     run_numbers: HashMap<[Arc<str>; 2], usize>,
+    /// The number for each two texts: many cells can have one text of many
+    /// pieces.
+    known_runs: HashMap<RunsKey, Option<usize>>,
 }
+
+/// Two texts, by where they and their pieces are stored, and the styles of their
+/// cells.
+type RunsKey = ([usize; 4], (u32, u32));
 
 /// A difference in formatting: the `(base, other)` pair of styles, and the
 /// number of what differs in the formatting of part of the text.
@@ -43,6 +50,7 @@ impl<'a> StylePairs<'a> {
             texts: HashSet::new(),
             runs: Vec::new(),
             run_numbers: HashMap::new(),
+            known_runs: HashMap::new(),
         }
     }
 
@@ -64,22 +72,32 @@ impl<'a> StylePairs<'a> {
     /// The number of what differs between two cells in the formatting of part
     /// of the text, where both hold one. Cells that differ alike share it.
     fn text_runs(&mut self, sheets: [&Sheet; 2], at: [(u32, u32); 2], styles: (u32, u32)) -> Option<usize> {
-        let runs = [0, 1].map(|side| sheets[side].text_runs.get(&at[side]).map(|runs| &**runs));
-        if runs == [None, None] {
+        let [base_runs, other_runs] =
+            [0, 1].map(|side| sheets[side].text_runs.get(&at[side]).map_or(&[][..], |runs| &**runs));
+        if base_runs.is_empty() && other_runs.is_empty() {
             return None;
         }
-        let rich = |side: usize, font| match cell_at(sheets[side], at[side].0, at[side].1).map(|cell| &cell.value) {
-            Some(Value::Text(text)) => Some(Rich { text, runs: runs[side].unwrap_or_default(), font }),
+        let text = |side: usize| match &cell_at(sheets[side], at[side].0, at[side].1)?.value {
+            Value::Text(text) => Some(&**text),
             _ => None,
         };
-        let base = rich(BASE, self.base.format(styles.0).font)?;
-        let other = rich(OTHER, self.other.format(styles.1).font)?;
-        let property = rich::difference(&base, &other)?;
-        let texts = [Arc::clone(&property.base), Arc::clone(&property.other)];
-        Some(*self.run_numbers.entry(texts).or_insert_with(|| {
-            self.runs.push(property);
-            self.runs.len() - 1
-        }))
+        let (base_text, other_text) = (text(BASE)?, text(OTHER)?);
+        let stored = [
+            base_text.as_ptr().addr(),
+            other_text.as_ptr().addr(),
+            base_runs.as_ptr().addr(),
+            other_runs.as_ptr().addr(),
+        ];
+        *self.known_runs.entry((stored, styles)).or_insert_with(|| {
+            let base = Rich { text: base_text, runs: base_runs, font: self.base.format(styles.0).font };
+            let other = Rich { text: other_text, runs: other_runs, font: self.other.format(styles.1).font };
+            let property = rich::difference(&base, &other)?;
+            let texts = [Arc::clone(&property.base), Arc::clone(&property.other)];
+            Some(*self.run_numbers.entry(texts).or_insert_with(|| {
+                self.runs.push(property);
+                self.runs.len() - 1
+            }))
+        })
     }
 
     fn properties(&mut self, (styles, runs): FormatKey) -> Vec<Property> {

@@ -1537,3 +1537,22 @@ fn a_cell_has_one_format_change_and_like_ones_fold() {
     assert_eq!(ids, ["s0:format:A1:A2:A1:A2", "s0:format:A3:A3", "s0:format:A4:A4"]);
     assert!(diff.sheets[0].changes.iter().all(|c| c.kind == Kind::Format && c.properties.len() == 1));
 }
+
+/// One text in a cell with black letters and in one with red ones: a red word
+/// is unlike the others only in the first.
+#[test]
+fn a_part_of_a_text_is_compared_with_the_font_of_its_own_cell() {
+    let red = r#"<color rgb="FFFF0000"/>"#;
+    let styles = format!(
+        r#"<styleSheet><fonts><font/><font>{red}</font></fonts><cellXfs><xf fontId="0"/><xf fontId="1"/></cellXfs></styleSheet>"#
+    );
+    let book = |text: &str| {
+        let rows =
+            r#"<row r="1"><c r="A1" t="s"><v>0</v></c></row><row r="2"><c r="A2" s="1" t="s"><v>0</v></c></row>"#;
+        let book = xldif_fixtures::raw::RawBook::new().sheet("S", rows).shared_strings(&format!("<si>{text}</si>"));
+        read_bytes(book.workbook_rel("styles", "styles.xml").part("xl/styles.xml", styles.as_bytes()).build()).unwrap()
+    };
+    let marked = book(&format!("<r><t>not </t></r><r><rPr>{red}</rPr><t>paid</t></r>"));
+    let changes = objects(&book("<t>not paid</t>"), &marked);
+    assert_eq!(changes, ["format Changed text.runs none→5-8 font.color rgb:FFFF0000"]);
+}

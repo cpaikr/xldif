@@ -94,6 +94,30 @@ pub struct Font {
     pub color: Color,
 }
 
+impl Font {
+    /// The properties of a cell's format that are its font's.
+    pub fn properties(&self) -> [(&'static str, String); 8] {
+        [
+            ("font.name", or_none(&self.name)),
+            ("font.size", or_none(&self.size)),
+            ("font.bold", yes_or_no(self.bold)),
+            ("font.italic", yes_or_no(self.italic)),
+            ("font.underline", or_none(&self.underline)),
+            ("font.strike", yes_or_no(self.strike)),
+            ("font.vertAlign", or_none(&self.vert_align)),
+            ("font.color", self.color.to_string()),
+        ]
+    }
+}
+
+fn or_none(text: &str) -> String {
+    if text.is_empty() { "none".to_owned() } else { text.to_owned() }
+}
+
+fn yes_or_no(flag: bool) -> String {
+    if flag { "yes" } else { "no" }.to_owned()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Fill {
     /// `solid`, `gray125`, `gradient:linear`, …; empty for none.
@@ -162,48 +186,39 @@ impl CellFormat {
     /// differ exactly where these differ. One that a format lacks is `none`.
     pub fn properties(&self) -> Vec<(&'static str, String)> {
         let edge = |e: &Edge| if e.style.is_empty() { "none".to_owned() } else { format!("{} {}", e.style, e.color) };
-        let flag = |b: bool| if b { "yes" } else { "no" }.to_owned();
-        let text = |s: &str| if s.is_empty() { "none".to_owned() } else { s.to_owned() };
         let reading_order = match self.alignment.reading_order {
             0 => "none".to_owned(),
             1 => "leftToRight".to_owned(),
             2 => "rightToLeft".to_owned(),
             n => n.to_string(),
         };
-        let f = &self.font;
-        vec![
-            ("numberFormat", text(&self.number_format)),
-            ("font.name", text(&f.name)),
-            ("font.size", text(&f.size)),
-            ("font.bold", flag(f.bold)),
-            ("font.italic", flag(f.italic)),
-            ("font.underline", text(&f.underline)),
-            ("font.strike", flag(f.strike)),
-            ("font.vertAlign", text(&f.vert_align)),
-            ("font.color", f.color.to_string()),
-            ("fill.pattern", text(&self.fill.pattern)),
+        let mut all = vec![("numberFormat", or_none(&self.number_format))];
+        all.extend(self.font.properties());
+        all.extend([
+            ("fill.pattern", or_none(&self.fill.pattern)),
             ("fill.fg", self.fill.fg.to_string()),
             ("fill.bg", self.fill.bg.to_string()),
-            ("fill.gradient", text(&self.fill.gradient)),
+            ("fill.gradient", or_none(&self.fill.gradient)),
             ("border.left", edge(&self.border.left)),
             ("border.right", edge(&self.border.right)),
             ("border.top", edge(&self.border.top)),
             ("border.bottom", edge(&self.border.bottom)),
             ("border.diagonal", edge(&self.border.diagonal)),
-            ("border.diagonalUp", flag(self.border.diagonal_up)),
-            ("border.diagonalDown", flag(self.border.diagonal_down)),
-            ("alignment.horizontal", text(&self.alignment.horizontal)),
-            ("alignment.vertical", text(&self.alignment.vertical)),
-            ("alignment.wrap", flag(self.alignment.wrap)),
+            ("border.diagonalUp", yes_or_no(self.border.diagonal_up)),
+            ("border.diagonalDown", yes_or_no(self.border.diagonal_down)),
+            ("alignment.horizontal", or_none(&self.alignment.horizontal)),
+            ("alignment.vertical", or_none(&self.alignment.vertical)),
+            ("alignment.wrap", yes_or_no(self.alignment.wrap)),
             ("alignment.indent", self.alignment.indent.to_string()),
             ("alignment.rotation", self.alignment.rotation.to_string()),
-            ("alignment.shrink", flag(self.alignment.shrink)),
+            ("alignment.shrink", yes_or_no(self.alignment.shrink)),
             ("alignment.readingOrder", reading_order),
-            ("alignment.justifyLastLine", flag(self.alignment.justify_last_line)),
-            ("protection.locked", flag(self.locked)),
-            ("protection.hidden", flag(self.hidden)),
-            ("style", text(&self.style)),
-        ]
+            ("alignment.justifyLastLine", yes_or_no(self.alignment.justify_last_line)),
+            ("protection.locked", yes_or_no(self.locked)),
+            ("protection.hidden", yes_or_no(self.hidden)),
+            ("style", or_none(&self.style)),
+        ]);
+        all
     }
 
     /// `(property, base, other)` where `self` (base) and `other` differ.
