@@ -255,7 +255,8 @@ fn content_the_model_does_not_hold_is_named_in_one_warning() {
 }
 
 /// openpyxl writes a protection that locks nothing into every workbook, and
-/// other programs ask for a calculation where there is none.
+/// other programs ask for a calculation where there is none. But precision as
+/// displayed rounds typed numbers too, and for good.
 #[test]
 fn a_setting_that_does_nothing_is_not_warned_of() {
     let main = xldif_fixtures::raw::MAIN_NS;
@@ -271,7 +272,7 @@ fn a_setting_that_does_nothing_is_not_warned_of() {
         let (_, warnings) = xldif::views::inspect("book.xlsx", &book);
         (warnings.iter().map(|w| w.code).collect::<Vec<_>>(), not_compared(&book).join(""))
     };
-    let nothing = (vec![], String::new());
+    let nothing = (vec!["precision_as_displayed"], String::new());
     for (book_lock, sheet_lock) in
         [("", ""), (r#"lockStructure="0" workbookPassword="CC1A""#, r#"sheet="0" objects="1""#)]
     {

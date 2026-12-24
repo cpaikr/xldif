@@ -48,7 +48,7 @@ use crate::formula::{self, AxisMap, SheetMap};
 use crate::links::Naming;
 use crate::model::{DefinedName, Sheet, Warning, Workbook};
 use crate::numfmt::Formats;
-use crate::views::{JsonValue, calculation_warnings};
+use crate::views::{self, JsonValue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlignMode {
@@ -546,7 +546,7 @@ pub fn compare(
     let mut warnings = Vec::new();
     let mut pair_warnings = Vec::new();
     for (side, book) in [("base", base), ("other", other)] {
-        for w in book.warnings.iter().cloned().chain(calculation_warnings(book)) {
+        for w in views::warnings(book) {
             warnings.push(Warning { code: w.code, message: format!("{side}: {}", w.message) });
         }
     }

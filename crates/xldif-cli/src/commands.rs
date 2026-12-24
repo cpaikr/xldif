@@ -186,7 +186,7 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                 .transpose()?;
             let wb = crate::excel::read(&book, unsaved)?;
             let limit = (limit > 0).then_some(limit);
-            let warnings = wb.warnings.clone();
+            let warnings = views::warnings(&wb);
             let Some(sheet) = sheet else {
                 let listed = views::all_cells(&wb, range, limit);
                 return Ok(match format {

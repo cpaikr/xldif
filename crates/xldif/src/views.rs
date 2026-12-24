@@ -82,12 +82,9 @@ fn summarize(index: usize, sheet: &Sheet) -> SheetSummary {
 }
 
 /// Workbook structure and counts, without cell contents, plus the warnings
-/// a comparison of this workbook would need: stale cached values and the
-/// reader's own notes.
+/// a comparison of this workbook would need.
 pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
     let sheets: Vec<SheetSummary> = book.sheets.iter().enumerate().map(|(i, s)| summarize(i, s)).collect();
-    let mut warnings = book.warnings.clone();
-    warnings.extend(calculation_warnings(book));
     let name_summary = |n: &DefinedName| NameSummary {
         name: n.name.clone(),
         scope: n.scope.map(|sheet| book.sheets[sheet].name.clone()),
@@ -103,32 +100,34 @@ pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
         defined_names: book.defined_names.iter().map(name_summary).collect(),
         external_links: book.external_links.iter().map(|target| cut(target, MAX_SHOWN).into_owned()).collect(),
     };
-    (inspection, warnings)
+    (inspection, warnings(book))
 }
 
-/// Warnings that a workbook's stored values may not be current, or not what its
+/// What to know of a workbook before its values are used: what the reader
+/// noted, and that they may not be current, or not what was typed or what the
 /// formulas say. How formulas are calculated says nothing of a workbook
-/// without one.
-pub fn calculation_warnings(book: &Workbook) -> Vec<Warning> {
+/// without one, but precision as displayed rounds typed numbers too.
+pub fn warnings(book: &Workbook) -> Vec<Warning> {
     let (mut formulas, mut missing) = (0, 0);
     for (_, cell) in book.sheets.iter().flat_map(Sheet::cells).filter(|(_, c)| c.formula.is_some()) {
         formulas += 1;
         missing += usize::from(cell.value == Value::Empty);
     }
     let set = &book.calculation;
+    let calculates = formulas > 0;
     let settings = [
         (
-            set.mode == CalcMode::Manual,
+            calculates && set.mode == CalcMode::Manual,
             "manual_calculation",
             "the workbook is set to manual calculation, so cached values may be stale",
         ),
         (
-            set.full_calc_on_load,
+            calculates && set.full_calc_on_load,
             "full_calc_on_load",
             "the workbook asks Excel to recalculate on open, so cached values may be placeholders",
         ),
         (
-            set.iterative,
+            calculates && set.iterative,
             "iterative_calculation",
             "the workbook is set to iterative calculation, so Excel calculates circular references and does not \
              report them",
@@ -140,8 +139,9 @@ pub fn calculation_warnings(book: &Workbook) -> Vec<Warning> {
              formats show",
         ),
     ];
-    let said = settings.into_iter().filter(|(on, ..)| *on && formulas > 0);
-    let mut out: Vec<Warning> = said.map(|(_, code, message)| Warning { code, message: message.to_owned() }).collect();
+    let said = settings.into_iter().filter(|(on, ..)| *on);
+    let said = said.map(|(_, code, message)| Warning { code, message: message.to_owned() });
+    let mut out: Vec<Warning> = book.warnings.iter().cloned().chain(said).collect();
     if missing > 0 {
         out.push(Warning {
             code: "formula_without_value",

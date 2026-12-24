@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use crate::diff::{self, CompareOptions, Summary};
 use crate::model::{Warning, Workbook};
-use crate::views::calculation_warnings;
+use crate::views;
 
 /// One folder's workbook file names sorted into series.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -221,7 +221,7 @@ pub fn walk<E>(
                 continue;
             }
         };
-        let warnings: Vec<Warning> = book.warnings.iter().cloned().chain(calculation_warnings(&book)).collect();
+        let warnings = views::warnings(&book);
         let Some((base_index, base)) = &baseline else {
             steps.push(Step {
                 reason: Reason::First,

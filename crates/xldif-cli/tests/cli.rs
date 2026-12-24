@@ -138,7 +138,7 @@ fn inspect_reports_structure_without_contents() {
 /// Settings that decide what a figure is: circular references that Excel does
 /// not report, and values rounded to what they show.
 #[test]
-fn inspect_says_how_the_workbook_calculates() {
+fn how_a_workbook_calculates_is_said_with_its_values() {
     let work = Work::new();
     let book = |calc: &str| {
         let book = xldif_fixtures::raw::RawBook::new()
@@ -147,9 +147,14 @@ fn inspect_says_how_the_workbook_calculates() {
         work.file("book.xlsx", &book.build())
     };
     let inspected = |calc: &str| {
-        let env = ok(&xldif(["inspect", s(&book(calc))]), "inspect");
+        let book = book(calc);
+        let env = ok(&xldif(["inspect", s(&book)]), "inspect");
         let codes: Vec<String> =
             env["warnings"].as_array().unwrap().iter().map(|w| w["code"].as_str().unwrap().to_owned()).collect();
+        for of_one in [&[][..], &["--sheet", "S"]] {
+            let cells = ok(&xldif([&["cells", s(&book)], of_one].concat()), "cells");
+            assert_eq!(cells["warnings"], env["warnings"]);
+        }
         let calculation = &env["result"]["calculation"];
         (codes, [&calculation["iterative"], &calculation["precisionAsDisplayed"]].map(|on| on.as_bool().unwrap()))
     };
@@ -269,8 +274,10 @@ fn cells_limit_counts_what_it_leaves_out() {
     assert_eq!(env["result"]["omitted"], 5);
     let all = ok(&xldif(["cells", s(&book), "--sheet", "BS", "--limit", "0"]), "cells");
     assert_eq!(all["result"]["cells"].as_array().unwrap().len(), 8);
-    let text = xldif(["cells", s(&book), "--sheet", "BS", "--format", "text", "--limit", "1"]);
-    assert_eq!(text.stdout, "A1\ttext\tAccount\n... 7 more cells (raise --limit, or 0 for all)\n");
+    let text = xldif(["cells", s(&book), "--sheet", "BS", "--format", "text", "--limit", "1"]).stdout;
+    let (cells, warning) = text.split_once("warning\t").unwrap();
+    assert_eq!(cells, "A1\ttext\tAccount\n... 7 more cells (raise --limit, or 0 for all)\n");
+    assert!(warning.starts_with("full_calc_on_load\t"), "{warning}");
 }
 
 /// A visible sheet with a percentage, a hidden row, a hidden column, and a

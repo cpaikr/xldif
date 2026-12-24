@@ -240,8 +240,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   written; nothing is recalculated. Each command warns when values may be stale
   (manual calculation, recalculate-on-open, formulas without a result), when
   Excel calculates circular references without reporting them, and when it
-  stores values rounded to what they show. The settings are said only of a
-  workbook with formulas.
+  stores values rounded to what they show. All but the last are said only of a
+  workbook with formulas: typed numbers are rounded too.
 - **Say what is not read.** Content the model has no place for (charts and
   other drawings, pictures in cells and linked data types, chart sheets,
   tables, pivot tables, slicers, timelines, sparklines, scenarios, embedded

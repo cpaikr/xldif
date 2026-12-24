@@ -210,8 +210,12 @@ when Excel only wrote them another way:
   references in that workbook and does not report them, so a figure can feed
   on itself. `precision_as_displayed` means that Excel stores each value
   rounded to what its number format shows, so a changed format changes
-  figures. When only one of the two workbooks has the warning, someone turned
-  the setting on or off: say so.
+  figures. A typed figure stays rounded when the setting is turned off again.
+- A warning about a setting in only one of the two workbooks doesn't say that
+  the setting changed: most are given only where there are formulas. Compare
+  `calculation` in the `xldif inspect` output of both. Even then nobody need
+  have changed manual or iterative calculation: Excel uses the settings of the
+  first workbook it opened for every other one, and saves them with it.
 - A `not_compared` warning names content xldif does not read in that
   workbook (charts, tables, pivot tables, slicers, pictures in cells, data
   connections, workbook protection, links to something other than a
