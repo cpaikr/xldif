@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 use dif_core::xml::{Event, Parser};
 
+use crate::Error;
 use crate::carry::Carry;
 use crate::cellref::{Range, cell_name};
 use crate::common::{BASE, Common, Covers, OTHER};
@@ -27,7 +28,6 @@ use crate::diff_rules::{overlapping, ranges_name, same_filled};
 use crate::limits::{Budget, MAX_NAME, MAX_SHOWN, apart, cut, short};
 use crate::model::{Sheet, Workbook};
 use crate::xstring::decode_xstring;
-use crate::{Error, ErrorCode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Table {
@@ -57,13 +57,16 @@ fn truthy(v: Option<&str>) -> bool {
     matches!(v, Some("1" | "true"))
 }
 
-/// Reads a table's part.
-pub(crate) fn read(text: &str, part: &str, budget: &mut Budget) -> Result<Table, Error> {
+/// Reads a table's part: nothing without a name or a range, for then no formula
+/// can name the table and nothing says where it is.
+pub(crate) fn read(text: &str, part: &str, budget: &mut Budget) -> Result<Option<Table>, Error> {
     let mut p = Parser::new(text, part);
     let root = p.root(&["table"])?;
     let name = root.attr("displayName").or_else(|| root.attr("name")).filter(|name| !name.is_empty());
     let (Some(name), Some(range)) = (name, root.attr("ref").and_then(Range::parse)) else {
-        return Err(Error::new(ErrorCode::InvalidXml, format!("{part}: a table lacks its name or its range")));
+        // Whether the part is damaged is looked at all the same.
+        while p.next()? != Event::Eof {}
+        return Ok(None);
     };
     let rows = |attr: &str, unsaid: bool| root.attr(attr).map_or(unsaid, |count| count.trim() != "0");
     let mut table = Table {
@@ -107,7 +110,7 @@ pub(crate) fn read(text: &str, part: &str, budget: &mut Budget) -> Result<Table,
                 "tableColumns" => {}
                 _ => p.skip_element()?,
             },
-            Event::Eof => return Ok(table),
+            Event::Eof => return Ok(Some(table)),
             _ => {}
         }
     }

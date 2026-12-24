@@ -2198,8 +2198,12 @@ fn tables_are_read_from_parts_that_say_less() {
     assert_eq!((table.name.as_str(), table.header_row, table.totals_row), ("T", true, false));
     assert_eq!((table.columns.len(), table.style.as_str()), (0, "none"));
     assert!(book.warnings.is_empty(), "{:?}", book.warnings);
-    for damaged in [format!(r#"<table xmlns="{main}" name="T"/>"#), format!(r#"<table xmlns="{main}" ref="A1:B3"/>"#)] {
-        assert_eq!(read(&damaged).unwrap_err().code, xldif::ErrorCode::InvalidXml);
+    // One without a name or a range is left out, and that is said.
+    for said in [r#"name="T""#, r#"ref="A1:B3""#, r#"name="" ref="A1:B3""#, r#"name="T" ref="A1:""#] {
+        let book = read(&format!(r#"<table xmlns="{main}" {said}/>"#)).unwrap();
+        assert!(book.sheets[0].tables.is_empty(), "{said}");
+        let named: Vec<_> = book.warnings.iter().map(|w| (w.code, w.message.as_str())).collect();
+        assert!(matches!(&named[..], [("not_compared", message)] if message.ends_with(": tables (1)")), "{named:?}");
     }
     // Of two with one name the first is read.
     let table = |name: &str, range: &str| table_part(name, range, &["Item"], "", "");

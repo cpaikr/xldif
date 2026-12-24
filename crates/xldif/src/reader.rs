@@ -311,7 +311,10 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                     // A query that fills a table is related to the table.
                     note_unread(&pkg.relationships(part)?, &mut notes);
                     let Some(text) = part_text(pkg, part, "tables", &mut notes)? else { continue };
-                    let table = crate::tables::read(&text, part, &mut budget)?;
+                    let Some(table) = crate::tables::read(&text, part, &mut budget)? else {
+                        notes.kind(NOT_COMPARED, "tables");
+                        continue;
+                    };
                     // Which of two of one name a formula reads, nothing says.
                     if table_names.insert(table.name.to_lowercase()) {
                         sheet.tables.push(table);

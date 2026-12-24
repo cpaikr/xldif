@@ -115,7 +115,7 @@ fn a_part_that_is_not_what_it_should_be_is_refused() {
         let parts = [("[Content_Types].xml", "<Types/>"), ("_rels/.rels", &rels), ("w.xml", xml)];
         zip_parts(&parts.map(|(name, text)| (name.to_owned(), text.as_bytes().to_vec())))
     };
-    let parts: [(&str, &str, Build); 10] = [
+    let parts: [(&str, &str, Build); 12] = [
         ("officeDocument", "workbook", &workbook),
         ("worksheet", "worksheet", &sheet),
         ("sharedStrings", "sst", &on_workbook),
@@ -125,6 +125,8 @@ fn a_part_that_is_not_what_it_should_be_is_refused() {
         ("externalLink", "externalLink", &link),
         ("comments", "comments", &on_sheet),
         ("threadedComment", "ThreadedComments", &on_sheet),
+        ("table", "table", &on_sheet),
+        ("pivotTable", "pivotTableDefinition", &on_sheet),
         ("worksheet", "macrosheet", &sheet),
     ];
     for (kind, root, build) in parts {

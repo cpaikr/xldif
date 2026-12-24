@@ -231,7 +231,7 @@ when Excel only wrote them another way:
   workbook (charts, pivot tables, slicers, pictures in cells, data
   connections, workbook protection, links to something other than a
   workbook, macros, and more). "No changes" does not cover it; say what was
-  left out.
+  left out. Tables are compared; one named there lacks its name or its range.
 - Of a pivot table xldif compares the cells it fills, and nothing else: not its
   source, fields, or calculated items. Its figures and labels count as
   `valueComputed`, since a refresh writes them. The filter above it is a cell
