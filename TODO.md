@@ -141,6 +141,9 @@ Numbers are never reused; a missing one has landed.
     they pair. Decided for 54 and 55: a number is a heading only in a row whose
     numbers are all whole and step by at most one from cell to cell (years, or
     1 to 12), or alone in its row with nothing above it in its column.
+56. **A remark put on another line reads as a moved line** when more than half
+    of either line changed too, or no figure on it occurs once among the lines
+    that changed. The lines around it could tell.
 
 ### Reproduced: time and memory
 

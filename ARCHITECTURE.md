@@ -26,7 +26,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     element the reader asks for;
   - [align.rs](crates/dif-core/src/align.rs): sequence alignment of rows or
     columns (anchors on unique content, similarity in the gaps, and items that
-    moved, whether or not their content changed);
+    moved, whether or not their content changed; a label found once on each
+    side names an item unless the rest of it says otherwise);
   - [textdiff.rs](crates/dif-core/src/textdiff.rs): which words of two texts
     differ, for the report's marks;
   - [error.rs](crates/dif-core/src/error.rs): stable error categories.
@@ -307,9 +308,9 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   typed-over rows and other sheets.
 - [`crates/xldif/tests/compare.rs`](crates/xldif/tests/compare.rs) covers each
   alignment case: inserted, deleted, and moved rows, also with a figure
-  changed; an inserted column with inserted rows; spacer rows; renumbered
-  labels; renamed and moved sheets; swap symmetry; rows under one repeated
-  label; a tolerance.
+  changed; a remark, a category, or a heading put elsewhere; an inserted
+  column with inserted rows; spacer rows; renumbered labels; renamed and
+  moved sheets; swap symmetry; rows under one repeated label; a tolerance.
 - [`crates/xldif/tests/properties.rs`](crates/xldif/tests/properties.rs)
   holds two properties over random small workbooks: a workbook against
   itself shows nothing in JSON or in the report, and swapping the files

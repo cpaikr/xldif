@@ -140,6 +140,28 @@ fn a_column_that_moved_with_a_figure_changed_keeps_the_rows_paired() {
 }
 
 #[test]
+fn a_remark_or_a_heading_put_elsewhere_moves_no_line() {
+    let changes = |base: Grid, other: Grid| brief(sheet(&content(&[("S", base)], &[("S", other)]), "S"));
+    // The leftmost text of a line is its name, as a rule. Here it is a remark.
+    let first: Grid = &[&["45001", "120", "check"], &["45002", "340"], &["45003", "560"], &["45004", "780"]];
+    let third: Grid = &[&["45001", "120"], &["45002", "340"], &["45003", "560", "check"], &["45004", "780"]];
+    assert_eq!(changes(first, third), ["value OnlyBase C1→C1", "value OnlyOther C3→C3"]);
+    // A category, which goes to the next line.
+    let lines = |categories: [&'static str; 4]| {
+        let figures = [["45001", "120"], ["45002", "340"], ["45003", "560"], ["45004", "780"]];
+        std::array::from_fn::<_, 4, _>(|n| [figures[n][0], categories[n], figures[n][1]])
+    };
+    let (base, other) = (lines(["Meals", "Rent", "Meals", "Meals"]), lines(["Meals", "Meals", "Rent", "Meals"]));
+    let (base, other) = (base.each_ref().map(|r| &r[..]), other.each_ref().map(|r| &r[..]));
+    assert_eq!(changes(&base, &other), ["value Changed B2→B2", "value Changed B3→B3"]);
+    // Two headings that were typed the wrong way round.
+    let figures: [&[&str]; 3] = [&["Cash", "100", "90"], &["Loans", "200", "180"], &["Stock", "300", "310"]];
+    let headed = |head| [&[head][..], &figures].concat();
+    let (base, other) = (headed(&["Account", "Current", "Prior"]), headed(&["Account", "Prior", "Current"]));
+    assert_eq!(changes(&base, &other), ["value Changed B1→B1", "value Changed C1→C1"]);
+}
+
+#[test]
 fn what_lies_between_two_that_swap_places_has_not_moved() {
     let rows: Grid = &[BS[0], BS[1], BS[4], BS[3], BS[2], BS[5]];
     let c = content(&[("BS", BS)], &[("BS", rows)]);

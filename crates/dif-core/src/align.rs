@@ -40,6 +40,14 @@
 //! An item with neither label nor tokens says nothing about where it went and
 //! never moves.
 //!
+//! A label that occurs once on each side need not be a name. It may be a
+//! remark, or a category, that was put on another item. It says nothing when
+//! an item that is not its namesake is as much like one of the two: each
+//! other's first choice by the tokens found once on each side, and alike in at
+//! least half of them. Those two pair where they are in order, as the weakest
+//! pair there can be, so that names whose figures changed places stay where
+//! they are.
+//!
 //! A label shared by several items never pairs two of them ahead of their
 //! content: rows under one label (a currency or entity column) are told
 //! apart by their values in step 2.
@@ -187,11 +195,15 @@ pub fn fnv(parts: &[&[u8]]) -> u64 {
 struct Keys {
     /// Each item's label and tokens together; `None` for an item with neither.
     content: [Vec<Option<u64>>; 2],
-    /// Each item's label, when it has one.
+    /// Each item's label, when it has one that may say which item it is: not
+    /// one that was put on another item, or took the place of such a label.
     label: [Vec<Option<u64>>; 2],
-    /// Each item's counterpart, when its content or its label occurs once in
-    /// each whole input.
+    /// Each item's counterpart, when its content, or such a label, occurs once
+    /// in each whole input.
     known: [Vec<Option<usize>>; 2],
+    /// Each base item's counterpart by the rest of what it holds, when its
+    /// label went to another item or came from one ([`relabelled`]).
+    relabelled: Vec<Option<usize>>,
 }
 
 impl Keys {
@@ -204,15 +216,30 @@ impl Keys {
         };
         let label = |it: &Item| it.key.as_deref().map(|k| fnv(&[k.as_bytes()]));
         let content = [base, other].map(|items| items.iter().map(content).collect::<Vec<_>>());
-        let label = [base, other].map(|items| items.iter().map(label).collect::<Vec<_>>());
+        let mut label = [base, other].map(|items| items.iter().map(label).collect::<Vec<_>>());
+        let once =
+            |keys: &[Vec<Option<u64>>; 2]| once_on_each_side(keyed(&keys[0], |_| true), keyed(&keys[1], |_| true));
         let mut known = [vec![None; base.len()], vec![None; other.len()]];
-        for keys in [&content, &label] {
-            let [a, b] = [0, 1].map(|side| keyed(&keys[side], |_| true));
-            for (i, j) in once_on_each_side(a, b) {
-                (known[0][i], known[1][j]) = (Some(j), Some(i));
+        for (i, j) in once(&content) {
+            (known[0][i], known[1][j]) = (Some(j), Some(i));
+        }
+        let mut named = once(&label);
+        named.retain(|&(i, _)| known[0][i].is_none());
+        let alike = relabelled(base, other, &label, &named, &known);
+        for (label, alike) in label.iter_mut().zip(&alike) {
+            for (label, _) in label.iter_mut().zip(alike).filter(|(_, alike)| alike.is_some()) {
+                *label = None;
             }
         }
-        Self { content, label, known }
+        for (i, j) in named {
+            if label[0][i].is_some() && label[1][j].is_some() {
+                (known[0][i], known[1][j]) = (Some(j), Some(i));
+            } else {
+                (label[0][i], label[1][j]) = (None, None);
+            }
+        }
+        let [relabelled, _] = alike;
+        Self { content, label, known, relabelled }
     }
 
     /// An item with a known counterpart pairs with that one or with none: in
@@ -232,6 +259,62 @@ impl Keys {
     fn within(&self, side: usize, items: Range<usize>, there: &Range<usize>) -> Vec<usize> {
         items.filter(|&i| self.known[side][i].is_none_or(|j| there.contains(&j))).collect()
     }
+}
+
+/// For each item whose label was put on another, or that got the label of
+/// another, the item that is like it in the rest: a row whose remark, or whose
+/// category, went to another row. `named` are the pairs with one label, found
+/// once on each side, and other content, and `known` the counterparts by
+/// content.
+///
+/// Two items are alike when at least half their tokens are the same, a share
+/// no smaller than with the namesake of either, and they are each other's
+/// first choice by the tokens found once in each whole input. Tokens found once
+/// among the items without an equal one will do where one of the two has no
+/// name of its own: it has no label, or one that others share.
+fn relabelled(
+    base: &[Item],
+    other: &[Item],
+    label: &[Vec<Option<u64>>; 2],
+    named: &[(usize, usize)],
+    known: &[Vec<Option<usize>>; 2],
+) -> [Vec<Option<usize>>; 2] {
+    let mut namesake = [vec![None; base.len()], vec![None; other.len()]];
+    let mut found = namesake.clone();
+    if named.is_empty() {
+        return found;
+    }
+    for &(i, j) in named {
+        (namesake[0][i], namesake[1][j]) = (Some(j), Some(i));
+    }
+    let alike = |i: usize, j: usize| {
+        let share = jaccard(&base[i], &other[j]);
+        let namesakes = [namesake[0][i].map(|j| (i, j)), namesake[1][j].map(|i| (i, j))];
+        // Under two labels one token is not enough: a line number, say, which
+        // goes to the next name when a line is inserted.
+        let labels = usize::from(base[i].key.is_some() && other[j].key.is_some());
+        share >= MIN_SIMILARITY
+            && common(&base[i].tokens, &other[j].tokens) > labels
+            && namesakes != [None, None]
+            && namesakes.into_iter().flatten().all(|(i, j)| share >= jaccard(&base[i], &other[j]))
+    };
+    let counts = [0, 1].map(|side| {
+        let mut counts: HashMap<u64, usize> = HashMap::new();
+        keyed(&label[side], |_| true).for_each(|(k, _)| *counts.entry(k).or_default() += 1);
+        counts
+    });
+    let is_name = |side: usize, i: usize| label[side][i].is_some_and(|k| counts[side][&k] == 1);
+    let by_name = |i: usize, j: usize| namesake[0][i] == Some(j);
+    let unmatched = |side: usize| (0..known[side].len()).filter(move |&i| known[side][i].is_none());
+    let certain = first_choices(base, other, 0..base.len(), 0..other.len(), by_name);
+    let mut likely = first_choices(base, other, unmatched(0), unmatched(1), by_name);
+    likely.retain(|&(i, j)| !(is_name(0, i) && is_name(1, j)));
+    for (i, j) in certain.into_iter().chain(likely) {
+        if found[0][i].is_none() && found[1][j].is_none() && alike(i, j) {
+            (found[0][i], found[1][j]) = (Some(j), Some(i));
+        }
+    }
+    found
 }
 
 /// The items at which `keep` holds that have a key, by key.
@@ -311,7 +394,10 @@ fn anchors(base: &[Item], other: &[Item], keys: &Keys, fell_back: &mut bool) -> 
             };
             found = runs((a, b), &mut spend);
             if found.is_empty() && spend(size(&base[alo..ahi]) + size(&other[blo..bhi])) {
-                found = in_order(&first_choices(base, other, keys.unknown(0, alo..ahi), keys.unknown(1, blo..bhi)));
+                let (left, right) = (keys.unknown(0, alo..ahi), keys.unknown(1, blo..bhi));
+                let mut chosen = first_choices(base, other, left, right, |_, _| false);
+                chosen.retain(|&(i, j)| similarity(&base[i], &other[j]) >= MIN_SIMILARITY);
+                found = in_order(&chosen);
             }
             if found.is_empty() {
                 found = runs((la, lb), &mut spend);
@@ -450,14 +536,15 @@ fn in_order(pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
 /// Items that are each other's first choice, among the items of each side at
 /// `left` and `right`, both in order: a token that occurs once on each side is
 /// one vote for the two items holding it, and two items are chosen when each
-/// has more votes for the other than for any third item and they are similar
-/// enough to pair at all. This finds the counterparts of edited items without
+/// has more votes for the other than for any third item, but for the pairs that
+/// `out` leaves out. This finds the counterparts of edited items without
 /// comparing every item with every other.
 fn first_choices(
     base: &[Item],
     other: &[Item],
     left: impl Iterator<Item = usize>,
     right: impl Iterator<Item = usize>,
+    out: impl Fn(usize, usize) -> bool,
 ) -> Vec<(usize, usize)> {
     let votes = once_on_each_side(
         left.flat_map(|i| base[i].tokens.iter().map(move |&k| (k, i))),
@@ -471,6 +558,7 @@ fn first_choices(
             _ => tally.push((i, j, 1)),
         }
     }
+    tally.retain(|&(i, j, _)| !out(i, j));
     // Each item's most votes for one partner, and how many partners have that many.
     let lead = |lead: &mut (usize, usize), votes: usize| match votes.cmp(&lead.0) {
         std::cmp::Ordering::Greater => *lead = (votes, 1),
@@ -486,7 +574,6 @@ fn first_choices(
     tally
         .iter()
         .filter(|&&(i, j, votes)| lead_base[&i] == (votes, 1) && lead_other[&j] == (votes, 1))
-        .filter(|&&(i, j, _)| similarity(&base[i], &other[j]) >= MIN_SIMILARITY)
         .map(|&(i, j, _)| (i, j))
         .collect()
 }
@@ -676,7 +763,15 @@ impl Gap<'_> {
             items.iter().map(|it| it.key.as_deref().map(bigrams).unwrap_or_default()).collect()
         };
         let (ga, gb) = (grams(&a), grams(&b));
-        let sim = |i: usize, j: usize| if may_pair(i, j) { similarity_with(a[i], &ga[i], b[j], &gb[j]) } else { 0.0 };
+        let sim = |i: usize, j: usize| {
+            if !may_pair(i, j) {
+                return 0.0;
+            }
+            // A pair whose label went elsewhere counts as one, but for less
+            // than one by label: names that swap their figures stay in place.
+            let least = if keys.relabelled[left[i]] == Some(right[j]) { MIN_SIMILARITY } else { 0.0 };
+            similarity_with(a[i], &ga[i], b[j], &gb[j]).max(least)
+        };
         for i in 1..=n {
             for j in first(i).max(1)..=last(i) {
                 let s = sim(i - 1, j - 1);
@@ -758,9 +853,9 @@ fn find_moves(base: &[Item], other: &[Item], keys: &Keys, pairs: &[(usize, usize
     left.take(keys.known[0].iter().enumerate().filter_map(|(i, j)| Some((i, (*j)?))).collect());
     let [a, b] = &keys.content;
     left.take(once_on_each_side(keyed(a, |i| left.base[i]), keyed(b, |j| left.other[j])));
-    let still = |side: &[bool]| -> Vec<usize> { (0..side.len()).filter(|&i| side[i]).collect() };
-    let mut chosen = first_choices(base, other, still(&left.base).into_iter(), still(&left.other).into_iter());
-    chosen.retain(|&(i, j)| jaccard(&base[i], &other[j]) >= MIN_SIMILARITY);
+    let still = |side: &[bool]| (0..side.len()).filter(|&i| side[i]).collect::<Vec<_>>().into_iter();
+    let mut chosen = first_choices(base, other, still(&left.base), still(&left.other), |_, _| false);
+    chosen.retain(|&(i, j)| jaccard(&base[i], &other[j]).min(similarity(&base[i], &other[j])) >= MIN_SIMILARITY);
     left.take(chosen);
     // Each way from a moved item, as far as nothing is paired: each unpaired
     // item is passed once from above and once from below at most.
@@ -783,7 +878,9 @@ fn find_moves(base: &[Item], other: &[Item], keys: &Keys, pairs: &[(usize, usize
 
 #[cfg(test)]
 mod tests {
-    use super::{Alignment, Item, MAX_GAP_TOKEN_WORK, Options, align, full_search, longest_increasing, similarity};
+    use super::{
+        Alignment, Item, MAX_GAP_TOKEN_WORK, Options, align, fnv, full_search, longest_increasing, similarity,
+    };
 
     fn item(key: Option<&str>, tokens: &[u64]) -> Item {
         let mut tokens = tokens.to_vec();
@@ -1093,6 +1190,74 @@ mod tests {
         assert!(align(&a, &b, ROWS).moves.is_empty());
     }
 
+    /// A line as a workbook has it: its name is a token too, and the same
+    /// figure in two columns is two tokens.
+    fn line(name: &str, figures: &[u64]) -> Item {
+        let name = Some(name).filter(|name| !name.is_empty());
+        let label = name.map(|name| fnv(&[name.as_bytes()]));
+        let figures = figures.iter().zip(1..).map(|(figure, column)| 1_000 * column + figure);
+        item(name, &label.into_iter().chain(figures).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_remark_or_a_category_put_on_another_row_moves_neither() {
+        let both_stay = |base: [&str; 6], other: [&str; 6], figures: &dyn Fn(u64) -> Vec<u64>| {
+            let [a, b] = [base, other]
+                .map(|names| (0..).zip(names).map(|(n, name)| line(name, &figures(n))).collect::<Vec<_>>());
+            let al = align(&a, &b, ROWS);
+            assert_eq!((al.pairs, al.moves), ((0..6).map(|i| (i, i)).collect(), vec![]), "{base:?} as {other:?}");
+        };
+        let remark = ["", "check", "", "", "", ""];
+        let (apart, beside) = (["", "", "", "", "check", ""], ["", "", "check", "", "", ""]);
+        let category = ["meals", "supplies", "rent", "meals", "supplies", "meals"];
+        let on_another = ["meals", "supplies", "meals", "meals", "rent", "meals"];
+        let on_the_next = ["meals", "supplies", "meals", "rent", "supplies", "meals"];
+        let numbered = |n| vec![n, 100 + n];
+        both_stay(remark, apart, &numbered);
+        both_stay(remark, beside, &numbered);
+        both_stay(remark, apart, &|n| vec![n]);
+        both_stay(category, on_another, &numbered);
+        both_stay(category, on_the_next, &numbered);
+        // Two names that swap places, with nothing else changed.
+        both_stay(["a", "b", "c", "d", "e", "f"], ["a", "e", "c", "d", "b", "f"], &numbered);
+        // Each date and each amount is on two lines at least.
+        let repeated = |n| vec![n / 2, n % 2];
+        both_stay(remark, apart, &repeated);
+        both_stay(category, on_another, &repeated);
+    }
+
+    #[test]
+    fn a_name_stays_with_its_line_when_the_figures_change() {
+        let aligned = |a: &[Item], b: &[Item], options: Options| {
+            let al = align(a, b, options);
+            (al.pairs, al.moves)
+        };
+        // Two names swap their figures, and a line is inserted between them.
+        let a = [line("cash", &[1, 2]), line("loans", &[3, 4]), line("land", &[5, 6]), line("total", &[7, 8])];
+        let mut b = a.clone();
+        (b[0], b[2]) = (line("cash", &[5, 6]), line("land", &[1, 2]));
+        assert_eq!(aligned(&a, &b, ROWS), (vec![(0, 0), (1, 1), (2, 2), (3, 3)], vec![]));
+        let mut inserted = b.to_vec();
+        inserted.insert(1, line("stock", &[9, 9]));
+        assert_eq!(aligned(&a, &inserted, ROWS), (vec![(0, 0), (1, 2), (2, 3), (3, 4)], vec![]));
+        // The columns of three periods, a year later.
+        let period = |name, year: u64| line(name, &(0..20).map(|row| 100 * year + row).collect::<Vec<_>>());
+        let periods = |year| [period("current", year), period("prior", year - 1), period("before", year - 2)];
+        let columns = Options { positional_equal_gaps: true };
+        assert_eq!(aligned(&periods(5), &periods(6), columns), (vec![(0, 0), (1, 1), (2, 2)], vec![]));
+        // A line of zeros moves with figures in it, and a new one takes its
+        // place: that has a name of its own, and zeros are on every line.
+        let mut a: Vec<Item> = ["a", "b", "c", "d", "e"].map(|name| line(name, &[0, 0, 0, 0])).to_vec();
+        let mut b = a.clone();
+        b[1] = line("new", &[0, 0, 0, 0]);
+        b.push(line("b", &[0, 5, 0, 5]));
+        assert_eq!(aligned(&a, &b, ROWS), (vec![(0, 0), (2, 2), (3, 3), (4, 4)], vec![(1, 5)]));
+        // One without a name takes the place, with less of what the line held.
+        a[1] = line("b", &[1, 2, 3, 4]);
+        (b[1], b[5]) = (line("", &[1, 2, 8, 4]), line("b", &[1, 2, 3, 9]));
+        assert_eq!(aligned(&a, &b, ROWS), (vec![(0, 0), (2, 2), (3, 3), (4, 4)], vec![(1, 5)]));
+    }
+
     #[test]
     fn an_item_without_a_name_of_its_own_moves_on_half_its_content() {
         // Every row says "krw", as a token too, and one moved from the top to
@@ -1202,7 +1367,7 @@ mod tests {
     mod properties {
         use proptest::prelude::*;
 
-        use super::super::{Item, MIN_SIMILARITY, Options, align, similarity};
+        use super::super::{Item, MIN_SIMILARITY, Options, align, jaccard, similarity};
 
         /// Items over a small alphabet, so labels and tokens repeat.
         fn items() -> impl Strategy<Value = Vec<Item>> {
@@ -1235,7 +1400,9 @@ mod tests {
             fn rows_pair_only_when_similar(a in items(), b in items()) {
                 let al = align(&a, &b, Options { positional_equal_gaps: false });
                 for &(i, j) in &al.pairs {
-                    prop_assert!(a[i] == b[j] || similarity(&a[i], &b[j]) >= MIN_SIMILARITY, "{:?} with {:?}", a[i], b[j]);
+                    // Their tokens alone, when one's label went elsewhere.
+                    let alike = similarity(&a[i], &b[j]).max(jaccard(&a[i], &b[j]));
+                    prop_assert!(a[i] == b[j] || alike >= MIN_SIMILARITY, "{:?} with {:?}", a[i], b[j]);
                 }
                 // What moved is as similar, or has a label of its own.
                 let once = |items: &[Item], key: &Option<String>| {
