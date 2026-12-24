@@ -137,9 +137,9 @@ when Excel only wrote them another way:
   formulas; compare the row with the table's range in `inspect` if that matters.
 - The formulas that use a renamed table are not listed. Those that use a
   renamed column (`Sales[Amount]`) are, though Excel adjusted them.
-- A rule that lost a reference because its row, column, or sheet was deleted
-  is listed with `rule`, and `expected` is what the other workbook has: the
-  rule no longer works, which the deletion doesn't say.
+- A rule or a table's column that lost a reference because its row, column, or
+  sheet was deleted is listed with `rule` or `columns`, and `expected` is what
+  the other workbook has: it no longer works, which the deletion doesn't say.
 - `priority` has the numbers as written. It's listed only for a rule that
   passed another one on the same cells.
 - The names that belong to a sheet only one workbook has are covered by that
@@ -153,8 +153,8 @@ when Excel only wrote them another way:
 - A formula whose text did not change but now reads a different cell, or a
   total that does not cover a row inserted among its lines, is listed with
   `expected`; explain it as "Excel would have adjusted this to …, but it
-  still reads …". The same goes for a validation, a conditional format, or a
-  defined name with the same text on both sides.
+  still reads …". The same goes for a validation, a conditional format, a
+  table's column, or a defined name with the same text on both sides.
 - A row inserted right below the last line of a total, or above its first, is
   not in the total: Excel does not extend the range for it. The total has not
   changed then and is not listed. When an inserted row lies beside a total,

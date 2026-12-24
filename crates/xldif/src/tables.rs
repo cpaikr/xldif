@@ -20,11 +20,12 @@ use dif_core::xml::{Event, Parser};
 
 use crate::Error;
 use crate::carry::Carry;
-use crate::cellref::{Range, cell_name};
+use crate::cellref::Range;
 use crate::common::{BASE, Common, Covers, OTHER};
 use crate::diff::{Axis, Change, Kind, Location, Place, Property, Status};
 use crate::diff_objects::{change, covers, object_ranges, one_sided};
-use crate::diff_rules::{overlapping, ranges_name, same_filled};
+use crate::diff_rules::{filled, overlapping, ranges_name};
+use crate::formula::{self, Token};
 use crate::limits::{Budget, MAX_NAME, MAX_SHOWN, apart, cut, short};
 use crate::model::{Sheet, Workbook};
 use crate::xstring::decode_xstring;
@@ -232,13 +233,6 @@ pub(crate) fn changes(
     for &(i, j) in pairs {
         let (was, now) = (&tables[BASE][i], &tables[OTHER][j]);
         let (on, on_now) = (&covers[BASE][i], &covers[OTHER][j]);
-        let mut properties = Vec::new();
-        let mut differs = |name, was: &str, now: &str| {
-            if was != now {
-                properties.push(Property::new(name, was, now));
-            }
-        };
-        differs("name", &was.name, &now.name);
         let same_cells = match (on, on_now) {
             // It may have taken in a row that somebody typed under it.
             (Covers::Cells(_), Covers::Cells(_)) => {
@@ -247,24 +241,39 @@ pub(crate) fn changes(
             (Covers::Nothing, Covers::Nothing) => was.range == now.range,
             _ => on == on_now,
         };
-        if !same_cells {
+        let range = (!same_cells).then(|| {
             // Where the cells it had are now.
             let should = if let Covers::Cells(cells) = on { common.written(cells) } else { None };
-            differs("range", &ranges_name(&should.unwrap_or_else(|| vec![was.range])), &now.range.name());
-        }
+            Property::new("range", ranges_name(&should.unwrap_or_else(|| vec![was.range])), now.range.name())
+        });
+        let columns = changed_columns(was, now, carry, common);
+        let said = columns.as_ref().map(|[columns, columns_now, _]| {
+            let (columns, columns_now) = apart(columns, columns_now, MAX_SHOWN);
+            Property::new("columns", columns, columns_now)
+        });
+        let differs = |name, was: &str, now: &str| (was != now).then(|| Property::new(name, was, now));
         let yes = |is: bool| if is { "yes" } else { "no" };
-        differs("headerRow", yes(was.header_row), yes(now.header_row));
-        let [columns, columns_now] = changed_columns(was, now, carry, common);
-        let (columns, columns_now) = apart(&columns, &columns_now, MAX_SHOWN);
-        differs("columns", &columns, &columns_now);
-        differs("totalsRow", yes(was.totals_row), yes(now.totals_row));
-        differs("style", &was.style, &now.style);
-        if !properties.is_empty() {
-            let id = format!("{id}:table:{}:{}", was.range.name(), now.range.name());
-            let mut c = change(id, Kind::Table, Status::Changed, Some(was.location()), Some(now.location()));
-            c.properties = properties;
-            out.push(c);
+        let properties: Vec<Property> = [
+            differs("name", &was.name, &now.name),
+            range,
+            differs("headerRow", yes(was.header_row), yes(now.header_row)),
+            said,
+            differs("totalsRow", yes(was.totals_row), yes(now.totals_row)),
+            differs("style", &was.style, &now.style),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if properties.is_empty() {
+            continue;
         }
+        let id = format!("{id}:table:{}:{}", was.range.name(), now.range.name());
+        let mut c = change(id, Kind::Table, Status::Changed, Some(was.location()), Some(now.location()));
+        c.properties = properties;
+        c.expected = columns
+            .filter(|[columns, _, should]| should != columns)
+            .map(|[columns, _, should]| apart(&columns, &should, MAX_SHOWN).1.into_owned());
+        out.push(c);
     }
     let [in_base, in_other]: [HashSet<usize>; 2] =
         [pairs.iter().map(|p| p.0).collect(), pairs.iter().map(|p| p.1).collect()];
@@ -277,11 +286,12 @@ pub(crate) fn changes(
 }
 
 /// What the columns that both tables have, and that say something else now, say
-/// on each side. A column that was inserted or deleted is a change of the sheet,
-/// and one that the table no longer covers a change of its range.
-fn changed_columns(was: &Table, now: &Table, carry: Carry<'_>, common: &Common) -> [String; 2] {
+/// on each side, and what those of the base should say. A column that was
+/// inserted or deleted is a change of the sheet, and one that the table no
+/// longer covers a change of its range.
+fn changed_columns(was: &Table, now: &Table, carry: Carry<'_>, common: &Common) -> Option<[String; 3]> {
     let there: HashMap<u32, &Column> = now.placed().collect();
-    let mut said = [Vec::new(), Vec::new()];
+    let mut said: [Vec<String>; 3] = Default::default();
     for (col, column) in was.placed() {
         let Some(col_now) = carry.this.to.cols.map(col) else { continue };
         let Some(&column_now) = there.get(&col_now) else { continue };
@@ -290,22 +300,19 @@ fn changed_columns(was: &Table, now: &Table, carry: Carry<'_>, common: &Common) 
             Range { first_row, first_col: col, last_row, last_col: col }
         };
         // Excel adjusts the formulas, so their texts say nothing by themselves.
-        let same = (&column.name, was.total(column)) == (&column_now.name, now.total(column_now))
-            && match (&column.formula, &column_now.formula) {
-                (Some(from), Some(to)) => {
-                    same_filled([from, to], [cells(was, col), cells(now, col_now)], carry, common)
-                }
-                (from, to) => from == to,
-            };
-        if !same {
-            let mut texts = [was.describe(column), now.describe(column_now)];
-            if texts[BASE] == texts[OTHER] {
-                // One formula reads other cells where it is written for another.
-                let written_for = [cells(was, col), cells(now, col_now)].map(|r| cell_name(r.first_row, r.first_col));
-                texts = [BASE, OTHER].map(|side| format!("{} in {}", texts[side], written_for[side]));
+        let (same, should) = match (&column.formula, &column_now.formula) {
+            (Some(from), Some(to)) => {
+                let (same, should) = filled([from, to], [cells(was, col), cells(now, col_now)], carry, common);
+                (same, Some(should).filter(|should| !formula::same(should, &formula::tokenize(from))))
             }
+            (from, to) => (from == to, None),
+        };
+        if !same || (&column.name, was.total(column)) != (&column_now.name, now.total(column_now)) {
+            let adjusted = |f: Vec<Token>| Column { formula: Some(carry.naming.written(&f)), ..column.clone() };
+            let should = should.map_or_else(|| was.describe(column), |f| was.describe(&adjusted(f)));
+            let texts = [was.describe(column), now.describe(column_now), should];
             said.iter_mut().zip(texts).for_each(|(said, text)| said.push(text));
         }
     }
-    said.map(|columns| columns.join("; "))
+    (!said[BASE].is_empty()).then(|| said.map(|columns| columns.join("; ")))
 }

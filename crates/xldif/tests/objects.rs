@@ -2032,13 +2032,16 @@ fn tabled(lines: &[&str], tables: &[String], formula: &str) -> xldif::model::Wor
     read_bytes(book.sheet("Sums", &sums).workbook_after(&names).build()).unwrap()
 }
 
-/// The changes of tables, as `status base→other` and what differs of each.
+/// The changes of tables, as `status base→other`, what differs of each, and
+/// what was expected.
 fn table_changes(base: &xldif::model::Workbook, other: &xldif::model::Workbook) -> Vec<String> {
     let c = compare("a", base, "b", other, CompareOptions::default());
     let text = |c: &Change| {
         let place = |l: &Option<Location>| l.as_ref().and_then(Location::range).unwrap_or("-".to_owned());
         let properties = c.properties.iter().map(|p| format!(" {}: {} → {}", p.name, p.base, p.other));
-        format!("{} {}→{}{}", c.status.as_str(), place(&c.base), place(&c.other), properties.collect::<String>())
+        let expected = c.expected.iter().map(|text| format!(" (expected {text})"));
+        let said: String = properties.chain(expected).collect();
+        format!("{} {}→{}{said}", c.status.as_str(), place(&c.base), place(&c.other))
     };
     of_kind(&c, Kind::Table).into_iter().map(text).collect()
 }
@@ -2124,15 +2127,52 @@ fn a_table_follows_the_rows_and_columns() {
     let lines = ["note", "Item", "cash", "stock", "land", "plant", "", "loans", "tax"];
     let other = tabled(&lines, &[table("A2:C5", &["Item", "Qty", "Amount|=B3*3"])], "");
     assert_eq!(table_changes(&base, &other), ["changed A1:C5→A2:C5 range: A2:C6 → A2:C5"]);
-    // The formula was not adjusted, so it reads the row above.
-    let other = tabled(&lines, &[table("A2:C6", &COLUMNS)], "");
-    assert_eq!(
-        table_changes(&base, &other),
-        ["changed A1:C5→A2:C6 columns: Amount = B2*3 in C2 → Amount = B2*3 in C3"]
-    );
+    // What the formula should be is said where that is not what it was: it was
+    // not adjusted, so it reads the row above, or something else changed too.
+    for (amount, said) in [
+        ("Amount|=B2*3", "Amount = B2*3"),
+        ("Amount|=B3*4", "Amount = B3*4"),
+        ("Total|=B3*3", "Total = B3*3"),
+        ("Amount", "Amount"),
+    ] {
+        let other = tabled(&lines, &[table("A2:C6", &["Item", "Qty", amount])], "");
+        let expected = if amount == "Amount" { "" } else { " (expected Amount = B3*3)" };
+        assert_eq!(
+            table_changes(&base, &other),
+            [format!("changed A1:C5→A2:C6 columns: Amount = B2*3 → {said}{expected}")]
+        );
+        assert_eq!(table_changes(&other, &base).len(), 1, "{amount}");
+    }
     // A table is listed on rows that are new or gone too: formulas may name it.
     let other = tabled(&["note"], &[], "");
     assert_eq!(table_changes(&base, &other), ["onlyBase A1:C5→-"]);
+}
+
+/// A column's formula that was left as it was reads another table's cells, and
+/// one that lost a reference to a deleted row was not edited.
+#[test]
+fn a_columns_formula_that_reads_something_else_is_listed() {
+    let table = |name: &str, formula: &str| {
+        table_part(name, "A1:C5", &["Item", "Qty", &format!("Amount|={formula}")], "", STRIPED)
+    };
+    let book = |lines: &[&str], name: &str, formula: &str| tabled(lines, &[table(name, formula)], "");
+    let base = book(&TABLE_LINES, "Sales", "Sales[[#This Row],[Qty]]*3");
+    let renamed = book(&TABLE_LINES, "Costs", "Costs[[#This Row],[Qty]]*3");
+    assert_eq!(table_changes(&base, &renamed), ["changed A1:C5→A1:C5 name: Sales → Costs"]);
+    let left = book(&TABLE_LINES, "Costs", "Sales[[#This Row],[Qty]]*3");
+    let said = "columns: Amount = Sales[[#This Row],[Qty]]*3 → Amount = Sales[[#This Row],[Qty]]*3";
+    let expected = "(expected Amount = Costs[[#This Row],[Qty]]*3)";
+    assert_eq!(table_changes(&base, &left), [format!("changed A1:C5→A1:C5 name: Sales → Costs {said} {expected}")]);
+    // A program other than Excel may write it otherwise, which says nothing.
+    let [base, other] = ["Amount|=b2*3", "Total|=b2*3"]
+        .map(|amount| tabled(&TABLE_LINES, &[table_part("Sales", "A1:C5", &["Item", "Qty", amount], "", STRIPED)], ""));
+    assert_eq!(table_changes(&base, &other), ["changed A1:C5→A1:C5 columns: Amount = b2*3 → Total = b2*3"]);
+    // The last line had the rate.
+    let base = book(&TABLE_LINES, "Sales", "B2*$B$8");
+    let lost = book(&TABLE_LINES[..7], "Sales", "B2*#REF!");
+    let said = "columns: Amount = B2*$B$8 → Amount = B2*#REF! (expected Amount = B2*#REF!)";
+    assert_eq!(table_changes(&base, &lost), [format!("changed A1:C5→A1:C5 {said}")]);
+    assert_eq!(table_changes(&lost, &base), ["changed A1:C5→A1:C5 columns: Amount = B2*#REF! → Amount = B2*$B$8"]);
 }
 
 #[test]

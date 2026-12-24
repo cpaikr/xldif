@@ -396,6 +396,8 @@ pub struct Change {
     /// from the base text. The other side's formula differs from this, or
     /// says the same when all that happened to it is that what it read was
     /// deleted (`#REF!`), or that it fills other cells (`arrayRange`).
+    /// Likewise what a rule, a table's changed columns, or a defined name
+    /// should say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected: Option<String>,
     /// For a format, layout, or object change: what differs. For a formula

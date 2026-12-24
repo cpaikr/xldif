@@ -301,15 +301,22 @@ impl Reader<'_> {
     }
 }
 
-/// Whether a formula of the base says the same in the other workbook, where each
-/// is written for the first of the cells it is filled into.
-pub fn same_filled([base, other]: [&str; 2], [on, on_now]: [Range; 2], carry: Carry<'_>, common: &Common) -> bool {
+/// Whether a formula of the base says the same in the other workbook, and what
+/// it should be there. Each is written for the first of the cells it is filled
+/// into.
+pub fn filled(
+    [base, other]: [&str; 2],
+    [on, on_now]: [Range; 2],
+    carry: Carry<'_>,
+    common: &Common,
+) -> (bool, Vec<Token>) {
     let now = read_other(other, written_for(&[on_now]));
     let references: HashSet<String> = now.iter().filter(|t| matches!(t, Token::Ref(_))).map(form).collect();
     let [rows, cols] = common.few(&[on]);
     let reader = Reader { carry, at: written_for(&[on]), rows, cols };
-    formula::same(&reader.read(base, &|form| references.contains(form)), &now)
-        && !formula::loses(&formula::tokenize(base), &now)
+    let should = reader.read(base, &|form| references.contains(form));
+    let same = formula::same(&should, &now) && !formula::loses(&formula::tokenize(base), &now);
+    (same, read_at(&should, HERE, written_for(&[on_now])))
 }
 
 /// How a reference reads wherever it is, given as for the cell [`HERE`].
