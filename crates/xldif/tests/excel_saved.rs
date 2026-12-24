@@ -55,11 +55,11 @@ fn values_and_escapes_read_as_excel_shows_them() {
 fn shared_array_and_dynamic_array_formulas_are_read() {
     let wb = book("excel-saved.xlsx");
     let s = ledger(&wb);
-    let formula = |cell: &str| {
+    let read = |cell: &str| {
         let (row, col) = xldif::cellref::parse_cell(cell).unwrap();
-        let (_, c) = s.cells().find(|(r, c)| *r == row && c.col == col).unwrap();
-        c.formula.clone().map(|f| (f.kind, f.text, f.range))
+        s.cells().find(|(r, c)| *r == row && c.col == col).unwrap().1.formula.clone()
     };
+    let formula = |cell: &str| read(cell).map(|f| (f.kind, f.text, f.range));
     // Filling a formula down three rows: Excel writes the first as its own
     // formula and shares the rest from the second.
     assert_eq!(formula("F2"), Some((FormulaKind::Normal, "C2*D2".into(), None)));
@@ -69,6 +69,7 @@ fn shared_array_and_dynamic_array_formulas_are_read() {
     // A dynamic array is an array formula over its spill range, marked with
     // cell metadata (`cm`); the function carries its future-function prefix.
     assert_eq!(formula("H2"), Some((FormulaKind::Array, "_xlfn._xlws.SORT(C2:C4)".into(), Some("H2:H4".into()))));
+    assert_eq!(["G2", "H2"].map(|cell| read(cell).unwrap().spills), [false, true]);
     assert_eq!((value(s, "H2"), value(s, "H4")), (Value::Number(-310.25), Value::Number(98000.0)));
     assert_eq!(formula("H3"), None);
 }

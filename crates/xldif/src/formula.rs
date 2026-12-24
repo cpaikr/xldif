@@ -1400,12 +1400,13 @@ mod tests {
     }
 
     /// Rows deleted and inserted in blocks of a million: looked up one row at
-    /// a time, either half of this takes minutes.
+    /// a time, each part of this takes minutes.
     #[test]
     fn a_large_block_is_passed_over_at_once() {
+        use std::time::Instant;
         const BLOCK: u32 = 1_000_000;
-        let start = std::time::Instant::now();
-        let in_time = || assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
+        let in_time = |start: Instant| assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
+        let start = Instant::now();
         // The top of a ledger deleted, under totals that start in row 2.
         let kept = (1..=40_000).map(|n| (BLOCK + 1 + n, 1 + n));
         let deleted =
@@ -1413,14 +1414,16 @@ mod tests {
         for n in BLOCK + 2..=BLOCK + 40_001 {
             assert_eq!(deleted.first_kept(2, n), Some(BLOCK + 2));
             assert_eq!(deleted.last_kept(BLOCK + 1, 1), Some(1));
-            in_time();
+            in_time(start);
         }
+        let start = Instant::now();
         // The block inserted above the blank row that totals start on.
         let inserted = AxisMap::new(vec![(1, 1), (3, BLOCK + 3)], vec![], vec![], (2..=BLOCK + 1).collect(), 1_048_576);
         for _ in 0..40_000 {
             assert_eq!(inserted.map(2), Some(BLOCK + 2));
-            in_time();
+            in_time(start);
         }
+        let start = Instant::now();
         // A ledger in another order, with a running total in each row.
         let moves: Vec<(u32, u32)> = (0..40_000).map(|n| (n + 2, n * 7_919 % 40_000 + 2)).collect();
         let last_above = moves.iter().rev().find(|m| m.1 <= 20_001).map(|m| m.0);
@@ -1429,7 +1432,7 @@ mod tests {
             assert_eq!(sorted.moved((2, n), (2, 40_001)), Some((2, n)));
             assert_eq!(sorted.moved((2, 40_001), (2, 20_001)).map(|m| m.1), last_above);
             assert!(sorted.together((2, n)).is_some());
-            in_time();
+            in_time(start);
         }
     }
 

@@ -659,10 +659,9 @@ fn parse_sheet(
                     let kind = e.attr("t").unwrap_or("n").to_owned();
                     let mut raw = parse_cell_children(&mut p, budget)?;
                     // Excel gives the cell of a dynamic array formula an entry
-                    // of `metadata.xml`, by its number from 1 (observed in
-                    // formulas that fill one cell; that others have it too is
-                    // from [MS-XLSX] 2.6.208). Nothing else of an array formula
-                    // has one, so the entry itself is not read.
+                    // of `metadata.xml`, by its number from 1, and none to one
+                    // that was entered as an array (both observed). So the entry
+                    // itself is not read.
                     if let Some(f) = &mut raw.formula {
                         f.spills = f.kind == FormulaKind::Array && e.attr("cm").is_some_and(|entry| entry != "0");
                     }
