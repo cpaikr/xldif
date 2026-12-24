@@ -116,9 +116,9 @@ fn cell_of(sheet: &str, row: u32, col: u32) -> String {
 /// naming them would make the warning routine, and what a filter does is
 /// compared anyway (its range is a defined name, the rows it hides are row
 /// layout).
-fn unread_element(name: &str, extension: bool) -> Option<&'static str> {
-    match name {
-        "sheetProtection" => Some("sheet protection"),
+fn unread_element(e: &Element, extension: bool) -> Option<&'static str> {
+    match e.name.as_str() {
+        "sheetProtection" => truthy(e.attr("sheet")).then_some("sheet protection"),
         "sparklineGroups" => Some("sparklines"),
         "slicerList" => Some("slicers"),
         "timelineRefs" => Some("timelines"),
@@ -493,8 +493,9 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
                 // Nothing else in workbook.xml matters yet; skip whole subtrees
                 // so their children (extLst, fileVersion…) cost nothing.
                 "sheets" | "definedNames" | "externalReferences" => {}
+                // openpyxl writes one that locks nothing into every workbook.
                 "workbookProtection" => {
-                    wb.protected = true;
+                    wb.protected = ["lockStructure", "lockWindows", "lockRevision"].iter().any(|l| truthy(e.attr(l)));
                     p.skip_element()?;
                 }
                 _ => p.skip_element()?,
@@ -772,7 +773,7 @@ fn parse_sheet(
                     conditional_formats.read(&e, &mut p, extension, context.styles, budget)?;
                 }
                 other => {
-                    if let Some(what) = unread_element(other, extension) {
+                    if let Some(what) = unread_element(&e, extension) {
                         notes.kind(NOT_COMPARED, what);
                     }
                     if let Some(what) = related_element(other)

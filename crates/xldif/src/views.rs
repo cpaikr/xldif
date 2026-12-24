@@ -105,27 +105,28 @@ pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
     (inspection, warnings)
 }
 
-/// Warnings that a workbook's stored values may not be current.
+/// Warnings that a workbook's stored values may not be current. How its
+/// formulas are calculated says nothing of a workbook without one.
 pub fn stale_value_warnings(book: &Workbook) -> Vec<Warning> {
+    let (mut formulas, mut missing) = (0, 0);
+    for (_, cell) in book.sheets.iter().flat_map(Sheet::cells).filter(|(_, c)| c.formula.is_some()) {
+        formulas += 1;
+        missing += usize::from(cell.value == Value::Empty);
+    }
+    let set = |setting: bool| setting && formulas > 0;
     let mut out = Vec::new();
-    if book.calculation.mode == crate::model::CalcMode::Manual {
+    if set(book.calculation.mode == crate::model::CalcMode::Manual) {
         out.push(Warning {
             code: "manual_calculation",
             message: "the workbook is set to manual calculation, so cached values may be stale".to_owned(),
         });
     }
-    if book.calculation.full_calc_on_load {
+    if set(book.calculation.full_calc_on_load) {
         out.push(Warning {
             code: "full_calc_on_load",
             message: "the workbook asks Excel to recalculate on open, so cached values may be placeholders".to_owned(),
         });
     }
-    let missing = book
-        .sheets
-        .iter()
-        .flat_map(Sheet::cells)
-        .filter(|(_, c)| c.formula.is_some() && c.value == Value::Empty)
-        .count();
     if missing > 0 {
         out.push(Warning {
             code: "formula_without_value",

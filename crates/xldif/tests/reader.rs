@@ -255,6 +255,36 @@ fn content_the_model_does_not_hold_is_named_in_one_warning() {
     assert_eq!(book.external_links, [""]);
 }
 
+/// openpyxl writes a protection that locks nothing into every workbook, and
+/// other programs ask for a calculation where there is none.
+#[test]
+fn a_setting_that_does_nothing_is_not_warned_of() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let codes = |formula: &str, book_lock: &str, sheet_lock: &str| {
+        let sheet = format!(
+            r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1">{formula}<v>1</v></c></row></sheetData><sheetProtection {sheet_lock}/></worksheet>"#
+        );
+        let book = RawBook::new()
+            .workbook_before(&format!("<workbookProtection {book_lock}/>"))
+            .sheet_part("S", &sheet)
+            .workbook_after(r#"<calcPr calcMode="manual" fullCalcOnLoad="1"/>"#);
+        let book = read_bytes(book.build()).unwrap();
+        let (_, warnings) = xldif::views::inspect("book.xlsx", &book);
+        (warnings.iter().map(|w| w.code).collect::<Vec<_>>(), not_compared(&book).join(""))
+    };
+    let nothing = (vec![], String::new());
+    for (book_lock, sheet_lock) in
+        [("", ""), (r#"lockStructure="0" workbookPassword="CC1A""#, r#"sheet="0" objects="1""#)]
+    {
+        assert_eq!(codes("", book_lock, sheet_lock), nothing);
+    }
+    for lock in ["lockStructure", "lockWindows", "lockRevision"] {
+        assert_eq!(codes("", &format!(r#"{lock}="true""#), "").1, "workbook protection (1)");
+    }
+    assert_eq!(codes("", "", r#"sheet="1""#).1, "sheet protection (1)");
+    assert_eq!(codes("<f>B1</f>", "", ""), (vec!["manual_calculation", "full_calc_on_load"], String::new()));
+}
+
 #[test]
 fn external_links_are_read_in_the_order_formulas_number_them() {
     // The link parts are numbered in the order they were added; the
