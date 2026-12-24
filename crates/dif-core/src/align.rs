@@ -44,9 +44,9 @@
 //! remark, or a category, that was put on another item. It says nothing when
 //! an item that is not its namesake is as much like one of the two: each
 //! other's first choice by the tokens found once on each side, and alike in at
-//! least half of them. Those two pair where they are in order, as the weakest
-//! pair there can be, so that names whose figures changed places stay where
-//! they are.
+//! least half of them, or in one place, between two items that are known to have
+//! stayed. Those two pair where they are in order, as the weakest pair there can
+//! be, so that names whose figures changed places stay where they are.
 //!
 //! A label shared by several items never pairs two of them ahead of their
 //! content: rows under one label (a currency or entity column) are told
@@ -271,7 +271,9 @@ impl Keys {
 /// no smaller than with the namesake of either, and they are each other's
 /// first choice by the tokens found once in each whole input. Tokens found once
 /// among the items without an equal one will do where one of the two has no
-/// name of its own: it has no label, or one that others share.
+/// name of its own: it has no label, or one that others share. Where the items
+/// before and after such two are known to be each other's, the two are in one
+/// place, and any token in common will do.
 fn relabelled(
     base: &[Item],
     other: &[Item],
@@ -287,13 +289,13 @@ fn relabelled(
     for &(i, j) in named {
         (namesake[0][i], namesake[1][j]) = (Some(j), Some(i));
     }
-    let alike = |i: usize, j: usize| {
+    let alike = |i: usize, j: usize, least: f64| {
         let share = jaccard(&base[i], &other[j]);
         let namesakes = [namesake[0][i].map(|j| (i, j)), namesake[1][j].map(|i| (i, j))];
         // Under two labels one token is not enough: a line number, say, which
         // goes to the next name when a line is inserted.
         let labels = usize::from(base[i].key.is_some() && other[j].key.is_some());
-        share >= MIN_SIMILARITY
+        share >= least
             && common(&base[i].tokens, &other[j].tokens) > labels
             && namesakes != [None, None]
             && namesakes.into_iter().flatten().all(|(i, j)| share >= jaccard(&base[i], &other[j]))
@@ -307,10 +309,21 @@ fn relabelled(
     let by_name = |i: usize, j: usize| namesake[0][i] == Some(j);
     let unmatched = |side: usize| (0..known[side].len()).filter(move |&i| known[side][i].is_none());
     let certain = first_choices(base, other, 0..base.len(), 0..other.len(), by_name);
-    let mut likely = first_choices(base, other, unmatched(0), unmatched(1), by_name);
-    likely.retain(|&(i, j)| !(is_name(0, i) && is_name(1, j)));
-    for (i, j) in certain.into_iter().chain(likely) {
-        if found[0][i].is_none() && found[1][j].is_none() && alike(i, j) {
+    let likely = first_choices(base, other, unmatched(0), unmatched(1), by_name);
+    // The item that stands where this one stood: between the same two.
+    let in_place = |side: usize, at: usize| {
+        let beside = |at: Option<usize>| known[side].get(at?).copied().flatten();
+        let (before, after) = (beside(at.checked_sub(1))?, beside(Some(at + 1))?);
+        (after == before + 2 && known[1 - side][before + 1].is_none()).then_some(before + 1)
+    };
+    let placed = named.iter().flat_map(|&(i, j)| {
+        [in_place(0, i).map(|there| (i, there)), in_place(1, j).map(|there| (there, j))].into_iter().flatten()
+    });
+    let placed = placed.filter(|&(i, j)| !by_name(i, j)).map(|pair| (pair, 0.0));
+    let nameless = likely.into_iter().map(|pair| (pair, MIN_SIMILARITY)).chain(placed);
+    let nameless = nameless.filter(|&((i, j), _)| !(is_name(0, i) && is_name(1, j)));
+    for ((i, j), least) in certain.into_iter().map(|pair| (pair, MIN_SIMILARITY)).chain(nameless) {
+        if found[0][i].is_none() && found[1][j].is_none() && alike(i, j, least) {
             (found[0][i], found[1][j]) = (Some(j), Some(i));
         }
     }
@@ -1230,6 +1243,31 @@ mod tests {
         let repeated = |n| vec![n / 2, n % 2];
         both_stay(remark, apart, &repeated);
         both_stay(category, on_another, &repeated);
+    }
+
+    #[test]
+    fn a_line_between_two_that_stayed_loses_its_remark_with_other_figures() {
+        // A day and an amount, and a remark put on the fifth line.
+        let ledger = |edits: &[(usize, &str, [u64; 2])]| {
+            let mut lines: Vec<Item> = (0..7).map(|n| line("", &[n, 100 + n])).collect();
+            for &(at, name, figures) in edits {
+                lines[at] = line(name, &figures);
+            }
+            lines
+        };
+        let base = ledger(&[(1, "check", [1, 101])]);
+        let aligned = |b: &[Item]| {
+            let (al, back) = (align(&base, b, ROWS), align(b, &base, ROWS));
+            assert_eq!(al.pairs, back.pairs.iter().map(|&(j, i)| (i, j)).collect::<Vec<_>>());
+            (al.pairs, al.moves)
+        };
+        let stay = ((0..7).map(|i| (i, i)).collect::<Vec<_>>(), vec![]);
+        // The amount of the first line changed too, of the other one, or both.
+        assert_eq!(aligned(&ledger(&[(1, "", [1, 900]), (5, "check", [5, 105])])), stay);
+        assert_eq!(aligned(&ledger(&[(5, "check", [5, 900])])), stay);
+        assert_eq!(aligned(&ledger(&[(1, "", [1, 900]), (5, "check", [5, 901])])), stay);
+        // The line itself went, and another one of its day stands in its place.
+        assert_eq!(aligned(&ledger(&[(1, "", [1, 900]), (5, "check", [1, 101])])).1, [(1, 5)]);
     }
 
     #[test]

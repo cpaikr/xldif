@@ -35,7 +35,8 @@ Numbers are never reused; a missing one has landed.
 
 56. **A remark put on another line reads as a moved line** when more than half
     of either line changed too, or no figure on it occurs once among the lines
-    that changed. The lines around it could tell.
+    that changed, and a line beside it changed as well. Where the two beside it
+    stayed as they were, they tell that it did.
 
 57. **A rule split beside an earlier piece of it** reads as cut, with another
     one added. Where one rule is on `B2` and `C3:C9` and another one, on
