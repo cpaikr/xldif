@@ -9,6 +9,8 @@
 //!
 //! This module decides; it neither lists folders nor deletes files.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use crate::diff::{self, CompareOptions, Summary};
@@ -63,6 +65,9 @@ pub enum SkipReason {
 /// listed as skipped.
 pub fn group<'a>(files: impl IntoIterator<Item = &'a str>) -> Grouping {
     let mut out = Grouping::default();
+    // Windows names are case-insensitive, so `dcf_…` and `DCF_…` are one
+    // series, named as its first file found spells it.
+    let mut known: HashMap<(String, String), usize> = HashMap::new();
     for file in files {
         let Some((stem, extension)) = workbook_stem(file) else { continue };
         if file.starts_with("~$") {
@@ -74,13 +79,12 @@ pub fn group<'a>(files: impl IntoIterator<Item = &'a str>) -> Grouping {
             continue;
         };
         let version = Version { file: file.to_owned(), stamp };
-        // Windows names are case-insensitive, so `dcf_…` and `DCF_…` are
-        // one series, named as its first file found spells it.
-        let key = name.to_lowercase();
-        match out.series.iter_mut().find(|s| s.name.to_lowercase() == key && s.extension == extension) {
-            Some(series) => series.versions.push(version),
-            None => out.series.push(Series { name, extension, versions: vec![version] }),
+        let next = out.series.len();
+        let series = *known.entry((name.to_lowercase(), extension.clone())).or_insert(next);
+        if series == next {
+            out.series.push(Series { name, extension, versions: Vec::new() });
         }
+        out.series[series].versions.push(version);
     }
     for series in &mut out.series {
         // The stamp orders versions; the full name breaks a tie between

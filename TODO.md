@@ -90,7 +90,6 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 
 ### Found by reading only
 
-- `series.rs::group` compares each file with every series.
 - If xldif is killed while Excel converts a workbook, the copy stays in
   `%TEMP%\xldif-<pid>-<n>`. A later run could remove folders whose process is
   gone; it needs Windows to test.
@@ -101,9 +100,6 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
   `formatCode`, is not read. A literal `오전/오후` in a code shows as those
   letters. A note's number typed as `(1)` and changed to `(2)` has a `delta`,
   since `(1)` is also how a negative amount is typed.
-- Clean-ups: `read_xf`'s `nested` is always true; a doc comment sits on the
-  wrong item at the end of `cells.rs`; `toggles` in `html.rs` has two versions
-  of its comment.
 
 ### Weak tests
 

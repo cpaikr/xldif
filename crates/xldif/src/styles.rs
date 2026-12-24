@@ -678,7 +678,8 @@ pub fn read_dxf(p: &mut Parser<'_>) -> Result<String, Error> {
     Ok(described.collect::<Vec<_>>().join(", "))
 }
 
-fn read_xf(e: &Element, p: &mut Parser<'_>, nested: bool) -> Result<Xf, Error> {
+/// Reads a cell format up to its end.
+fn read_xf(e: &Element, p: &mut Parser<'_>) -> Result<Xf, Error> {
     let mut xf = Xf {
         num_fmt: e.attr("numFmtId").and_then(|v| v.parse().ok()).unwrap_or(0),
         font: index(e, "fontId"),
@@ -689,9 +690,6 @@ fn read_xf(e: &Element, p: &mut Parser<'_>, nested: bool) -> Result<Xf, Error> {
         locked: true,
         ..Xf::default()
     };
-    if !nested {
-        return Ok(xf);
-    }
     let mut depth = 1;
     while depth > 0 {
         match p.next()? {
@@ -763,8 +761,7 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                 }
                 "xf" => {
                     budget.take()?;
-                    // Self-closing <xf/> ends at once; read_xf consumes children otherwise.
-                    let xf = read_xf(&e, &mut p, true)?;
+                    let xf = read_xf(&e, &mut p)?;
                     if section == "cellXfs" {
                         styles.xfs.push(xf);
                     }
