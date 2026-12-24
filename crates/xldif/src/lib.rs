@@ -21,6 +21,7 @@ pub mod rich;
 pub mod series;
 mod sheet_objects;
 pub mod styles;
+pub mod tables;
 pub mod views;
 mod xstring;
 

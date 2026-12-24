@@ -62,8 +62,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     forms for folding;
   - [links.rs](crates/xldif/src/links.rs): external workbook links paired
     by the file they name, so a formula's `[1]` is read in the other
-    workbook's numbering, and a renamed sheet under its new name, before it
-    is compared;
+    workbook's numbering, and a renamed sheet or table under its new name,
+    before it is compared;
   - [carry.rs](crates/xldif/src/carry.rs): what a base reference, in a
     formula, a rule, or a name, should be in the other workbook: as Excel
     would have adjusted it, or in another form that is no change where the
@@ -82,6 +82,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   - [sheet_objects.rs](crates/xldif/src/sheet_objects.rs): row and column
     records, merges, comments, validation, conditional formats, hyperlinks,
     sheet protection;
+  - [tables.rs](crates/xldif/src/tables.rs): Excel tables, read, paired
+    across a sheet pair, and compared;
   - [common.rs](crates/xldif/src/common.rs): the rows, columns, and cells
     both sheets of a pair have, numbered alike, so that what an object covers
     has one form however its ranges are written;
@@ -163,8 +165,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   with different contents, because which of them is read depends on the
   program. So is a workbook that lists no sheets, or two whose names are
   equal without regard to case: a formula would not say which one it reads.
-  Of two defined names of one scope, or two notes on one cell, the first is
-  read and a `duplicate_entry` warning counts the others, so a workbook never
+  Of two defined names of one scope, two notes on one cell, or two tables of
+  one name, the first is read and a `duplicate_entry` warning counts the others, so a workbook never
   differs from itself. A part or address that the file refers to but does not
   hold reads as absent, and so does the formula of a cell that shares it with
   a cell that is not there; `part_missing` and `formula_missing` count them.
@@ -205,15 +207,16 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   whichever file is the base, so the rows, columns, and values reported for
   `A B` are those for `B A` with the sides exchanged. Formula changes have
   a direction and are exempt.
-- **An object is what it says of the cells both workbooks have.** Merges and
-  rules compare by the numbers of the cells they cover
+- **An object is what it says of the cells both workbooks have.** Merges,
+  rules, and tables compare by the numbers of the cells they cover
   ([common.rs](crates/xldif/src/common.rs)), never by their ranges as
   written, and rules that say the same are one rule on all their cells unless
   their result depends on the other cells of their ranges, or another
   conditional format on the same cells stands between them. What is wholly on
-  rows or columns listed on its side is covered by those changes; comments are
-  listed all the same. An object on blank rows the other sheet lacks is
-  listed, since no row says so, also when they came with an inserted one.
+  rows or columns listed on its side is covered by those changes; comments and
+  tables, which formulas can name, are listed all the same. An object on blank
+  rows the other sheet lacks is listed, since no row says so, also when they
+  came with an inserted one.
   A blank row that was typed into is an inserted one to the alignment, one
   that was cleared a deleted one, and one that was typed over is both. But
   their objects were there before, so these rows have a number on both sides
@@ -229,6 +232,12 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   shares no cell with, but hides no change. Past 32 million pairs of ranges,
   whether two conditional formats share a cell is not known: rules are not
   joined then, and every one that moved in the order is listed.
+- **A table is its name, or else its cells.** Two tables of one name on a sheet
+  pair are one table. Of the names that only one of the workbooks has, those on
+  the same cells are one table renamed, and the base formulas that use it are
+  read under the new name. Which cells are the same is known only once the rows
+  are aligned, so until then every such name reads alike. A table that moved to
+  another sheet is one removed and one added.
 - **One rule, whichever list it is in.** Excel keeps what its 2007 version
   doesn't know of validations and conditional formats in the worksheet's
   extension list. The same readers take both lists, so a rule says the same in
@@ -244,7 +253,7 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   workbook with formulas: typed numbers are rounded too.
 - **Say what is not read.** Content the model has no place for (charts and
   other drawings, pictures in cells and linked data types, chart sheets,
-  tables, pivot tables, slicers, timelines, sparklines, scenarios, embedded
+  pivot tables, slicers, timelines, sparklines, scenarios, embedded
   objects, data connections and the data model, workbook protection and
   protected ranges, external links that name no workbook file, VBA, Python) is
   counted while reading and named in one `not_compared` warning per workbook,
@@ -308,7 +317,7 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   ([`fair_shares`](crates/xldif/src/diff/listing.rs)): equal shares, what a
   bucket does not need shared again, and the remainder one at a time in a
   fixed order of kinds (formula, externalLink, name, sheet, row, column,
-  value, computed value, comment, validation, conditionalFormat, merge,
+  value, computed value, table, comment, validation, conditionalFormat, merge,
   hyperlink, theme, format), then sheet order. Inside a bucket the first
   changes in document order are listed.
 - `cells` has two result shapes. With `--sheet`, `{sheet, range, cells,
@@ -380,7 +389,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   XML, rules in pieces, their order, what they leave unsaid, rules past the
   work limit, objects on inserted, deleted, blank, filled-in, and typed-over
   rows, and rules whose ranges or formulas read deleted, inserted, moved, or
-  typed-over rows and other sheets.
+  typed-over rows and other sheets; and tables, also renamed ones and the
+  formulas that name them.
 - [`crates/xldif/tests/compare.rs`](crates/xldif/tests/compare.rs) covers each
   alignment case: inserted, deleted, and moved rows, also with a figure
   changed; a remark, a category, or a heading put elsewhere; an inserted

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde::Serialize;
 
 use crate::rich::TextRun;
+use crate::tables::Table;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,6 +155,7 @@ pub struct Sheet {
     pub validations: Vec<RangeRule>,
     pub conditional_formats: Vec<RangeRule>,
     pub hyperlinks: Vec<RangeRule>,
+    pub tables: Vec<Table>,
     /// The pieces of each text cell that has some with a font of their own,
     /// by row and column.
     pub text_runs: HashMap<(u32, u32), Arc<[TextRun]>>,

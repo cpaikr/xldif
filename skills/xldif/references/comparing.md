@@ -92,6 +92,7 @@ two serial numbers: date cells are then compared by `date`, and their
 | `format` | with `--formats`: number format, font, fill, borders, alignment, protection, named style, or the font of part of a text (`text.runs`); `properties` lists each one; neighbouring cells with the same change fold into a range |
 | `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
 | `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, compared on the cells both workbooks have; a changed `comment` has `text`, `author`, or `resolved` (its thread was marked as resolved, or opened again) in `properties`; a changed `validation` or `conditionalFormat` has `rule` (what it says), `ranges` (other cells), or `priority` (which of two rules on a cell comes first) in `properties`, and `expected` where Excel would have adjusted its formulas |
+| `table` | an Excel table, with `name`, `range`, `headerRow`, `columns` (those whose name, column formula, or total function changed), `totalsRow`, or `style` (its name and what it marks; a table of which nothing else changed is listed with `--formats` only) in `properties` |
 | `sheet` | `visibility`, or `protection`: `none`, `on`, or `on, allowing sort, autoFilter`, with what the protected sheet still allows; added, removed, renamed, and moved sheets are sheet statuses |
 | `name`, `theme` | workbook-level, under `objects` |
 | `externalLink` | workbook-level, under `objects`: a file another workbook is linked to on one side only (`onlyBase`, `onlyOther`), or a link that names another file on each side (`changed`, with both targets) |
@@ -125,7 +126,13 @@ when Excel only wrote them another way:
   thresholds, lengths, border, and axis that versions after 2007 use.
 - A drop-down whose items hold commas shows them quoted, and each quote twice:
   `"""1,000"",2"` offers `1,000` and `2`.
-- A comment is always listed, on inserted and deleted rows too.
+- A comment or a table is always listed, on inserted and deleted rows too.
+- The `range` of a table counts only cells both workbooks have, like `ranges`:
+  a table that grew by the rows typed below it has the same range. A row typed
+  below a table that did not take it in is outside its totals and its column
+  formulas; compare the row with the table's range in `inspect` if that matters.
+- The formulas that use a renamed table are not listed. Those that use a
+  renamed column (`Sales[Amount]`) are, though Excel adjusted them.
 - A rule that lost a reference because its row, column, or sheet was deleted
   is listed with `rule`, and `expected` is what the other workbook has: the
   rule no longer works, which the deletion doesn't say.
@@ -217,7 +224,7 @@ when Excel only wrote them another way:
   have changed manual or iterative calculation: Excel uses the settings of the
   first workbook it opened for every other one, and saves them with it.
 - A `not_compared` warning names content xldif does not read in that
-  workbook (charts, tables, pivot tables, slicers, pictures in cells, data
+  workbook (charts, pivot tables, slicers, pictures in cells, data
   connections, workbook protection, links to something other than a
   workbook, macros, and more). "No changes" does not cover it; say what was
   left out.
@@ -231,8 +238,8 @@ when Excel only wrote them another way:
   means that only its first 2,083 characters are shown (fewer of a file's name
   in a formula). The whole text was compared; `(the two differ further on)`
   says that the difference is in the part left out.
-- A `duplicate_entry` warning means the file holds two defined names or two
-  notes where Excel allows one, and only the first was compared. A program
+- A `duplicate_entry` warning means the file holds two defined names, two
+  notes, or two tables of one name where Excel allows one, and only the first was compared. A program
   other than Excel wrote or damaged it.
 - A `part_missing`, `formula_missing`, or `sheet_part_missing` warning means
   the file lacks something it refers to: comments, styles, link addresses, a

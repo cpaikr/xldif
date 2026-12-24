@@ -12,9 +12,9 @@
 //! listed one by one: their text did not change, and the link's change says
 //! what they all read now.
 //!
-//! A renamed sheet is read under its new name the same way ([`Naming`]):
-//! what a formula calls a thing is settled first, and only then are its
-//! cells carried through that sheet's alignment.
+//! A renamed sheet or table is read under its new name the same way
+//! ([`Naming`]): what a formula calls a thing is settled first, and only then
+//! are its cells carried through that sheet's alignment.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
@@ -110,8 +110,8 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
 }
 
 /// How the base workbook's formulas name the same things in the other
-/// workbook: an external link by its number there, and a renamed sheet by
-/// its new name.
+/// workbook: an external link by its number there, and a renamed sheet or
+/// table by its new name.
 #[derive(Debug, Clone)]
 pub struct Naming {
     /// By base position: the text between the brackets on the other side.
@@ -119,6 +119,8 @@ pub struct Naming {
     /// Each renamed sheet's new name, and `None` for a removed one, by its
     /// old name in lower case.
     sheets: HashMap<String, Option<String>>,
+    /// Each renamed table's new name, by its old one in lower case.
+    tables: HashMap<String, String>,
     room: Room,
 }
 
@@ -149,25 +151,33 @@ impl Naming {
             })
             .collect();
         let sheets = sheets.into_iter().map(|(old, new)| (old.to_lowercase(), new)).collect();
-        Self { links, sheets, room: Room::new(ADJUSTED_ROOM) }
+        Self { links, sheets, tables: HashMap::new(), room: Room::new(ADJUSTED_ROOM) }
+    }
+
+    /// The same, with the new names of tables by their old ones in lower case.
+    #[must_use]
+    pub fn with_tables(&self, tables: HashMap<String, String>) -> Self {
+        Self { tables, ..self.clone() }
     }
 
     /// A base formula's tokens in the other workbook's link numbering, with
     /// its sheets as the base names them.
     pub fn relink<'a>(&self, tokens: &'a [Token]) -> Cow<'a, [Token]> {
-        replace_sheets(tokens, |sheet| self.renumbered(sheet))
+        replace_names(tokens, |sheet| self.renumbered(sheet), |_| None)
     }
 
-    /// A formula of either workbook with a renamed sheet's old name read as
-    /// its new one, so that both read alike whichever of the two they use.
+    /// A formula of either workbook with a renamed sheet's or table's old name
+    /// read as its new one, so that both read alike whichever of the two they
+    /// use.
     pub fn rename<'a>(&self, tokens: &'a [Token]) -> Cow<'a, [Token]> {
-        replace_sheets(tokens, |sheet| self.renamed(sheet))
+        replace_names(tokens, |sheet| self.renamed(sheet), |table| self.renamed_table(table))
     }
 
     /// A base formula's tokens under the names the other workbook uses, for
-    /// links and sheets both.
+    /// links, sheets, and tables.
     pub fn read<'a>(&self, tokens: &'a [Token]) -> Cow<'a, [Token]> {
-        replace_sheets(tokens, |sheet| self.renumbered(sheet).or_else(|| self.renamed(sheet)))
+        let sheet = |sheet: &str| self.renumbered(sheet).or_else(|| self.renamed(sheet));
+        replace_names(tokens, sheet, |table| self.renamed_table(table))
     }
 
     /// A base formula as the other workbook should have it, for a change to
@@ -210,18 +220,36 @@ impl Naming {
             }
         }
     }
+
+    fn renamed_table(&self, table: &str) -> Option<String> {
+        if self.tables.is_empty() { None } else { self.tables.get(&table.to_lowercase()).cloned() }
+    }
 }
 
-/// The tokens with every sheet that `new` has another name for under that
+/// The tokens with every sheet and every table that has another name under that
 /// name; borrowed when there is none.
-fn replace_sheets(tokens: &[Token], new: impl Fn(&str) -> Option<String>) -> Cow<'_, [Token]> {
+fn replace_names(
+    tokens: &[Token],
+    new_sheet: impl Fn(&str) -> Option<String>,
+    new_table: impl Fn(&str) -> Option<String>,
+) -> Cow<'_, [Token]> {
     let mut out = Cow::Borrowed(tokens);
     for (i, token) in tokens.iter().enumerate() {
-        if let Token::Ref(r) = token
-            && let Some(old) = &r.sheet
-            && let Some(sheet) = new(old).filter(|new| new != old)
-        {
-            out.to_mut()[i] = Token::Ref(Reference { sheet: Some(sheet), target: r.target.clone() });
+        let new = match token {
+            Token::Ref(Reference { sheet: Some(old), target }) => new_sheet(old)
+                .filter(|new| new != old)
+                .map(|sheet| Token::Ref(Reference { sheet: Some(sheet), target: target.clone() })),
+            // A table's name with its columns (`Sales[Amount]`) or alone. Before
+            // a bracket it would be a function's.
+            Token::Text(text) => {
+                let (name, columns) = text.split_at(text.find('[').unwrap_or(text.len()));
+                let called = matches!(tokens.get(i + 1), Some(Token::Text(next)) if next == "(");
+                new_table(name).filter(|_| !called).map(|new| Token::Text(format!("{new}{columns}")))
+            }
+            _ => None,
+        };
+        if let Some(new) = new {
+            out.to_mut()[i] = new;
         }
     }
     out

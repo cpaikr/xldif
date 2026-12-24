@@ -2,7 +2,7 @@
 // The test variant is a set of independent switches.
 #![allow(clippy::struct_excessive_bools)]
 
-use xldif::diff::{Change, CompareOptions, Comparison, Filter, Kind, Status, compare};
+use xldif::diff::{Change, CompareOptions, Comparison, Filter, Kind, Location, Status, compare};
 use xldif::read_bytes;
 use xldif_fixtures::rust_xlsxwriter::{
     Color, ConditionalFormatCell, ConditionalFormatCellRule, DataValidation, Format, Note, Workbook,
@@ -1157,7 +1157,7 @@ fn a_rule_that_lost_a_reference_is_a_change() {
     for kind in RULE_KINDS {
         let changes = |base: &xldif::model::Workbook, other: &xldif::model::Workbook| -> Vec<[Option<String>; 3]> {
             let c = compare("a", base, "b", other, CompareOptions::default());
-            let text = |l: &Option<xldif::diff::Location>| l.as_ref().and_then(|l| l.text.clone());
+            let text = |l: &Option<Location>| l.as_ref().and_then(|l| l.text.clone());
             of_kind(&c, kind)
                 .iter()
                 .inspect(|c| assert_eq!((c.status, &*c.properties[0].name), (Status::Changed, "rule")))
@@ -1944,4 +1944,205 @@ fn a_part_of_a_text_is_compared_with_the_font_of_its_own_cell() {
     let marked = book(&format!("<r><t>not </t></r><r><rPr>{red}</rPr><t>paid</t></r>"));
     let changes = objects(&book("<t>not paid</t>"), &marked);
     assert_eq!(changes, ["format Changed text.runs none→5-8 font.color rgb:FFFF0000"]);
+}
+
+/// A table's part. A column is its name, and after bars its formula (`=…`) and
+/// the function of its total.
+fn table_part(name: &str, range: &str, columns: &[&str], attrs: &str, style: &str) -> String {
+    let column = |text: &&str| {
+        let mut parts = text.split('|');
+        let name = parts.next().unwrap();
+        let (formulas, totals): (Vec<_>, Vec<_>) = parts.partition(|part| part.starts_with('='));
+        let total = totals.first().map(|t| format!(r#" totalsRowFunction="{t}""#)).unwrap_or_default();
+        let formula =
+            formulas.first().map(|f| format!("<calculatedColumnFormula>{}</calculatedColumnFormula>", &f[1..]));
+        format!(r#"<tableColumn id="1" name="{name}"{total}>{}</tableColumn>"#, formula.unwrap_or_default())
+    };
+    let columns: String = columns.iter().map(column).collect();
+    let main = xldif_fixtures::raw::MAIN_NS;
+    format!(
+        r#"<table xmlns="{main}" id="1" name="{name}" displayName="{name}" ref="{range}" {attrs}><autoFilter ref="{range}"/><tableColumns>{columns}</tableColumns>{style}</table>"#
+    )
+}
+
+const STRIPED: &str = r#"<tableStyleInfo name="Medium2" showFirstColumn="0" showLastColumn="0" showRowStripes="1" showColumnStripes="0"/>"#;
+const TABLE_LINES: [&str; 8] = ["Item", "cash", "stock", "land", "plant", "", "loans", "tax"];
+const COLUMNS: [&str; 3] = ["Item", "Qty", "Amount|=B2*3"];
+
+/// A workbook of `Data`, with these labels and tables, and `Sums`, where a
+/// formula reads them.
+fn tabled(lines: &[&str], tables: &[String], formula: &str) -> xldif::model::Workbook {
+    let mut book = xldif_fixtures::raw::RawBook::new().sheet("Data", &labelled(lines));
+    for (n, table) in (1..).zip(tables) {
+        let part = format!("tables/table{n}.xml");
+        book = book.sheet_rel("table", &format!("../{part}")).part(&format!("xl/{part}"), table.as_bytes());
+    }
+    let sums = format!(r#"<row r="1"><c r="A1"><f>{formula}</f><v>1</v></c></row>"#);
+    let names = r#"<definedNames><definedName name="Total">Sales[Amount]</definedName></definedNames>"#;
+    let names = if formula.is_empty() { String::new() } else { names.replace("Sales[Amount]", formula) };
+    read_bytes(book.sheet("Sums", &sums).workbook_after(&names).build()).unwrap()
+}
+
+/// The changes of tables, as `status base→other` and what differs of each.
+fn table_changes(base: &xldif::model::Workbook, other: &xldif::model::Workbook) -> Vec<String> {
+    let c = compare("a", base, "b", other, CompareOptions::default());
+    let text = |c: &Change| {
+        let place = |l: &Option<Location>| l.as_ref().and_then(Location::range).unwrap_or("-".to_owned());
+        let properties = c.properties.iter().map(|p| format!(" {}: {} → {}", p.name, p.base, p.other));
+        format!("{} {}→{}{}", c.status.as_str(), place(&c.base), place(&c.other), properties.collect::<String>())
+    };
+    of_kind(&c, Kind::Table).into_iter().map(text).collect()
+}
+
+#[test]
+fn a_table_says_what_changed_of_it() {
+    let usual = || table_part("Sales", "A1:C5", &COLUMNS, "", STRIPED);
+    let book = |table: String| tabled(&TABLE_LINES, &[table], "");
+    let changed = |table: String| {
+        let (base, other) = (book(usual()), book(table));
+        assert!(table_changes(&other, &other).is_empty());
+        let there = table_changes(&base, &other);
+        assert_eq!(table_changes(&other, &base).len(), there.len());
+        there
+    };
+    assert_eq!(changed(usual()), [""; 0]);
+    let cases = [
+        (table_part("Costs", "A1:C5", &COLUMNS, "", STRIPED), "A1:C5→A1:C5 name: Sales → Costs"),
+        (table_part("Sales", "A1:C4", &COLUMNS, "", STRIPED), "A1:C5→A1:C4 range: A1:C5 → A1:C4"),
+        (table_part("Sales", "A1:B5", &COLUMNS[..2], "", STRIPED), "A1:C5→A1:B5 range: A1:C5 → A1:B5"),
+        (
+            table_part("Sales", "A1:C5", &["Item", "Count", "Amount|=B2*4"], "", STRIPED),
+            "A1:C5→A1:C5 columns: Qty; Amount = B2*3 → Count; Amount = B2*4",
+        ),
+        (
+            table_part("Sales", "A2:C5", &COLUMNS, r#"headerRowCount="0""#, STRIPED),
+            "A1:C5→A2:C5 range: A1:C5 → A2:C5 headerRow: yes → no",
+        ),
+        (
+            table_part("Sales", "A1:C5", &["Item", "Qty|sum", "Amount|=B2*3|none"], r#"totalsRowCount="1""#, STRIPED),
+            "A1:C5→A1:C5 columns: Qty → Qty (total: sum) totalsRow: no → yes",
+        ),
+        (table_part("Sales", "A1:C5", &COLUMNS, "", ""), "A1:C5→A1:C5 style: Medium2, row stripes → none"),
+        (
+            table_part("Sales", "A1:C5", &COLUMNS, "", &STRIPED.replace("Column=\"0\"", "Column=\"1\"")),
+            "A1:C5→A1:C5 style: Medium2, row stripes → Medium2, first column, last column, row stripes",
+        ),
+    ];
+    for (table, expected) in cases {
+        assert_eq!(changed(table), [format!("changed {expected}")]);
+    }
+    // What a table's totals would be says nothing while it has no such row.
+    assert_eq!(changed(table_part("Sales", "A1:C5", &["Item", "Qty|sum", "Amount|=B2*3"], "", STRIPED)), [""; 0]);
+    let without = tabled(&TABLE_LINES, &[], "");
+    assert_eq!(table_changes(&book(usual()), &without), ["onlyBase A1:C5→-"]);
+    let c = compare("a", &without, "b", &book(usual()), CompareOptions::default());
+    let added = of_kind(&c, Kind::Table);
+    assert_eq!(added[0].other.as_ref().unwrap().text.as_deref(), Some("Sales: Item, Qty, Amount = B2*3"));
+}
+
+#[test]
+fn a_tables_style_is_formatting() {
+    let book = |range: &str, style: &str| tabled(&TABLE_LINES, &[table_part("Sales", range, &COLUMNS, "", style)], "");
+    let listed = |other: xldif::model::Workbook, without_formatting: bool| {
+        let c = compare("a", &book("A1:C5", STRIPED), "b", &other, CompareOptions::default());
+        let listed = c.list(&Filter { without_formatting, ..Filter::default() });
+        (listed.summary.objects, listed.sheets.iter().map(|sheet| sheet.changes.len()).sum::<usize>())
+    };
+    assert_eq!((listed(book("A1:C5", ""), true), listed(book("A1:C5", ""), false)), ((0, 0), (1, 1)));
+    // Beside another change of the table it is said.
+    assert_eq!(listed(book("A1:C4", ""), true), (1, 1));
+}
+
+#[test]
+fn a_table_follows_the_rows_and_columns() {
+    let table = |range: &str, columns: &[&str]| table_part("Sales", range, columns, "", STRIPED);
+    let base = tabled(&TABLE_LINES, &[table("A1:C5", &COLUMNS)], "");
+    for (lines, range, formula) in [
+        (&["note", "Item", "cash", "stock", "land", "plant", "", "loans", "tax"][..], "A2:C6", "B3*3"),
+        (&["Item", "cash", "stock", "land", "till", "plant", "", "loans", "tax"], "A1:C6", "B2*3"),
+        // Without its first line, for which its formula was written.
+        (&["Item", "stock", "land", "plant", "", "loans", "tax"], "A1:C4", "B2*3"),
+        // A line typed under it, which it took in, or not.
+        (&["Item", "cash", "stock", "land", "plant", "till", "loans", "tax"], "A1:C6", "B2*3"),
+        (&["Item", "cash", "stock", "land", "plant", "till", "loans", "tax"], "A1:C5", "B2*3"),
+    ] {
+        let amount = format!("Amount|={formula}");
+        let other = tabled(lines, &[table(range, &["Item", "Qty", &amount])], "");
+        assert_eq!(table_changes(&base, &other), [""; 0], "{lines:?}");
+        assert_eq!(table_changes(&other, &base), [""; 0], "{lines:?}");
+    }
+    // The property has the cells it had where they are now.
+    let lines = ["note", "Item", "cash", "stock", "land", "plant", "", "loans", "tax"];
+    let other = tabled(&lines, &[table("A2:C5", &["Item", "Qty", "Amount|=B3*3"])], "");
+    assert_eq!(table_changes(&base, &other), ["changed A1:C5→A2:C5 range: A2:C6 → A2:C5"]);
+    // The formula was not adjusted, so it reads the row above.
+    let other = tabled(&lines, &[table("A2:C6", &COLUMNS)], "");
+    assert_eq!(
+        table_changes(&base, &other),
+        ["changed A1:C5→A2:C6 columns: Amount = B2*3 in C2 → Amount = B2*3 in C3"]
+    );
+    // A table is listed on rows that are new or gone too: formulas may name it.
+    let other = tabled(&["note"], &[], "");
+    assert_eq!(table_changes(&base, &other), ["onlyBase A1:C5→-"]);
+}
+
+#[test]
+fn formulas_read_a_renamed_table_under_its_new_name() {
+    let table = |name: &str, range: &str| table_part(name, range, &["Item", "Qty", "Amount"], "", STRIPED);
+    let base = tabled(&TABLE_LINES, &[table("Sales", "A1:C5")], "SUM(Sales[Amount])");
+    let summary = |other: &xldif::model::Workbook| {
+        let s = compare("a", &base, "b", other, CompareOptions::default()).summary;
+        (s.formula, s.formulas_adjusted, s.objects)
+    };
+    // A row was inserted above, and it goes on two rows less.
+    let lines = ["note", "Item", "cash", "stock", "land", "plant", "", "loans", "tax"];
+    for range in ["A2:C6", "A2:C4"] {
+        let other = tabled(&lines, &[table("Costs", range)], "SUM(Costs[Amount])");
+        assert_eq!(summary(&other), (0, 1, 1), "{range}");
+        assert!(table_changes(&base, &other)[0].contains(" name: Sales → Costs"));
+    }
+    // The formula was not adjusted, or names another column.
+    for formula in ["SUM(Sales[Amount])", "SUM(Costs[Qty])"] {
+        let other = tabled(&TABLE_LINES, &[table("Costs", "A1:C5")], formula);
+        assert_eq!(summary(&other), (1, 0, 2), "{formula}");
+    }
+    // It is still there on another place, and the one on its cells is new.
+    let other = tabled(&TABLE_LINES, &[table("Costs", "A1:C5"), table("SALES", "E1:G5")], "SUM(Costs[Amount])");
+    assert_eq!(summary(&other), (1, 0, 3));
+    // A table elsewhere on the sheet is another one.
+    let other = tabled(&TABLE_LINES, &[table("Costs", "A7:C8")], "SUM(Costs[Amount])");
+    assert_eq!(table_changes(&base, &other), ["onlyBase A1:C5→-", "onlyOther -→A7:C8"]);
+    // Of two on cells it had, the one with more of them. What is no table's
+    // name is left as it is.
+    let both = [table("Rest", "A4:C5"), table("Costs", "A1:C3")];
+    let other = tabled(&TABLE_LINES, &both, "SUM(Costs[Amount])");
+    assert_eq!(summary(&other), (0, 1, 2));
+}
+
+#[test]
+fn tables_are_read_from_parts_that_say_less() {
+    let read = |table: &str| {
+        let book = xldif_fixtures::raw::RawBook::new().sheet("Data", &labelled(&TABLE_LINES));
+        let book = book.sheet_rel("table", "../tables/table1.xml").part("xl/tables/table1.xml", table.as_bytes());
+        read_bytes(book.build())
+    };
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let book = read(&format!(r#"<table xmlns="{main}" name="T" ref="A1:B3"/>"#)).unwrap();
+    let table = &book.sheets[0].tables[0];
+    assert_eq!((table.name.as_str(), table.header_row, table.totals_row), ("T", true, false));
+    assert_eq!((table.columns.len(), table.style.as_str()), (0, "none"));
+    assert!(book.warnings.is_empty(), "{:?}", book.warnings);
+    for damaged in [format!(r#"<table xmlns="{main}" name="T"/>"#), format!(r#"<table xmlns="{main}" ref="A1:B3"/>"#)] {
+        assert_eq!(read(&damaged).unwrap_err().code, xldif::ErrorCode::InvalidXml);
+    }
+    // Of two with one name the first is read.
+    let table = |name: &str, range: &str| table_part(name, range, &["Item"], "", "");
+    let twice = tabled(&TABLE_LINES, &[table("Sales", "A1:A3"), table("sales", "A5:A8")], "");
+    assert_eq!(twice.sheets[0].tables.len(), 1);
+    let warnings: Vec<_> = twice.warnings.iter().map(|w| (w.code, w.message.as_str())).collect();
+    assert!(
+        matches!(&warnings[..], [("duplicate_entry", message)] if message.ends_with(": tables (1)")),
+        "{warnings:?}"
+    );
+    assert!(table_changes(&twice, &twice).is_empty());
 }

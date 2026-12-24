@@ -246,7 +246,6 @@ fn content_the_model_does_not_hold_is_named_in_one_warning() {
         "slicer caches (1)",
         "slicers (1)",
         "sparklines (1)",
-        "tables (4)",
         "timeline caches (1)",
         "timelines (1)",
         "workbook protection (1)",

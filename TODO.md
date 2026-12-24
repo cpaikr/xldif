@@ -5,10 +5,8 @@ milestones; this file holds what is left. Remove an item when it lands.
 
 ## Features
 
-- **Tables.** Excel tables (`xl/tables/*.xml`) and their styles are not
-  compared; the `not_compared` warning names them. (Seen in 15 tables Excel
-  saved: `table`, `tableColumn`, and `tableStyleInfo` with the style's name
-  and whether it marks the first and last column, rows, and columns.)
+- **A renamed table column.** Excel rewrites every formula that names the
+  column (`Sales[Amount]`), and each is listed as a formula change.
 - **Row labels from date cells.** A row's label is its leftmost text. A row
   keyed by a date (a transaction list) has no label. Date-formatted column
   headers already read as ISO dates.
@@ -124,6 +122,7 @@ verified. See [PLAN.md](PLAN.md#risks-to-watch) for details:
 - whether Excel joins the two halves of a data bar when their ids differ in
   letter case (xldif does), and how it writes a line break in the messages of
   a validation (xldif reads `&#10;` and `_x000a_` as one);
+- a table's `totalsRowCount`, `headerRowCount="0"`, and `totalsRowFunction`;
 - `calcPr`'s `iterate` and `fullPrecision`, and `sheetProtection`'s defaults;
 - the `oleObject` and `control` relationship kinds named by the
   `not_compared` warning (`drawing`, `table`, `chartsheet`, `ctrlProp`, and

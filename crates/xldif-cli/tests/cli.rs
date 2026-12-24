@@ -181,6 +181,47 @@ fn inspect_text_lists_sheets() {
     assert!(run.stdout.contains("1\tBS\tWorksheet\tVisible\tA1:B4\tcells 8\tformulas 1\n"), "{}", run.stdout);
 }
 
+#[test]
+fn tables_are_listed_and_compared() {
+    let work = Work::new();
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let cell = |at: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{at}</t></is></c>"#);
+    let row = |r: u32| format!(r#"<row r="{r}">{}{}</row>"#, cell(&format!("A{r}")), cell(&format!("B{r}")));
+    let rows: String = (1..=4).map(row).collect();
+    let book = |range: &str, mark: &str| {
+        let part = format!(
+            r#"<table xmlns="{main}" name="Sales" ref="{range}"><tableColumns><tableColumn name="Item"/><tableColumn name="Amount"/></tableColumns><tableStyleInfo name="Light1" {mark}="1"/></table>"#
+        );
+        let book = xldif_fixtures::raw::RawBook::new().sheet("Data", &rows).sheet_rel("table", "../tables/table1.xml");
+        book.part("xl/tables/table1.xml", part.as_bytes()).build()
+    };
+    let base = work.file("base.xlsx", &book("A1:B4", "showRowStripes"));
+    let striped = work.file("striped.xlsx", &book("A1:B4", "showColumnStripes"));
+    let shorter = work.file("shorter.xlsx", &book("A1:B3", "showRowStripes"));
+
+    let env = ok(&xldif(["inspect", s(&base)]), "inspect");
+    let table = serde_json::json!({
+        "name": "Sales", "sheet": "Data", "range": "A1:B4", "headerRow": true, "totalsRow": false,
+        "columns": ["Item", "Amount"],
+    });
+    assert_eq!((&env["result"]["tables"], &env["warnings"]), (&serde_json::json!([table]), &serde_json::json!([])));
+    let text = xldif(["inspect", s(&base), "--format", "text"]).stdout;
+    assert!(text.contains("table\tSales\tData\tA1:B4\tItem, Amount\n"), "{text}");
+
+    let listed = |other: &Path, args: &[&str]| {
+        let args = ["compare", s(&base), s(other)].iter().chain(args).copied().collect::<Vec<_>>();
+        let env = ok(&xldif(args), "compare");
+        let changes = env["result"]["sheets"].as_array().unwrap().iter().flat_map(|s| s["changes"].as_array().unwrap());
+        changes.map(|c| (c["kind"].clone(), c["properties"][0]["name"].clone())).collect::<Vec<_>>()
+    };
+    let one = |property: &str| vec![(Value::from("table"), Value::from(property))];
+    assert_eq!(listed(&shorter, &["--kind", "table"]), one("range"));
+    assert_eq!(listed(&shorter, &["--kind", "merge"]), []);
+    // A style is formatting.
+    assert_eq!(listed(&striped, &[]), []);
+    assert_eq!(listed(&striped, &["--formats"]), one("style"));
+}
+
 /// A workbook with one formula through an external link, and the files it
 /// links to in the order formulas number them.
 fn linked_book(links: &[&str], formula: &str) -> Vec<u8> {

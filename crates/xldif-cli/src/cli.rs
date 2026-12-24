@@ -72,6 +72,7 @@ pub enum Kind {
     Name,
     Theme,
     ExternalLink,
+    Table,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -99,10 +100,10 @@ pub enum CompareFormat {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Workbook structure without cell contents: sheets, kinds, visibility,
-    /// used ranges, cell and formula counts, defined names, calculation
-    /// settings, the date system, and the files external links name
-    /// (`externalLinks`, in the order formulas number them: `[1]` is the
-    /// first).
+    /// used ranges, cell and formula counts, defined names, tables with
+    /// their columns, calculation settings, the date system, and the files
+    /// external links name (`externalLinks`, in the order formulas number
+    /// them: `[1]` is the first).
     Inspect {
         /// The workbook.
         book: PathBuf,
@@ -114,11 +115,11 @@ pub enum Command {
     /// an inserted row is one `row` change. Values are compared on paired
     /// rows and columns; formulas are compared after Excel's adjustment for
     /// inserted and deleted rows; hidden rows and columns, merges, comments,
-    /// validation, conditional formats, hyperlinks, sheet visibility and
-    /// protection, defined names, the theme, and the files external links name
-    /// are compared too.
-    /// Formatting (cell formats, row heights, column widths, and row and
-    /// column styles) is compared only with --formats.
+    /// validation, conditional formats, hyperlinks, tables, sheet visibility
+    /// and protection, defined names, the theme, and the files external links
+    /// name are compared too.
+    /// Formatting (cell formats, row heights, column widths, and the styles of
+    /// rows, columns, and tables) is compared only with --formats.
     #[command(after_help = "Examples:
   xldif compare v1.xlsx v2.xlsx --summary --format text
   xldif compare v1.xlsx v2.xlsx --sheet BS --kind formula,value --format text
@@ -143,7 +144,7 @@ Reading the result:
   -o, stdout carries the --summary result plus `written`, `bytes`, and, for
   a listing (not --summary), `listed`. Each change has
   a stable id, a kind (value, formula, format, row, column, merge, comment, validation,
-  conditional-format, hyperlink, sheet, name, theme, external-link), a status (changed, onlyBase, onlyOther, moved), base
+  conditional-format, hyperlink, table, sheet, name, theme, external-link), a status (changed, onlyBase, onlyOther, moved), base
   and other locations, and a numeric delta. A
   formula change shows both formulas and `expected`: the base formula as
   Excel would have adjusted it for inserted and deleted rows and columns
@@ -181,7 +182,8 @@ Reading the result:
         #[arg(long, value_enum, value_delimiter = ',')]
         kind: Vec<Kind>,
         /// Also compare formatting: cell formats, row heights, column
-        /// widths, and row and column styles. Implied by --kind format.
+        /// widths, and the styles of rows, columns, and tables. Implied by
+        /// --kind format.
         #[arg(long)]
         formats: bool,
         /// Also list value changes on cells a formula fills (computed: true),

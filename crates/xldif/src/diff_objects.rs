@@ -1,6 +1,6 @@
 //! Comparison of what lies beside the cell values: formats, row and column
 //! layout, merged ranges, comments, data validation, conditional
-//! formatting, and hyperlinks. Everything tied to a cell or range is
+//! formatting, hyperlinks, and tables. Everything tied to a cell or range is
 //! carried through the sheet's alignment first, so an inserted row does
 //! not flag every comment or merge below it.
 
@@ -325,17 +325,22 @@ fn layout_changes(
         .collect()
 }
 
-fn merge_changes(id: &str, b: &Sheet, o: &Sheet, common: &Common) -> Vec<Change> {
-    let merges = [&b.merges, &o.merges];
-    let covers = |side: usize| merges[side].iter().map(|&r| common.covers(side, &[r])).collect::<Option<Vec<_>>>();
-    let outline = |side: usize| merges[side].iter().map(|&r| common.outline(side, &[r])).collect::<Vec<_>>();
-    let covers = covers(BASE).zip(covers(OTHER)).map_or_else(
+/// What each of the ranges of either side covers by itself, or the outline of
+/// all of them where that is too much work to tell.
+pub fn covers(common: &Common, ranges: [&[Range]; 2]) -> [Vec<Covers>; 2] {
+    let covers = |side: usize| ranges[side].iter().map(|&r| common.covers(side, &[r])).collect::<Option<Vec<_>>>();
+    covers(BASE).zip(covers(OTHER)).map_or_else(
         || {
             common.renew();
-            [BASE, OTHER].map(outline)
+            [BASE, OTHER].map(|side| ranges[side].iter().map(|&r| common.outline(side, &[r])).collect())
         },
-        |(b, o)| [b, o],
-    );
+        |(base, other)| [base, other],
+    )
+}
+
+fn merge_changes(id: &str, b: &Sheet, o: &Sheet, common: &Common) -> Vec<Change> {
+    let merges = [&b.merges[..], &o.merges];
+    let covers = covers(common, merges);
     let there = covers.each_ref().map(|covers| covers.iter().collect::<HashSet<_>>());
     let left = [BASE, OTHER].map(|side| {
         let left = merges[side]
@@ -418,20 +423,22 @@ fn comment_changes(id: &str, b: &Sheet, o: &Sheet, carry: Carry<'_>, common: &Co
 }
 
 /// The ranges of a sheet's objects, each list of ranges once.
-fn object_ranges(sheet: &Sheet) -> Vec<Range> {
+pub fn object_ranges(sheet: &Sheet) -> Vec<Range> {
     let rules = [&sheet.validations, &sheet.conditional_formats, &sheet.hyperlinks];
     let rules = rules.into_iter().flat_map(|rules| sharing_ranges(rules).flat_map(|rules| rules[0].ranges.iter()));
     let comments = sheet.comments.iter().map(|c| Range::cell(c.row, c.col));
-    sheet.merges.iter().chain(rules).copied().chain(comments).collect()
+    let tables = sheet.tables.iter().map(|table| table.range);
+    sheet.merges.iter().chain(rules).copied().chain(comments).chain(tables).collect()
 }
 
 /// Every non-cell change of one sheet pair, given how its rows and columns
-/// were paired.
+/// were paired, and its tables.
 pub fn sheet_object_changes(
     id: &str,
     b: &Sheet,
     o: &Sheet,
     (rows, cols): (&Axis, &Axis),
+    tables: &[(usize, usize)],
     carry: Carry<'_>,
     styles: &mut StylePairs,
 ) -> Vec<Change> {
@@ -452,6 +459,7 @@ pub fn sheet_object_changes(
         ] {
             out.extend(rule_changes(id, kind, [base, other], carry, &common));
         }
+        out.extend(crate::tables::changes(id, [b, o], tables, carry, &common));
     }
     let visibility = |s: &Sheet| format!("{:?}", s.visibility).to_lowercase();
     let protection = |s: &Sheet| match s.protection.as_deref() {

@@ -4,8 +4,8 @@
 //! formula, and style index, with the sheet objects
 //! [`crate::sheet_objects`] parses.
 //!
-//! Content the model has no place for (charts, tables, pivot tables,
-//! protection, and the rest of [`Notes::unread`]) is counted while reading
+//! Content the model has no place for (charts, pivot tables, protection of a
+//! workbook, and the rest of [`Notes::unread`]) is counted while reading
 //! and reported as one `not_compared` warning, so "no changes" never
 //! silently covers it.
 
@@ -169,12 +169,17 @@ fn unread_workbook_part(kind: &str) -> Option<&'static str> {
 fn unread_sheet_part(kind: &str) -> Option<&'static str> {
     match kind {
         "drawing" => Some("drawings (charts, pictures, shapes)"),
-        "table" => Some("tables"),
         "pivotTable" => Some("pivot tables"),
         "queryTable" => Some("query tables"),
         "oleObject" | "package" | "control" | "ctrlProp" => Some("embedded objects and form controls"),
         _ => None,
     }
+}
+
+/// Counts the parts among `rels`, of a worksheet or of a table on it, that the
+/// model does not hold.
+fn note_unread(rels: &Relationships, notes: &mut Notes) {
+    rels.iter().filter_map(|r| unread_sheet_part(&r.kind)).for_each(|what| notes.kind(NOT_COMPARED, what));
 }
 
 /// A `<sheet>` entry of `workbook.xml` before its part is read.
@@ -256,7 +261,8 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
         external_links.push(target);
     }
     let mut sheets = Vec::with_capacity(wb.sheets.len());
-    let mut tables = HashSet::new();
+    // The parts of tables that were read, and the names of the tables.
+    let (mut table_parts, mut table_names) = (HashSet::new(), HashSet::new());
     for entry in &wb.sheets {
         let rel = rels.get(&entry.rel_id).filter(|r| !r.external);
         let kind = match rel.map(|r| r.kind.as_str()) {
@@ -278,6 +284,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
             validations: Vec::new(),
             conditional_formats: Vec::new(),
             hyperlinks: Vec::new(),
+            tables: Vec::new(),
             text_runs: HashMap::new(),
         };
         let text = match rel {
@@ -291,16 +298,22 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                     SheetContext { shared: &shared, rels: &sheet_rels, styles: &styles, date1904: wb.date1904 };
                 parse_sheet(&text, &rel.target, &context, &mut sheet, &mut budget, &mut notes)?;
                 sheet.comments = read_comments(pkg, &sheet_rels, &people, &mut budget, &mut notes)?;
-                let mut unread = |rels: &Relationships| {
-                    let kinds = rels.iter().filter_map(|r| unread_sheet_part(&r.kind));
-                    kinds.for_each(|what| notes.kind(NOT_COMPARED, what));
-                };
-                unread(&sheet_rels);
-                // A query that fills a table is related to the table. Each is
-                // looked at once, however many sheets name it.
-                for table in parts(&sheet_rels, "table") {
-                    if tables.insert(table.to_owned()) {
-                        unread(&pkg.relationships(table)?);
+                note_unread(&sheet_rels, &mut notes);
+                for part in parts(&sheet_rels, "table") {
+                    // Each is read once, however many sheets name it.
+                    if !table_parts.insert(part.to_owned()) {
+                        notes.kind(DUPLICATE_ENTRY, "tables");
+                        continue;
+                    }
+                    // A query that fills a table is related to the table.
+                    note_unread(&pkg.relationships(part)?, &mut notes);
+                    let Some(text) = part_text(pkg, part, "tables", &mut notes)? else { continue };
+                    let table = crate::tables::read(&text, part, &mut budget)?;
+                    // Which of two of one name a formula reads, nothing says.
+                    if table_names.insert(table.name.to_lowercase()) {
+                        sheet.tables.push(table);
+                    } else {
+                        notes.kind(DUPLICATE_ENTRY, "tables");
                     }
                 }
             }

@@ -31,10 +31,12 @@
   // A row near a change the view shows.
   function near(tr) { return tr.classList.contains('x') || filters.some(function (f) { return (mask & f.bit) && tr.classList.contains('y' + f.bit); }); }
 
-  var KIND = { value: '값', formula: '수식', format: '서식', row: '행', column: '열', merge: '병합', comment: '메모', validation: '데이터 유효성', conditionalFormat: '조건부 서식', hyperlink: '하이퍼링크', sheet: '시트', name: '이름 정의', theme: '테마', externalLink: '외부 연결' };
-  // What changed of a rule. Properties of a format keep their names.
+  var KIND = { value: '값', formula: '수식', format: '서식', row: '행', column: '열', merge: '병합', comment: '메모', validation: '데이터 유효성', conditionalFormat: '조건부 서식', hyperlink: '하이퍼링크', table: '표', sheet: '시트', name: '이름 정의', theme: '테마', externalLink: '외부 연결' };
+  // What changed of an object. Properties of a format keep their names, but
+  // for the style, which a table has too.
   var PROP = {
     ranges: '적용 범위', rule: '규칙', priority: '우선순위', protection: '시트 보호',
+    name: '이름', range: '범위', headerRow: '머리글 행', columns: '열', totalsRow: '요약 행', style: '스타일',
     resolved: '해결됨', arrayRange: '배열 수식 범위', 'text.runs': '일부 글자 서식', 'fill.gradient': '그라데이션',
     'alignment.readingOrder': '텍스트 방향', 'alignment.justifyLastLine': '마지막 줄 균등 분할'
   };

@@ -122,6 +122,7 @@ pub fn run(command: Command, unsaved: bool) -> Result<Output, Failure> {
                     Kind::Name => diff::Kind::Name,
                     Kind::Theme => diff::Kind::Theme,
                     Kind::ExternalLink => diff::Kind::ExternalLink,
+                    Kind::Table => diff::Kind::Table,
                     Kind::Row => diff::Kind::Row,
                     Kind::Column => diff::Kind::Column,
                 })
@@ -325,6 +326,10 @@ fn inspect_text(i: &Inspection, warnings: &[Warning]) -> String {
     for n in &i.defined_names {
         let scope = escape(n.scope.as_deref().unwrap_or("workbook"));
         let _ = writeln!(out, "name\t{}\t{scope}\t{}", escape(&n.name), escape(&n.refers_to));
+    }
+    for t in &i.tables {
+        let columns: Vec<String> = t.columns.iter().map(|column| escape(column)).collect();
+        let _ = writeln!(out, "table\t{}\t{}\t{}\t{}", escape(&t.name), escape(&t.sheet), t.range, columns.join(", "));
     }
     for (n, target) in (1..).zip(&i.external_links) {
         let _ = writeln!(out, "link\t[{n}]\t{}", escape(target));

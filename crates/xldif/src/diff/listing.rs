@@ -24,7 +24,7 @@ pub type Counts = BTreeMap<&'static str, usize>;
 /// favours them in and text views count them in. `(Kind::Value, true)` is a
 /// value change on a cell a formula fills, which matters less than a typed
 /// one and more than an object.
-pub const MATERIALITY: [(Kind, bool); 15] = [
+pub const MATERIALITY: [(Kind, bool); 16] = [
     (Kind::Formula, false),
     (Kind::ExternalLink, false),
     (Kind::Name, false),
@@ -33,6 +33,7 @@ pub const MATERIALITY: [(Kind, bool); 15] = [
     (Kind::Column, false),
     (Kind::Value, false),
     (Kind::Value, true),
+    (Kind::Table, false),
     (Kind::Comment, false),
     (Kind::Validation, false),
     (Kind::ConditionalFormat, false),
@@ -236,15 +237,15 @@ impl Comparison {
                 sheet.status = Status::Same;
             }
         }
-        // Formatting never touches values, formulas, or workbook objects, so
-        // the counts only the sheets give are taken again and the rest kept.
-        let old = &self.summary;
+        // Formatting never touches values or formulas, nor the workbook's
+        // objects, which the sheets don't count.
+        let (old, new) = (&self.summary, summarize(&self.sheets));
         self.summary = Summary {
             formulas_adjusted: old.formulas_adjusted,
             value_input: old.value_input,
             value_computed: old.value_computed,
-            objects: old.objects,
-            ..summarize(&self.sheets)
+            objects: new.objects + self.objects.len(),
+            ..new
         };
         self
     }

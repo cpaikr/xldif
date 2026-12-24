@@ -48,6 +48,7 @@ use crate::formula::{self, AxisMap, SheetMap};
 use crate::links::Naming;
 use crate::model::{DefinedName, Sheet, Warning, Workbook};
 use crate::numfmt::Formats;
+use crate::tables;
 use crate::views::{self, JsonValue};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,10 +113,11 @@ pub enum Kind {
     Theme,
     /// A link to another workbook: the file `[1]` in a formula names.
     ExternalLink,
+    Table,
 }
 
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Value,
         Self::Formula,
         Self::Format,
@@ -130,6 +132,7 @@ impl Kind {
         Self::Name,
         Self::Theme,
         Self::ExternalLink,
+        Self::Table,
     ];
 
     /// Kinds that are workbook objects rather than cells, rows, or columns.
@@ -145,6 +148,7 @@ impl Kind {
                 | Self::Name
                 | Self::Theme
                 | Self::ExternalLink
+                | Self::Table
         )
     }
 
@@ -160,6 +164,7 @@ impl Kind {
             Self::Name => "name",
             Self::Theme => "theme",
             Self::ExternalLink => "externalLink",
+            Self::Table => "table",
             Self::Value => "value",
             Self::Formula => "formula",
             Self::Row => "row",
@@ -399,14 +404,16 @@ pub struct Change {
 }
 
 impl Change {
-    /// Formatting only: a cell format, or a row or column whose size or
-    /// style changed and whose hidden state did not (hiding rows hides
-    /// content, so that stays a change of its own).
+    /// Formatting only: a cell format, a table of which only the style
+    /// changed, or a row or column whose size or style changed and whose
+    /// hidden state did not (hiding rows hides content, so that stays a change
+    /// of its own).
     pub fn is_formatting(&self) -> bool {
         match (self.kind, self.status) {
             (Kind::Format, _) => true,
             // Row and column changes with status `changed` are layout ones.
             (Kind::Row | Kind::Column, Status::Changed) => self.properties.iter().all(|p| p.name != "hidden"),
+            (Kind::Table, Status::Changed) => self.properties.iter().all(|p| p.name == "style"),
             _ => false,
         }
     }
@@ -511,8 +518,8 @@ pub struct Summary {
     pub formulas_adjusted: usize,
     /// Format changes, counting a folded block once.
     pub format: usize,
-    /// Merges, comments, validation, conditional formats, hyperlinks, sheet
-    /// visibility, defined names, and the theme.
+    /// Merges, comments, validation, conditional formats, hyperlinks, tables,
+    /// sheet visibility and protection, defined names, and the theme.
     pub objects: usize,
 }
 
@@ -580,6 +587,10 @@ pub fn compare(
     }
     let names = base.sheets.iter().zip(names).filter_map(|(sheet, new)| Some((sheet.name.clone(), new?)));
     let naming = Naming::new(&base.external_links, &other.external_links, names);
+    // Which table was renamed to which, its cells say, once they are aligned.
+    // Until then a name that only one workbook has reads like any other such.
+    let lone_tables = tables::lone_names(base, other);
+    let any_table = naming.with_tables(lone_tables.iter().map(|name| (name.clone(), "?".to_owned())).collect());
     // Align every sheet pair first: formulas refer across sheets, so each
     // sheet's comparison needs every other sheet's row and column maps.
     let aligned: Vec<(usize, usize, bool, Grid, Grid, Aligned)> = pairs
@@ -588,7 +599,7 @@ pub fn compare(
             let reading = |offset: f64, base: bool| Reading {
                 tolerance: options.tolerance,
                 date_offset: date_offsets.map(|_| offset),
-                naming: &naming,
+                naming: &any_table,
                 base,
             };
             let gb = Grid::new(&base.sheets[bi], &formats.0, reading(date_offset(base), true));
@@ -597,6 +608,17 @@ pub fn compare(
             (bi, oi, renamed, gb, go, al)
         })
         .collect();
+    let table_pairs: Vec<Vec<(usize, usize)>> = aligned
+        .iter()
+        .map(|(bi, oi, .., al)| {
+            tables::paired([&base.sheets[*bi], &other.sheets[*oi]], (&al.rows, &al.cols), &lone_tables)
+        })
+        .collect();
+    let renamed = aligned.iter().zip(&table_pairs).flat_map(|((bi, oi, ..), pairs)| {
+        let tables = [&base.sheets[*bi].tables, &other.sheets[*oi].tables];
+        pairs.iter().map(move |&(i, j)| (tables[0][i].name.to_lowercase(), tables[1][j].name.clone()))
+    });
+    let naming = naming.with_tables(renamed.filter(|(old, _)| lone_tables.contains(old)).collect());
     // By the other workbook's sheet names, which a base formula is read
     // under before its cells are carried over.
     let ways: HashMap<String, Ways> =
@@ -606,12 +628,12 @@ pub fn compare(
     let mut adjusted = 0;
     let mut computed = 0;
     let mut paired_other = vec![false; other.sheets.len()];
-    let mut in_order = aligned.iter().peekable();
+    let mut in_order = aligned.iter().zip(&table_pairs).peekable();
     let shared = Shared { options, formats, date_offsets };
     let mut styles = StylePairs::new(&base.styles, &other.styles);
     for (bi, b) in base.sheets.iter().enumerate() {
         let id = format!("s{}", sheets.len());
-        let Some((_, oi, renamed, gb, go, al)) = in_order.next_if(|a| a.0 == bi) else {
+        let Some(((_, oi, renamed, gb, go, al), tables)) = in_order.next_if(|a| a.0.0 == bi) else {
             sheets.push(lone_sheet(id, Status::OnlyBase, &b.name));
             continue;
         };
@@ -621,7 +643,7 @@ pub fn compare(
         let (mut changes, n_adjusted, n_computed) = sheet_changes(&id, gb, go, al, carry, &shared);
         adjusted += n_adjusted;
         computed += n_computed;
-        changes.extend(sheet_object_changes(&id, b, o, (&al.rows, &al.cols), carry, &mut styles));
+        changes.extend(sheet_object_changes(&id, b, o, (&al.rows, &al.cols), tables, carry, &mut styles));
         changes.sort_by_key(order_key);
         if al.fell_back {
             pair_warnings.push(Warning {

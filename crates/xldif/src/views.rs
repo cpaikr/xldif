@@ -11,6 +11,7 @@ use crate::model::{
     Workbook, line_at,
 };
 use crate::numfmt::Formats;
+use crate::tables::Table;
 use crate::{Error, ErrorCode};
 
 #[derive(Debug, Serialize)]
@@ -40,6 +41,7 @@ pub struct Inspection {
     pub calculation: Calculation,
     pub sheets: Vec<SheetSummary>,
     pub defined_names: Vec<NameSummary>,
+    pub tables: Vec<TableSummary>,
     /// The file each external link names, in the order formulas number
     /// them: `[1]` is the first. Empty for a link that names no workbook.
     pub external_links: Vec<String>,
@@ -53,6 +55,20 @@ pub struct NameSummary {
     pub scope: Option<String>,
     pub refers_to: String,
     pub hidden: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableSummary {
+    /// What formulas call it.
+    pub name: String,
+    pub sheet: String,
+    /// With its header and totals row.
+    pub range: String,
+    pub header_row: bool,
+    pub totals_row: bool,
+    /// Their names, from the left.
+    pub columns: Vec<String>,
 }
 
 fn summarize(index: usize, sheet: &Sheet) -> SheetSummary {
@@ -91,6 +107,15 @@ pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
         refers_to: n.refers_to.clone(),
         hidden: n.hidden,
     };
+    let table_summary = |sheet: &Sheet, t: &Table| TableSummary {
+        name: t.name.clone(),
+        sheet: sheet.name.clone(),
+        range: t.range.name(),
+        header_row: t.header_row,
+        totals_row: t.totals_row,
+        columns: t.columns.iter().map(|column| column.name.clone()).collect(),
+    };
+    let tables = book.sheets.iter().flat_map(|sheet| sheet.tables.iter().map(move |t| table_summary(sheet, t)));
     let inspection = Inspection {
         file: file.to_owned(),
         format: book.format,
@@ -98,6 +123,7 @@ pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
         calculation: book.calculation,
         sheets,
         defined_names: book.defined_names.iter().map(name_summary).collect(),
+        tables: tables.collect(),
         external_links: book.external_links.iter().map(|target| cut(target, MAX_SHOWN).into_owned()).collect(),
     };
     (inspection, warnings(book))

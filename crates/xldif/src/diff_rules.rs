@@ -301,6 +301,17 @@ impl Reader<'_> {
     }
 }
 
+/// Whether a formula of the base says the same in the other workbook, where each
+/// is written for the first of the cells it is filled into.
+pub fn same_filled([base, other]: [&str; 2], [on, on_now]: [Range; 2], carry: Carry<'_>, common: &Common) -> bool {
+    let now = read_other(other, written_for(&[on_now]));
+    let references: HashSet<String> = now.iter().filter(|t| matches!(t, Token::Ref(_))).map(form).collect();
+    let [rows, cols] = common.few(&[on]);
+    let reader = Reader { carry, at: written_for(&[on]), rows, cols };
+    formula::same(&reader.read(base, &|form| references.contains(form)), &now)
+        && !formula::loses(&formula::tokenize(base), &now)
+}
+
 /// How a reference reads wherever it is, given as for the cell [`HERE`].
 fn form(token: &Token) -> String {
     formula::relative_form(std::slice::from_ref(token), HERE.0, HERE.1)
@@ -330,7 +341,7 @@ impl<'a> Texts<'a> {
 
 /// Calls `found` with each two items that share a cell, the earlier one first,
 /// perhaps more than once. `false` when there are too many to look at.
-fn overlapping(mut ranges: Vec<(usize, Range)>, mut found: impl FnMut(usize, usize)) -> bool {
+pub fn overlapping(mut ranges: Vec<(usize, Range)>, mut found: impl FnMut(usize, usize)) -> bool {
     ranges.sort_unstable_by_key(|&(item, r)| (r.first_row, item));
     let mut left = MAX_PAIRS;
     // The ranges that go on to the row looked at.
@@ -438,7 +449,7 @@ fn reordered(pairs: &[(usize, usize)], [left, right]: [&Side<'_>; 2], exact: boo
     by_base.into_iter().filter(|k| !kept.contains(k) && (passed[*k] || !looked_at_all)).collect()
 }
 
-fn ranges_name(ranges: &[Range]) -> String {
+pub fn ranges_name(ranges: &[Range]) -> String {
     ranges.iter().map(Range::name).collect::<Vec<_>>().join(" ")
 }
 

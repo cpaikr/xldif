@@ -104,9 +104,15 @@ fn formats_layout_and_objects_are_read() {
     assert!(comments[0] == (2, "Agreed to the bank letter"), "{comments:?}");
     assert!(comments[1].0 == 3 && comments[1].1.ends_with("Aged listing attached"), "{comments:?}");
     assert!(!comments[1].1.contains("[Threaded comment]"), "{comments:?}");
-    // The table and the chart are named as not compared.
+    // The chart is named as not compared.
     let warning = wb.warnings.iter().find(|w| w.code == "not_compared").unwrap();
-    assert!(warning.message.contains("tables (1)") && warning.message.contains("drawings"), "{}", warning.message);
+    assert!(warning.message.ends_with(": drawings (charts, pictures, shapes) (1)"), "{}", warning.message);
+    // A table without a totals row, in the first of Excel's styles.
+    let tables: Vec<_> = wb.sheets.iter().flat_map(|s| &s.tables).collect();
+    assert_eq!((tables[0].name.as_str(), tables[0].range.name()), ("Items", "A1:B3".to_owned()));
+    assert_eq!((tables[0].header_row, tables[0].totals_row, tables.len()), (true, false, 1));
+    assert_eq!(tables[0].columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Item", "Amount"]);
+    assert_eq!(tables[0].style, "TableStyleMedium2, row stripes");
 }
 
 #[test]
