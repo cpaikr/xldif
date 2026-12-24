@@ -657,7 +657,15 @@ fn parse_sheet(
                     let current = row.get_or_insert_with(|| Row { index: row_index, cells: Vec::new() });
                     let style = e.attr("s").and_then(|s| s.parse().ok()).unwrap_or(0);
                     let kind = e.attr("t").unwrap_or("n").to_owned();
-                    let raw = parse_cell_children(&mut p, budget)?;
+                    let mut raw = parse_cell_children(&mut p, budget)?;
+                    // Excel gives the cell of a dynamic array formula an entry
+                    // of `metadata.xml`, by its number from 1 (observed in
+                    // formulas that fill one cell; that others have it too is
+                    // from [MS-XLSX] 2.6.208). Nothing else of an array formula
+                    // has one, so the entry itself is not read.
+                    if let Some(f) = &mut raw.formula {
+                        f.spills = f.kind == FormulaKind::Array && e.attr("cm").is_some_and(|entry| entry != "0");
+                    }
                     let runs = match raw.value.as_deref() {
                         Some(v) if kind == "s" && !context.shared.runs.is_empty() => {
                             v.trim().parse().ok().and_then(|i: usize| context.shared.runs.get(&i)).cloned()
@@ -763,7 +771,7 @@ fn parse_cell_children(p: &mut Parser<'_>, budget: &mut Budget) -> Result<RawCel
                     let range = e.attr("ref").map(str::to_owned);
                     let stored = p.text_until_end(&[])?;
                     let text = if kind == FormulaKind::DataTable { table_formula(&e) } else { stored };
-                    raw.formula = Some(Formula { kind, text, shared_index, range });
+                    raw.formula = Some(Formula { kind, text, shared_index, range, spills: false });
                 }
                 _ => p.skip_element()?,
             },

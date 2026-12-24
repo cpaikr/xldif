@@ -1169,3 +1169,34 @@ fn an_array_formula_says_which_cells_it_fills() {
         ["C1:C2 A1*2 => C1:C2 A1*2, arrayRange none => C1", "C3 A3*2 => C3 A3*2, arrayRange none => C3:C4"]
     );
 }
+
+/// Cells that a result spills into are as many as it has values, so they change
+/// with the data, and a row put in among them adds none.
+#[test]
+fn a_formula_whose_result_spills_over_other_cells_has_not_changed_with_it() {
+    // Amounts in A, and in C1 a formula over all of them.
+    let book = |entry: &str, range: &str, amounts: &[u32]| {
+        let line = |(k, n): (usize, &u32)| {
+            let formula = format!(
+                r#"<c r="C{{r}}"{entry}><f t="array" ref="{range}">UNIQUE(A1:A{})</f><v>7</v></c>"#,
+                amounts.len()
+            );
+            format!(r#"<c r="A{{r}}"><v>{n}</v></c>{}"#, if k == 0 { &formula } else { "" })
+        };
+        rows(&amounts.iter().enumerate().map(line).collect::<Vec<_>>().iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let spilled = |range: &str, amounts: &[u32]| book(r#" cm="1""#, range, amounts);
+    let entered = |range: &str, amounts: &[u32]| book("", range, amounts);
+    let (amounts, inserted) = ([70, 80, 90, 100, 110], [70, 80, 85, 90, 100, 110]);
+    let base = spilled("C1:C3", &amounts);
+    assert_eq!(formula_changes(&base, &spilled("C1:C5", &amounts)), [""; 0]);
+    assert_eq!(formula_changes(&base, &spilled("C1:C3", &inserted)), [""; 0]);
+    assert_eq!(formula_changes(&base, &spilled("C1", &inserted)), [""; 0]);
+    // An array keeps its cells until it is entered again.
+    let resized = "C1 UNIQUE(A1:A5) => C1 UNIQUE(A1:A5), arrayRange C1:C3 => C1:C5";
+    for other in [entered("C1:C5", &amounts), book(r#" cm="0""#, "C1:C5", &amounts)] {
+        assert_eq!(formula_changes(&entered("C1:C3", &amounts), &other), [resized]);
+        assert_eq!(formula_changes(&base, &other), [resized]);
+    }
+    assert_eq!(formula_changes(&entered("C1:C3", &amounts), &entered("C1:C3", &inserted)), [""; 0]);
+}

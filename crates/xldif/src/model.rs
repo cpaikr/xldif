@@ -100,6 +100,9 @@ pub struct Formula {
     pub shared_index: Option<u32>,
     /// The range an anchor covers (shared, array, or data table).
     pub range: Option<String>,
+    /// Whether an array formula fills as many cells as its result has, where
+    /// one that was entered as an array keeps the cells it was given.
+    pub spills: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

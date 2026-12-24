@@ -148,9 +148,8 @@ when Excel only wrote them another way:
   deletion, and name the deleted row, column, or sheet.
 - `arrayRange` (`none` to `D2`) on a formula whose text is the same means it
   was entered as an array: it now reads whole ranges where it took one cell of
-  each, so its result can differ. For a formula whose result spills over the
-  cells below, the range is as large as the result was, and can differ because
-  the data did.
+  each, so its result can differ. How many cells a result spills over is not
+  listed: that changes with the data, and the values there say so.
 - `text.runs` says which characters of a text look unlike the rest of the
   cell, and how: `6-8 font.color rgb:FFFF0000` is the sixth to the eighth in
   red, `none` a text that looks alike throughout. Words set in red or struck
