@@ -1291,7 +1291,28 @@ fn a_rule_written_another_way_is_no_change() {
             // What someone reads is a text, not a switch.
             validation(r#"type="whole" allowBlank="1" prompt="1""#),
         ),
-        (validation(""), validation(r#"type="none""#), validation(r#"showErrorMessage="1""#)),
+        // A line break in a message, escaped as XML or as Excel does.
+        (
+            validation(r#"prompt="one&#10;two""#),
+            validation(r#"prompt="one_x000a_two""#),
+            validation(r#"prompt="one two""#),
+        ),
+        // The operator says nothing of a type that compares nothing.
+        (
+            validation(r#"operator="equal""#),
+            validation(r#"type="none" operator="lessThan""#),
+            validation(r#"showErrorMessage="1""#),
+        ),
+        (
+            validation(r#"type="list""#),
+            validation(r#"type="list" operator="equal""#),
+            validation(r#"type="custom" operator="equal""#),
+        ),
+        (
+            validation(r#"type="custom""#),
+            validation(r#"type="custom" operator="equal""#),
+            validation(r#"type="whole" operator="equal""#),
+        ),
         (
             format(r#"<cfRule type="aboveAverage" priority="1"/>"#),
             format(
@@ -1483,6 +1504,9 @@ fn a_drop_down_is_its_items_not_the_copy_that_divides_them() {
         objects(&one, &book(r#"1,"000,2""#)),
         [r#"validation Changed rule type=list; formula="""1,000"",2"→type=list; formula="1,""000,2""""#]
     );
+    // Excel writes what an item has of its own escapes in another one.
+    let escaped = book(r#""1,000",_x005F_x0031_"#);
+    assert_eq!(escaped.sheets[0].validations[0].formulas, [r#""""1,000"",_x0031_""#]);
     // An item that reads like a cell's name does not follow its row.
     let items = r#""1,000",A9"#;
     let rows = |lines: &[&str], sqref: &str| {

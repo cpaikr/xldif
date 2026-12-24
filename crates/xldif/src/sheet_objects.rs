@@ -88,8 +88,11 @@ fn attributes(e: &Element, skip: &[&str]) -> Vec<String> {
     let defaults = DEFAULTS.iter().find(|(name, _)| *name == e.name).map_or(&[][..], |(_, defaults)| defaults);
     let mut said = e.clone();
     said.attrs.retain_mut(|a| {
-        if a.name == "tint" {
-            a.value = measure(&a.value);
+        match a.name.as_str() {
+            "tint" => a.value = measure(&a.value),
+            // The messages of a data validation.
+            "prompt" | "promptTitle" | "error" | "errorTitle" => a.value = decode_xstring(&a.value),
+            _ => {}
         }
         let Some((_, default)) = defaults.iter().find(|(name, _)| *name == a.name) else { return true };
         match a.value.as_str() {
