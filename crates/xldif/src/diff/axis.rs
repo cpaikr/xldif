@@ -134,6 +134,27 @@ pub(super) fn align_grids(gb: &Grid, go: &Grid, options: CompareOptions) -> Alig
     align_in_order(gb, go, options)
 }
 
+/// Aligns the columns by all that heads them, or without the numbers where words
+/// tell them apart too. The numbers in a row that counts the columns are others
+/// once one was inserted, and a year under 당기 is another one a year later. But
+/// last year's 당기 is now under 전기, and there the year says so. So the one is
+/// taken that brings more of what is found once in each sheet together, and then
+/// the one that pairs more columns.
+fn align_columns(gb: &Grid, go: &Grid) -> Alignment {
+    let align = |spare: bool| {
+        let [base, other] = [gb, go].map(|grid| grid.column_items(spare));
+        let al = align::align(&base, &other, Options { positional_equal_gaps: true });
+        (al, base, other)
+    };
+    let (all, ..) = align(true);
+    if ![gb, go].into_iter().any(Grid::has_spare_numbers) {
+        return all;
+    }
+    let (words, base, other) = align(false);
+    let brings = |al: &Alignment| (al.evidence(&base, &other), al.pairs.len() + al.moves.len());
+    if words != all && brings(&words) > brings(&all) { words } else { all }
+}
+
 pub(super) fn align_in_order(gb: &Grid, go: &Grid, options: CompareOptions) -> Aligned {
     let col_numbers = |g: &Grid| g.cols.iter().map(|(c, _)| *c).collect::<Vec<u32>>();
     let row_numbers = |g: &Grid| g.rows.iter().map(|r| r.index).collect::<Vec<u32>>();
@@ -146,7 +167,7 @@ pub(super) fn align_in_order(gb: &Grid, go: &Grid, options: CompareOptions) -> A
             fell_back: false,
         },
         AlignMode::Content => {
-            let col_al = align::align(&gb.column_items(), &go.column_items(), Options { positional_equal_gaps: true });
+            let col_al = align_columns(gb, go);
             let cols = Axis::new(&col_al, &bc, &oc);
             // Paired columns share an id in row tokens; moved columns too.
             let mut base_ids = HashMap::new();

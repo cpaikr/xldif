@@ -447,9 +447,8 @@ fn sheet_of(rows: &[Vec<String>]) -> xldif::model::Workbook {
         for (c, cell) in (0u16..).zip(row) {
             if let Some(text) = cell.strip_prefix('\'') {
                 sheet.write_string(r, c, text).unwrap();
-            } else if let Some((n, format)) = cell.split_once(' ') {
-                let format = Format::new().set_num_format(format);
-                sheet.write_number_with_format(r, c, n.parse::<f64>().unwrap(), &format).unwrap();
+            } else if let Some((Ok(n), format)) = cell.split_once(' ').map(|(n, format)| (n.parse::<f64>(), format)) {
+                sheet.write_number_with_format(r, c, n, &Format::new().set_num_format(format)).unwrap();
             } else if let Ok(n) = cell.parse::<f64>() {
                 sheet.write_number(r, c, n).unwrap();
             } else if !cell.is_empty() {
@@ -542,6 +541,125 @@ fn headings_pair_the_columns_when_every_figure_changes() {
             let left =
                 (1..=last).filter(|c| *c != deleted).map(|c| (c, c - u32::from(c > deleted))).collect::<Vec<_>>();
             assert_eq!(pairs(&base, &fewer), left, "without {deleted} of {headings:?}");
+        }
+    }
+}
+
+/// Headings pair the columns also where they are not the same in both workbooks,
+/// or only one of them tells that its numbers are headings.
+#[test]
+fn headings_that_differ_between_the_workbooks_pair_the_columns() {
+    /// What it shows, a row of cells in each line of both, and the columns that
+    /// have a counterpart.
+    type Case<'a> = (&'a str, &'a str, &'a str, &'a [(u32, u32)]);
+    let cases: [Case; 15] = [
+        (
+            "numbers that count the columns, with one put in",
+            "|1|2|3 / 과목|기초|증가|기말 / 매출|100|90|190 / 기말|70|60|130",
+            "|1|2|3|4 / 과목|기초|증가|감소|기말 / 매출|110|95|5|200 / 기말|75|65|6|134",
+            &[(1, 1), (2, 2), (3, 3), (4, 5)],
+        ),
+        (
+            "a year later",
+            "|당기|전기 / 과목|2025|2024 / 매출|100|90 / 원가|70|60",
+            "||당기|전기 / 과목|비고|2026|2025 / 매출|확인|110|95 / 원가|확인|75|65",
+            &[(1, 1), (2, 3), (3, 4)],
+        ),
+        (
+            "last year's current period is now the prior one",
+            "|당기|전기 / 과목|2025|2024 / 매출|9812|8120 / 원가|7011|6620 / 급여|812|790",
+            "|당기|전기 / 과목|2026|2025 / 매출|9990|9812 / 원가|7205|7011 / 급여|840|812",
+            &[(1, 1), (2, 3)],
+        ),
+        (
+            "one word deleted and one put in under numbers that count",
+            "|1|2|3 / 과목|기초|증가|기말 / 매출|100|90|190 / 원가|70|60|130",
+            "|1|2|3 / 과목|증가|감소|기말 / 매출|95|5|200 / 원가|65|6|134",
+            &[(1, 1), (3, 2), (4, 4)],
+        ),
+        (
+            "a year under a word is a heading only beside another one",
+            "|당기 / 과목|2025 / 매출|100 / 원가|70",
+            "|당기|전기 / 과목|2025|2024 / 매출|110|95 / 원가|75|65",
+            &[(1, 1), (2, 2)],
+        ),
+        (
+            "years over nothing look like figures",
+            "|당기|전기 / 과목|2025|2024 / 매출 / 원가",
+            "||당기|전기 / 과목|비고|2025|2024 / 매출|확인|110|95 / 원가|확인|75|65",
+            &[(1, 1), (2, 3), (3, 4)],
+        ),
+        (
+            "a year over one amount that looks like another",
+            "|실적|실적|실적 / 과목|2025|2024|2023 / 매출|700|1950|800 / 원가|610|640|590 / 급여|80|70|60",
+            "|실적|실적 / 과목|2024|2023 / 매출|900|850 / 원가|620|570 / 급여|75|65",
+            &[(1, 1), (3, 2), (4, 3)],
+        ),
+        (
+            "months alone tell quantities apart",
+            "과목|1|2|3|4|5|6 / 매출|6|16|16|6|2|9 / 원가|1|12|13|1|18|14 / 급여|12|13|19|1|15|2",
+            "과목|1|2|3|4|5|6 / 매출|6|7|4|8|15|12 / 원가|17|12|17|9|15|4 / 급여|19|12|10|2|14|3",
+            &[(1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7)],
+        ),
+        (
+            "the words come twice in one workbook",
+            "|실적|계획 / 과목|2025|2026 / 매출|100|90 / 원가|70|60",
+            "|실적|실적|계획 / 과목|2024|2025|2026 / 매출|80|110|95 / 원가|50|75|65",
+            &[(1, 1), (2, 3), (3, 4)],
+        ),
+        (
+            "years beside more figures than years",
+            "과목|2025|2024||환율|1300|1200|1100 / 매출|100|90 / 원가|70|60",
+            "과목|비고|2025|2024||환율|1310|1210|1110 / 매출|확인|110|95 / 원가|확인|75|65",
+            &[(1, 1), (2, 3), (3, 4), (4, 5), (5, 6)],
+        ),
+        (
+            "a dash for zero",
+            "과목|당기|전기 / 매출|100|90 / 원가|-|60",
+            "과목|비고|당기|전기 / 매출|확인|110|95 / 원가|확인|75|-",
+            &[(1, 1), (2, 3), (3, 4)],
+        ),
+        (
+            "dashes under months of two years",
+            "|2024|||2025|| / 과목|1|2|3|1|2|3 / 매출|1|1|-|1|1|5 / 원가|2|2|9|2|2|8",
+            "|2024|||2025|| / 과목|1|2|3|1|2|3 / 매출|3|3|6|3|3|- / 원가|4|4|7|4|4|5",
+            &[(1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7)],
+        ),
+        (
+            "the unit over the last column",
+            "||(단위: 원) / 과목|당기|전기 / 매출|100|90 / 원가|70|60",
+            "|||(단위: 원) / 과목|당기|전기|증감 / 매출|110|95|15 / 원가|75|65|10",
+            &[(1, 1), (2, 2), (3, 3)],
+        ),
+        (
+            "one year under the unit",
+            "|(단위: 원) / 과목|2025 / 매출|100 / 원가|70",
+            "||(단위: 원) / 과목|비고|2025 / 매출|확인|110 / 원가|확인|75",
+            &[(1, 1), (2, 3)],
+        ),
+        (
+            "dates typed as numbers",
+            "과목|20251231|20241231 / 매출|100|90 / 원가|70|60",
+            "과목|비고|20251231|20241231 / 매출|확인|110|95 / 원가|확인|75|65",
+            &[(1, 1), (2, 3), (3, 4)],
+        ),
+    ];
+    for (what, base, other, expected) in cases {
+        let [base, other] = [base, other].map(|rows| {
+            let cells = |row: &str| row.split('|').map(|cell| cell.trim().to_owned()).collect();
+            sheet_of(&rows.split('/').map(cells).collect::<Vec<Vec<String>>>())
+        });
+        for swapped in [false, true] {
+            let (a, b) = if swapped { (&other, &base) } else { (&base, &other) };
+            let c = compare("a", a, "b", b, CompareOptions::default());
+            let columns = c.sheets[0].alignment.as_ref().unwrap();
+            let runs = columns.cols.iter().chain(&columns.col_moves);
+            let pairs: Vec<(u32, u32)> = runs.flat_map(|[b, o, n]| (0..*n).map(move |i| (b + i, o + i))).collect();
+            let pairs: Vec<_> = pairs.iter().map(|&(b, o)| if swapped { (o, b) } else { (b, o) }).collect();
+            // Nothing says which of the exchange rates is which.
+            let headed: Vec<_> =
+                pairs.into_iter().filter(|pair| !what.contains("more figures") || pair.0 < 6).collect();
+            assert_eq!(headed, expected, "{what}, swapped: {swapped}");
         }
     }
 }

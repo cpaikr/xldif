@@ -135,10 +135,24 @@ pub fn numeric_text(text: &str) -> Option<f64> {
     Some(if negative { -n } else { n } * scale)
 }
 
-/// Whether a text is nothing but figures: an amount, or the number of a note
-/// or a heading ("4,5", "1."), which names a column no more than an amount does.
+/// Whether a text is nothing but figures: an amount, a dash typed for zero, or
+/// the number of a note or a heading ("4,5", "1."), which names a column no more
+/// than an amount does.
 fn only_figures(text: &str) -> bool {
-    numeric_text(text.replace(',', "").trim_end_matches('.')).is_some()
+    text.chars().all(|c| "-–—―−".contains(c)) || numeric_text(text.replace(',', "").trim_end_matches('.')).is_some()
+}
+
+/// Whether a text says in what unit the figures are ("(단위: 원)"). It stands
+/// over the last column, whichever that is. "단위" by itself is a heading.
+fn is_unit(text: &str) -> bool {
+    let text = text.trim();
+    let inside = text.trim_start_matches(['(', '[', '<']).trim_start();
+    let said = ["단위", "unit"].iter().find_map(|word| {
+        inside.get(..word.len()).filter(|start| start.eq_ignore_ascii_case(word)).map(|_| &inside[word.len()..])
+    });
+    said.is_some_and(|rest| {
+        rest.trim_start().starts_with([':', '：']) || inside.len() < text.len() && rest.starts_with(char::is_whitespace)
+    })
 }
 
 /// What tokens are read with besides the cells, so that two cells the
@@ -161,18 +175,23 @@ pub(super) fn display_label(text: &str) -> String {
     if collapsed.chars().count() > 60 { collapsed.chars().take(60).collect::<String>() + "…" } else { collapsed }
 }
 
-/// A cell's text as a column header: anything but figures. Which numbers and
-/// dates are headers, [`headers`] decides.
+/// A cell's text as a column header: anything but figures and their unit. Which
+/// numbers and dates are headers, [`headers`] decides.
 fn header_text(cell: &Cell) -> Option<String> {
-    text_of(cell).filter(|t| !only_figures(t.trim())).map(display_label)
+    text_of(cell).filter(|t| !only_figures(t.trim()) && !is_unit(t)).map(display_label)
 }
 
-/// The year that a number names, alone or with a month: 2025, 202506, 2025.06.
-/// An amount can look like one.
+/// The year that a number names, alone, with a month, or with a day: 2025,
+/// 202506, 2025.06, 20250630. An amount can look like one.
 fn year_of(n: f64) -> Option<f64> {
-    let with_month = n > 9_999.0 && (1.0..=12.0).contains(&(n % 100.0)) && n.fract() == 0.0;
-    let year = if with_month { n / 100.0 } else { n }.trunc();
-    (1900.0..=2100.0).contains(&year).then_some(year)
+    let month = |n: f64| (1.0..=12.0).contains(&(n % 100.0));
+    let year = match n {
+        _ if n.fract() != 0.0 || n < 10_000.0 => n,
+        _ if n < 1_000_000.0 => n / if month(n) { 100.0 } else { 1.0 },
+        _ if month((n / 100.0).trunc()) && (1.0..=31.0).contains(&(n % 100.0)) => n / 10_000.0,
+        _ => n,
+    };
+    (1900.0..=2100.0).contains(&year.trunc()).then_some(year.trunc())
 }
 
 /// Whether a number can be the month of a year or the day of a month.
@@ -180,9 +199,18 @@ fn month_or_day(n: f64) -> bool {
     n.fract() == 0.0 && (1.0..=31.0).contains(&n)
 }
 
-/// Which numbers of a top row head their columns: the years, also the months
-/// and days, or none. Each number comes with whether nothing is above it in its
-/// column, and one that is no heading by itself as NaN.
+/// A number in one of the top rows.
+#[derive(Clone, Copy)]
+struct Number {
+    col: u32,
+    /// NaN for one that is no heading by itself.
+    n: f64,
+    /// Whether nothing is above it in its column.
+    bare: bool,
+}
+
+/// Which of these numbers of a top row head their columns: the years, also the
+/// months and days, or none.
 ///
 /// A heading that changes with the figures would keep its column from pairing,
 /// so amounts must not pass for years (1,950) or months (3 and 4). Among
@@ -195,17 +223,17 @@ fn month_or_day(n: f64) -> bool {
 /// have the headings. Quantities step like that too, but they stand under a
 /// heading each, where above the months there is a year or a quarter here and
 /// there. The more of them have something above, the fewer may be out of order.
-fn heads(numbers: &[(f64, bool)]) -> Option<fn(f64) -> bool> {
-    let days: Vec<(f64, bool)> = numbers.iter().copied().filter(|(n, _)| month_or_day(*n)).collect();
+fn heads(numbers: &[Number]) -> Option<fn(f64) -> bool> {
+    let days: Vec<Number> = numbers.iter().copied().filter(|x| month_or_day(x.n)).collect();
     // January follows December, and the first of a month its last day.
-    let follows = |w: &&[(f64, bool)]| matches!((w[1].0 - w[0].0, w[1].0), (1.0 | -1.0, _) | (_, 1.0));
+    let follows = |w: &&[Number]| matches!((w[1].n - w[0].n, w[1].n), (1.0 | -1.0, _) | (_, 1.0));
     let follow = days.windows(2).filter(follows).count();
-    let under = days.iter().filter(|(_, bare)| !bare).count();
+    let under = days.iter().filter(|x| !x.bare).count();
     let mostly_days = days.len() > 2 && 2 * days.len() > numbers.len() && 2 * follow >= days.len() - 1 + 2 * under;
 
-    let years: Vec<(u64, f64)> = numbers.iter().filter_map(|(n, _)| Some((n.to_bits(), year_of(*n)?))).collect();
+    let years: Vec<(u64, f64)> = numbers.iter().filter_map(|x| Some((x.n.to_bits(), year_of(x.n)?))).collect();
     let mostly_years = !years.is_empty() && 2 * years.len() >= numbers.len();
-    let bare = 2 * numbers.iter().filter(|(_, bare)| *bare).count() > numbers.len();
+    let bare = 2 * numbers.iter().filter(|x| x.bare).count() > numbers.len();
     let near = || {
         let different = years.iter().map(|(n, _)| n).collect::<BTreeSet<_>>().len();
         let (first, last) =
@@ -220,8 +248,30 @@ fn heads(numbers: &[(f64, bool)]) -> Option<fn(f64) -> bool> {
     }
 }
 
-/// The header texts of each column, from the top content rows, in row order.
-fn headers(rows: &[&Row], cols: &[(u32, Vec<(u32, &Cell)>)], formats: &Formats) -> HashMap<u32, Vec<String>> {
+/// The columns that numbers of one top row head. Other figures can stand beside
+/// years, as in a second table, and how many they are must not decide: where the
+/// row as a whole says nothing, those beside each other are looked at alone.
+fn headed(numbers: &[Number]) -> HashSet<u32> {
+    let columns = |numbers: &[Number]| {
+        let names = heads(numbers)?;
+        Some(numbers.iter().filter(|x| names(x.n)).map(|x| x.col).collect::<HashSet<u32>>())
+    };
+    let alone = || numbers.chunk_by(|a, b| a.col + 1 == b.col).filter_map(columns).flatten().collect();
+    columns(numbers).unwrap_or_else(alone)
+}
+
+/// What heads a column in one of the top rows.
+struct Header {
+    row: u32,
+    text: String,
+    /// Whether it is a number, like a year or a month.
+    number: bool,
+    /// Whether it is one in a row whose columns are told apart by words too.
+    spare: bool,
+}
+
+/// The headers of each column, from the top content rows, in row order.
+fn headers(rows: &[&Row], cols: &[(u32, Vec<(u32, &Cell)>)], formats: &Formats) -> HashMap<u32, Vec<Header>> {
     // A date that shows only its weekday comes back every week, so it tells no
     // column from another.
     let date = |c: &Cell| formats.iso_date(c.style, &c.value).filter(|_| !formats.only_weekday(c.style));
@@ -235,7 +285,8 @@ fn headers(rows: &[&Row], cols: &[(u32, Vec<(u32, &Cell)>)], formats: &Formats) 
         // "2025" is a year, also typed as text; "2,025" is an amount.
         Some(if shown.contains(',') { f64::NAN } else { n })
     };
-    let mut headers: HashMap<u32, Vec<String>> = cols.iter().map(|(col, _)| (*col, Vec::new())).collect();
+    let mut headers: HashMap<u32, Vec<Header>> = cols.iter().map(|(col, _)| (*col, Vec::new())).collect();
+    let mut numbered: Vec<HashSet<u32>> = Vec::new();
     for row in rows.iter().take(HEADER_ROWS) {
         // Each cell with its column's cells, its place among them, and its number.
         let cells: Vec<_> = row
@@ -254,10 +305,11 @@ fn headers(rows: &[&Row], cols: &[(u32, Vec<(u32, &Cell)>)], formats: &Formats) 
                 Some((c, &**column, at, number(c).map(|n| if figure { f64::NAN } else { n })))
             })
             .collect();
-        let numbers: Vec<(f64, bool)> = cells.iter().filter_map(|&(_, _, at, n)| Some((n?, at == 0))).collect();
-        let names = heads(&numbers);
+        let bare = |above: &[(u32, &Cell)]| above.iter().all(|(_, c)| text_of(c).is_some_and(is_unit));
+        let numbers = cells.iter().filter_map(|&(c, column, at, n)| Some((c.col, n?, bare(&column[..at]))));
+        let headed = headed(&numbers.map(|(col, n, bare)| Number { col, n, bare }).collect::<Vec<_>>());
         for (c, column, at, n) in cells {
-            let header = if let Some(d) = date(c) {
+            let text = if let Some(d) = date(c) {
                 // A date heads a period column: the column's only date, over
                 // figures. Where dates are the records (due dates, or dates
                 // among other entries) they must not key the column.
@@ -265,11 +317,23 @@ fn headers(rows: &[&Row], cols: &[(u32, Vec<(u32, &Cell)>)], formats: &Formats) 
                 let figure = |c: &Cell| matches!(c.value, Value::Number(_)) && date(c).is_none();
                 (one_date && column.get(at + 1).is_some_and(|(_, next)| figure(next))).then_some(d)
             } else if let Some(n) = n {
-                names.is_some_and(|names| names(n)).then(|| n.to_string())
+                headed.contains(&c.col).then(|| n.to_string())
             } else {
                 header_text(c)
             };
+            let header = text.map(|text| Header { row: row.index, text, number: n.is_some(), spare: false });
             headers.entry(c.col).or_default().extend(header);
+        }
+        numbered.push(headed);
+    }
+    for (row, columns) in rows.iter().zip(numbered) {
+        let words = |col: &u32| headers[col].iter().filter(|h| !h.number).map(|h| h.text.as_str()).collect::<Vec<_>>();
+        let named: HashSet<Vec<&str>> = columns.iter().map(words).filter(|words| !words.is_empty()).collect();
+        if named.len() == columns.len() {
+            let of_row = |header: &&mut Header| header.row == row.index;
+            for col in &columns {
+                headers.entry(*col).or_default().iter_mut().filter(of_row).for_each(|header| header.spare = true);
+            }
         }
     }
     headers
@@ -292,9 +356,8 @@ pub(super) struct Grid<'a> {
     pub(super) rows: Vec<&'a Row>,
     /// Columns with content, in order, each with its content cells by row.
     pub(super) cols: Vec<(u32, Vec<(u32, &'a Cell)>)>,
-    /// Each column's header texts in the top content rows, in row order;
-    /// the first is the column's label.
-    pub(super) headers: HashMap<u32, Vec<String>>,
+    /// Each column's headers in the top content rows, in row order.
+    headers: HashMap<u32, Vec<Header>>,
     reading: Reading<'a>,
     /// With a date offset: the cells, by row and column, that show a date.
     dates: HashSet<(u32, u32)>,
@@ -362,8 +425,7 @@ impl<'a> Grid<'a> {
         let mut h = 0u64;
         let mut mix = |parts: &[&[u8]]| h = fnv(&[&h.to_le_bytes(), &fnv(parts).to_le_bytes()]);
         for (col, _) in &self.cols {
-            let header = self.headers.get(col).map(|h| h.join("/")).unwrap_or_default();
-            mix(&[&col.to_le_bytes(), header.as_bytes()]);
+            mix(&[&col.to_le_bytes(), self.header(*col, true).as_bytes()]);
         }
         for row in &self.rows {
             for c in &row.cells {
@@ -392,13 +454,28 @@ impl<'a> Grid<'a> {
         row.cells.iter().find_map(text_of)
     }
 
-    pub(super) fn column_items(&self) -> Vec<Item> {
+    /// What heads a column, with or without the spare numbers.
+    fn header(&self, col: u32, spare: bool) -> String {
+        let headers = self.headers.get(&col).into_iter().flatten().filter(|header| spare || !header.spare);
+        headers.map(|header| header.text.as_str()).collect::<Vec<_>>().join("/")
+    }
+
+    /// Whether some columns are called by words and by numbers too, so that
+    /// [`Self::column_items`] has two readings.
+    pub(super) fn has_spare_numbers(&self) -> bool {
+        self.headers.values().flatten().any(|header| header.spare)
+    }
+
+    /// The columns, with or without the spare numbers that head them.
+    pub(super) fn column_items(&self, spare: bool) -> Vec<Item> {
         self.cols
             .iter()
             .map(|(col, cells)| {
-                let header = self.headers.get(col).map(Vec::as_slice).unwrap_or_default();
+                let headers = self.headers.get(col).into_iter().flatten();
+                let left_out: Vec<u32> = headers.filter(|header| header.spare && !spare).map(|h| h.row).collect();
                 let mut tokens: Vec<u64> = cells
                     .iter()
+                    .filter(|(r, _)| !left_out.contains(r))
                     .flat_map(|(r, c)| {
                         // A column's formulas change form whenever a column they
                         // refer to moves, so they only stand in for a missing value.
@@ -409,7 +486,7 @@ impl<'a> Grid<'a> {
                     .map(|b| fnv(&[&b]))
                     .collect();
                 tokens.sort_unstable();
-                Item { key: label_key(&header.join("/")), tokens, shape: 0 }
+                Item { key: label_key(&self.header(*col, spare)), tokens, shape: 0 }
             })
             .collect()
     }
@@ -441,7 +518,7 @@ impl<'a> Grid<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{heads, label_key, numeric_text, only_figures};
+    use super::{Number, headed, is_unit, label_key, numeric_text, only_figures, year_of};
 
     #[test]
     fn labels_drop_spacing_case_and_outline_markers() {
@@ -497,12 +574,21 @@ mod tests {
         {
             assert_eq!(numeric_text(not), None, "{not}");
         }
-        // A note's number is no amount, and no heading either.
-        for figures in ["1,000", "4,5", "1.", "(3)", "12%"] {
+        // A note's number is no amount, and no heading either. Neither is a
+        // dash for zero.
+        for figures in ["1,000", "4,5", "1.", "(3)", "12%", "-", "–", "--"] {
             assert!(only_figures(figures), "{figures}");
         }
         for heading in ["1월", "2025.12.31", "1-2", "가."] {
             assert!(!only_figures(heading), "{heading}");
+        }
+        for unit in ["(단위: 원)", "( 단위 : 천원 )", "단위:원", "[단위：백만원]", "(단위 원)", "(Unit: KRW)"]
+        {
+            assert!(is_unit(unit), "{unit}");
+        }
+        for heading in ["단위", "(단위)", "단위당 원가", "(단위당)", "단위 수", "Unit price", "Units", "유닛", "원", ""]
+        {
+            assert!(!is_unit(heading), "{heading}");
         }
     }
 
@@ -511,8 +597,8 @@ mod tests {
         // How many of a row's numbers head their columns, when so many of them,
         // the first ones, have something above.
         let heading = |numbers: &[f64], under: usize| {
-            let row: Vec<(f64, bool)> = numbers.iter().enumerate().map(|(i, n)| (*n, i >= under)).collect();
-            heads(&row).map_or(0, |names| numbers.iter().filter(|n| names(**n)).count())
+            let number = |(col, n): (u32, &f64)| Number { col, n: *n, bare: col as usize >= under };
+            headed(&(0..).zip(numbers).map(number).collect::<Vec<_>>()).len()
         };
         // Years near each other do whatever is above them, in any order.
         let years: [&[f64]; 7] = [
@@ -563,5 +649,30 @@ mod tests {
             assert_eq!([heading(&row, 1), heading(&row, 4)], [4, years], "{row:?}");
         }
         assert_eq!(heading(&[1.0, 2.0, 3.0, 0.5], 0), 3);
+    }
+
+    #[test]
+    fn years_beside_other_figures_head_their_columns_all_the_same() {
+        let row = |numbers: &[(u32, f64)]| {
+            let numbers = numbers.iter().map(|&(col, n)| Number { col, n, bare: true });
+            let mut columns: Vec<u32> = headed(&numbers.collect::<Vec<_>>()).into_iter().collect();
+            columns.sort_unstable();
+            columns
+        };
+        let rates = [(6, 1300.0), (7, 1200.0), (8, 1100.0)];
+        assert_eq!(row(&[&[(2, 2025.0), (3, 2024.0)], &rates[..]].concat()), [2, 3]);
+        assert_eq!(row(&[&[(2, 2025.0), (3, 2024.0)], &rates[..1]].concat()), [2, 3]);
+        // Without a gap between them nothing tells them from amounts.
+        assert!(row(&[&[(4, 2025.0), (5, 2024.0)], &rates[..]].concat()).is_empty());
+    }
+
+    #[test]
+    fn a_year_is_read_with_its_month_and_day() {
+        for (n, year) in [(2025.0, 2025.0), (2025.06, 2025.0), (202_506.0, 2025.0), (20_250_630.0, 2025.0)] {
+            assert_eq!(year_of(n), Some(year), "{n}");
+        }
+        for amount in [1899.0, 2101.0, 202_513.0, 202_500.0, 20_251_331.0, 20_250_600.0, 20_250_632.0, 22_250_630.0] {
+            assert_eq!(year_of(amount), None, "{amount}");
+        }
     }
 }

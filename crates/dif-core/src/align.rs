@@ -82,7 +82,7 @@
 #![allow(clippy::many_single_char_names)]
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 /// Pairs below this similarity are not made by similarity; only pairing by
@@ -145,6 +145,16 @@ impl Alignment {
     /// Pairs by position: the alignment of `--align position`.
     pub fn positional(base: usize, other: usize) -> Self {
         Self { pairs: (0..base.min(other)).map(|i| (i, i)).collect(), ..Self::default() }
+    }
+
+    /// How many of the tokens found once in each whole input are in two items
+    /// that this alignment pairs: which of two alignments has more to say for it.
+    pub fn evidence(&self, base: &[Item], other: &[Item]) -> usize {
+        fn tokens(items: &[Item]) -> impl Iterator<Item = (u64, usize)> {
+            items.iter().enumerate().flat_map(|(i, it)| it.tokens.iter().map(move |&token| (token, i)))
+        }
+        let paired: HashSet<(usize, usize)> = self.pairs.iter().chain(&self.moves).copied().collect();
+        once_on_each_side(tokens(base), tokens(other)).iter().filter(|pair| paired.contains(pair)).count()
     }
 }
 
