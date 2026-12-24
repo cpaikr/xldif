@@ -1198,5 +1198,15 @@ fn a_formula_whose_result_spills_over_other_cells_has_not_changed_with_it() {
         assert_eq!(formula_changes(&entered("C1:C3", &amounts), &other), [resized]);
         assert_eq!(formula_changes(&base, &other), [resized]);
     }
-    assert_eq!(formula_changes(&entered("C1:C3", &amounts), &entered("C1:C3", &inserted)), [""; 0]);
+    for (base, other) in
+        [(&base, entered("C1:C3", &inserted)), (&entered("C1:C3", &amounts), spilled("C1:C3", &inserted))]
+    {
+        assert_eq!(formula_changes(base, &other), [""; 0]);
+    }
+    // Excel puts no row among the cells of an array that was entered, so this
+    // one was entered again, and leaves out the last line it had.
+    assert_eq!(
+        formula_changes(&entered("C1:C3", &amounts), &entered("C1:C3", &inserted)),
+        ["C1 UNIQUE(A1:A5) => C1 UNIQUE(A1:A6), expected UNIQUE(A1:A6), arrayRange C1:C3 => C1:C3"]
+    );
 }

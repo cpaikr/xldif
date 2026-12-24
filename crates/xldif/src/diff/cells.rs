@@ -61,14 +61,15 @@ fn array_tokens(range: Range) -> Vec<Token> {
 
 /// How the cells two formulas fill differ, once the base ones are carried to
 /// the other workbook. Two that spill fill what their results need, which the
-/// values say. And one that fills as many cells as before has not changed, also
-/// where a row was inserted among them, which would have stretched a range.
+/// values say. One that was entered as an array and one that spills fill the
+/// same cells when they fill as many, also where a row was inserted among them,
+/// which would have stretched a range.
 fn array_range(fb: &Formula, fo: &Formula, carry: Carry<'_>) -> Option<Property> {
     let ranges = [fb, fo].map(filled);
     let size = |r: Range| (r.last_row - r.first_row, r.last_col - r.first_col);
     let same = match ranges {
         [Some(from), Some(to)] => {
-            fb.spills && fo.spills || size(from) == size(to) || {
+            fb.spills && fo.spills || (fb.spills || fo.spills) && size(from) == size(to) || {
                 let to = array_tokens(to);
                 formula::same(&carry.follow(&array_tokens(from), &to), &to)
             }
