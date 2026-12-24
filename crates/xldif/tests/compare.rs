@@ -313,6 +313,14 @@ fn numbers_written_as_text_get_a_delta() {
 }
 
 #[test]
+fn a_note_number_has_no_delta() {
+    let base: Grid = &[&["Account", "Note"], &["Cash", "4,5"], &["Loans", "1. "]];
+    let other: Grid = &[&["Account", "Note"], &["Cash", "4,6"], &["Loans", "2. "]];
+    let c = content(&[("S", base)], &[("S", other)]);
+    assert_eq!(sheet(&c, "S").changes.iter().map(|c| c.delta).collect::<Vec<_>>(), [None, None]);
+}
+
+#[test]
 fn tolerance_and_position_mode() {
     let other: Grid = &[BS[0], BS[1], &["Cash", "100.004", "90"], BS[3], BS[4], BS[5]];
     let tolerant =

@@ -107,7 +107,8 @@ pub(super) fn strip_outline_marker(s: &str) -> &str {
 }
 
 /// A number written as text, as exported statements do: "1,234", "(1,234)",
-/// "-12.5", "12%". `None` for anything else.
+/// "-12.5", "12%". `None` for anything else, such as the numbers of notes and
+/// headings: "4,5" is notes 4 and 5, and "1." the first heading.
 pub fn numeric_text(text: &str) -> Option<f64> {
     let t = text.trim();
     let (negative, t) = match t.strip_prefix('(').and_then(|x| x.strip_suffix(')')) {
@@ -118,17 +119,26 @@ pub fn numeric_text(text: &str) -> Option<f64> {
         Some(x) => (0.01, x),
         None => (1.0, t),
     };
-    let digits: String = t.chars().filter(|c| *c != ',').collect();
-    if !digits.chars().any(|c| c.is_ascii_digit()) {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (whole, fraction) = t.split_once('.').map_or((t, None), |(whole, fraction)| (whole, Some(fraction)));
+    let whole = whole.strip_prefix(['-', '+']).unwrap_or(whole);
+    // Commas stand between groups of three digits, or there are none.
+    let grouped = |(first, rest): (&str, &str)| {
+        digits(first) && first.len() <= 3 && rest.split(',').all(|group| digits(group) && group.len() == 3)
+    };
+    let well_formed = whole.split_once(',').map_or_else(|| digits(whole), grouped);
+    // ".5" has no whole part.
+    if !(well_formed || whole.is_empty() && fraction.is_some()) || !fraction.is_none_or(digits) {
         return None;
     }
-    let well_formed =
-        digits.chars().enumerate().all(|(i, c)| c.is_ascii_digit() || c == '.' || (i == 0 && (c == '-' || c == '+')));
-    if !well_formed {
-        return None;
-    }
-    let n: f64 = digits.parse().ok()?;
+    let n: f64 = t.replace(',', "").parse().ok()?;
     Some(if negative { -n } else { n } * scale)
+}
+
+/// Whether a text is nothing but figures: an amount, or the number of a note
+/// or a heading ("4,5", "1."), which names a column no more than an amount does.
+fn only_figures(text: &str) -> bool {
+    numeric_text(text.replace(',', "").trim_end_matches('.')).is_some()
 }
 
 /// What tokens are read with besides the cells, so that two cells the
@@ -160,7 +170,7 @@ pub(super) fn header_text(cell: &Cell) -> Option<String> {
         Value::Number(n) if year(*n) => Some(format!("{n}")),
         // "2025" typed as text is a year too; "2,025" is an amount.
         Value::Text(t) if !t.contains(',') && numeric_text(t).is_some_and(year) => Some(t.trim().to_owned()),
-        _ => text_of(cell).filter(|t| numeric_text(t).is_none()).map(display_label),
+        _ => text_of(cell).filter(|t| !only_figures(t.trim())).map(display_label),
     }
 }
 
@@ -351,7 +361,7 @@ impl<'a> Grid<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{label_key, numeric_text};
+    use super::{label_key, numeric_text, only_figures};
 
     #[test]
     fn labels_drop_spacing_case_and_outline_markers() {
@@ -400,8 +410,17 @@ mod tests {
         assert_eq!(numeric_text("(1,000)"), Some(-1000.0));
         assert_eq!(numeric_text("-12.5"), Some(-12.5));
         assert_eq!(numeric_text("50%"), Some(0.5));
-        for not in ["", "-", "1-2", "abc", "12원", "1.2.3x"] {
+        assert_eq!(numeric_text("+1,234.50"), Some(1234.5));
+        assert_eq!(numeric_text("-.5"), Some(-0.5));
+        for not in ["", "-", ".", "1-2", "abc", "12원", "1.2.3", "4,5", "4,5,6", "1,2345", "1234,567", ",123", "1.", "0.1,234"] {
             assert_eq!(numeric_text(not), None, "{not}");
+        }
+        // A note's number is no amount, and no heading either.
+        for figures in ["1,000", "4,5", "1.", "(3)", "12%"] {
+            assert!(only_figures(figures), "{figures}");
+        }
+        for heading in ["1월", "2025.12.31", "1-2", "가."] {
+            assert!(!only_figures(heading), "{heading}");
         }
     }
 }

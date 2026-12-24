@@ -30,9 +30,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: wrong or missing results
 
-3. **Note numbers get a difference.** `grid.rs::numeric_text` drops every
-   comma, so the text `"4,5"` changed to `"4,6"` has `delta: 1`. Accept
-   commas only between groups of three digits.
 5. **Data tables.** Changing the input cell (`r1`) reports nothing, and a
    formula replaced by a data table reads as a formula removed. `r1`, `r2`,
    `dt2D`, `dtr`, `del1`, and `del2` are not read. Decided: read the text as
