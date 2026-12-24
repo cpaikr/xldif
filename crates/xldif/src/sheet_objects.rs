@@ -109,7 +109,11 @@ fn attributes(e: &Element, skip: &[&str]) -> Vec<String> {
 /// list has its value in an `<f>`, not in an attribute. The lowest and the
 /// highest value of the cells have none, though Excel 2007 and other programs
 /// write one there (from memory).
-fn threshold(mut e: Element, p: &mut Parser<'_>) -> Result<Element, Error> {
+///
+/// A value that is no number is a formula, whatever the type (`num` with
+/// `$C$5`). It goes to the rule's `formulas`, which follow the cells they read,
+/// and the threshold says that it has one: the first such has the first of them.
+fn threshold(mut e: Element, p: &mut Parser<'_>, formulas: &mut Vec<String>) -> Result<Element, Error> {
     let value = p.text_of("f", &[])?;
     if !value.is_empty() {
         e.attrs.push(Attribute { name: "val".to_owned(), value, prefixed: false });
@@ -117,13 +121,18 @@ fn threshold(mut e: Element, p: &mut Parser<'_>) -> Result<Element, Error> {
     if matches!(e.attr("type"), Some("min" | "max" | "autoMin" | "autoMax")) {
         e.attrs.retain(|a| a.name != "val");
     }
+    let is_number = |text: &str| text.trim().parse::<f64>().is_ok_and(f64::is_finite);
+    if let Some(value) = e.attrs.iter_mut().find(|a| a.name == "val" && !is_number(&a.value)) {
+        formulas.push(std::mem::replace(&mut value.value, "formula".to_owned()));
+    }
     Ok(e)
 }
 
-/// Writes a part of a rule (just started) with what is inside it.
-fn describe(out: &mut String, e: &Element, p: &mut Parser<'_>) -> Result<(), Error> {
+/// Writes a part of a rule (just started) with what is inside it, but for the
+/// formulas of its thresholds.
+fn describe(out: &mut String, e: &Element, p: &mut Parser<'_>, formulas: &mut Vec<String>) -> Result<(), Error> {
     if e.name == "cfvo" {
-        let _ = write!(out, "cfvo({}){{}}", attributes(&threshold(e.clone(), p)?, &[]).join(","));
+        let _ = write!(out, "cfvo({}){{}}", attributes(&threshold(e.clone(), p, formulas)?, &[]).join(","));
         return Ok(());
     }
     out.push_str(&e.name);
@@ -134,7 +143,7 @@ fn describe(out: &mut String, e: &Element, p: &mut Parser<'_>) -> Result<(), Err
     out.push('{');
     loop {
         match p.next()? {
-            Event::Start(c) => describe(out, &c, p)?,
+            Event::Start(c) => describe(out, &c, p, formulas)?,
             Event::End(_) => break,
             Event::Text(text) if text.trim().is_empty() => {}
             Event::Text(text) => _ = write!(out, "{:?}", text.trim()),
@@ -308,8 +317,9 @@ impl ConditionalFormats {
     /// Reads a `<cfRule>` (just started), described by its attributes (priority
     /// left out, since reordering rules renumbers it), the style it applies
     /// (the resolved differential format, not its index, which renumbers
-    /// whenever a rule is added elsewhere), and its children: formulas, color
-    /// scales, data bars, and icon sets with their thresholds and colors.
+    /// whenever a rule is added elsewhere), and its children: formulas, also
+    /// those of thresholds, and color scales, data bars, and icon sets with
+    /// their thresholds and colors.
     fn rule(
         &mut self,
         c: &Element,
@@ -340,7 +350,7 @@ impl ConditionalFormats {
                     "extLst" => id = half_id(&p.text_of("id", &[])?),
                     _ => {
                         rest.push_str("; ");
-                        describe(&mut rest, &child, p)?;
+                        describe(&mut rest, &child, p, &mut formulas)?;
                     }
                 },
                 Event::End(_) => break,

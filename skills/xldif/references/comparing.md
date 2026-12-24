@@ -125,6 +125,9 @@ when Excel only wrote them another way:
   another sheet. A data bar has two halves, and its text two `dataBar{…}`: the
   first has the colour, for every version of Excel; the second has the
   thresholds, lengths, border, and axis that versions after 2007 use.
+- A threshold of a color scale, data bar, or icon set that reads a cell says
+  `val=formula`, and the formulas stand after the rule in the order of the
+  thresholds: `; formula=$C$5`. They follow the cells, like a rule's own.
 - A drop-down whose items hold commas shows them quoted, and each quote twice:
   `"""1,000"",2"` offers `1,000` and `2`.
 - A comment or a table is always listed, on inserted and deleted rows too.

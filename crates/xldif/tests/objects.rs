@@ -538,9 +538,58 @@ fn a_rules_text_tells_its_properties_apart() {
         changed(Kind::ConditionalFormat, &bar(r#"type="min""#), &bar(r#"val="Lists!$A$1" type="formula""#)),
         [concat!(
             "Changed rule type=dataBar; dataBar{cfvo(type=min){}cfvo(type=max){}color(rgb=FF638EC6){}}",
-            r#"→type=dataBar; dataBar{cfvo(type=formula,val="Lists!$A$1"){}cfvo(type=max){}color(rgb=FF638EC6){}}"#
+            "→type=dataBar; dataBar{cfvo(type=formula,val=formula){}cfvo(type=max){}color(rgb=FF638EC6){}}",
+            "; formula=Lists!$A$1"
         )]
     );
+}
+
+/// A threshold can read a cell, which is a formula whatever its type is called.
+#[test]
+fn a_threshold_follows_the_cell_it_reads() {
+    let inserted: Vec<&str> = std::iter::once("note").chain(LINES).collect();
+    // The middle of a scale, and both halves of a data bar.
+    let scale = |kind: &str, value: &str| {
+        format!(
+            r#"<cfRule type="colorScale" priority="1"><colorScale><cfvo type="min"/><cfvo type="{kind}" val="{value}"/><cfvo type="percent" val="90"/><color rgb="FFFF0000"/><color rgb="FFFFFF00"/><color rgb="FF00FF00"/></colorScale></cfRule>"#
+        )
+    };
+    let on =
+        |range: &str, rule: &str| format!(r#"<conditionalFormatting sqref="{range}">{rule}</conditionalFormatting>"#);
+    let bar = |range: &str, value: &str| {
+        let main = format!(
+            r#"<cfRule type="dataBar" priority="1"><dataBar><cfvo type="num" val="{value}"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar><extLst><ext uri="u"><x14:id xmlns:x14="x">A</x14:id></ext></extLst></cfRule>"#
+        );
+        let half = format!(
+            r#"<x14:cfRule type="dataBar" id="A"><x14:dataBar><x14:cfvo type="num"><xm:f>{value}</xm:f></x14:cfvo><x14:cfvo type="autoMax"/></x14:dataBar></x14:cfRule>"#
+        );
+        on(range, &main) + &extended_formats(&[(range, &half)])
+    };
+    let changes = |base: &str, other: &str| {
+        let [there, back] = both_ways(&sheet(&LINES, base, &[]), &sheet(&inserted, other, &[]));
+        assert_eq!(there.len(), back.len());
+        there
+    };
+    for kind in ["num", "formula", "percentile"] {
+        let base = on("B2:B8", &scale(kind, "$C$5*2"));
+        assert_eq!(changes(&base, &on("B3:B9", &scale(kind, "$C$6*2"))), [""; 0], "{kind}");
+        // It reads another cell where Excel did not adjust it.
+        let stale = sheet(&inserted, &on("B3:B9", &scale(kind, "$C$5*2")), &[]);
+        let c = compare("a", &sheet(&LINES, &base, &[]), "b", &stale, CompareOptions::default());
+        let rules = of_kind(&c, Kind::ConditionalFormat);
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].expected.as_ref().unwrap().ends_with("; formula=$C$6*2"), "{rules:?}");
+    }
+    assert_eq!(changes(&bar("B2:B8", "$C$5"), &bar("B3:B9", "$C$6")), [""; 0]);
+    assert_eq!(changes(&bar("B2:B8", "$C$5"), &bar("B3:B9", "$C$7")).len(), 1);
+    // Which threshold reads the cell is said, and a number is one.
+    let number = changes(&on("B2:B8", &scale("num", "$C$5")), &on("B3:B9", &scale("num", "5.5")));
+    assert_eq!(number.len(), 1);
+    assert!(
+        number[0].contains("cfvo(type=min){}cfvo(type=num,val=formula){}cfvo(type=percent,val=90){}"),
+        "{number:?}"
+    );
+    assert!(number[0].contains("; formula=$C$5→") && number[0].contains("cfvo(type=num,val=5.5){}"), "{number:?}");
 }
 
 #[test]
