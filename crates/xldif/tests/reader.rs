@@ -172,8 +172,16 @@ fn malformed_parts_fail_with_stable_codes() {
 fn book_with_unread_content() -> Vec<u8> {
     let main = xldif_fixtures::raw::MAIN_NS;
     let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    // Two pictures, an error as it is, and an error of a formula, which Excel
+    // may tell more of.
+    let pictures = r##"<c r="B1" t="e" vm="1"><v>#VALUE!</v></c><c r="C1" t="e" vm="2"><v>#VALUE!</v></c><c r="D1" t="e"><v>#VALUE!</v></c><c r="E1" t="e" vm="3"><f>F1:F9</f><v>#VALUE!</v></c>"##;
+    // A query that fills a table is related to the table, named here twice.
+    let query = format!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/queryTable" Target="../queryTables/queryTable1.xml"/></Relationships>"#
+    );
     RawBook::new()
         .workbook_before(r#"<workbookProtection lockStructure="1"/>"#)
+        .part("xl/tables/_rels/table1.xml.rels", query.as_bytes())
         // A link to a program's data, not to a workbook: it names no file.
         .workbook_rel("externalLink", "externalLinks/externalLink1.xml")
         .workbook_after(r#"<externalReferences><externalReference r:id="rIdX1"/></externalReferences>"#)
@@ -183,10 +191,15 @@ fn book_with_unread_content() -> Vec<u8> {
                 .as_bytes(),
         )
         .workbook_rel("vbaProject", "vbaProject.bin")
+        .workbook_rel("connections", "connections.xml")
+        .workbook_rel("powerPivotData", "model/item.data")
+        .workbook_rel("slicerCache", "slicerCaches/slicerCache1.xml")
+        .workbook_rel("TimelineCache", "timelineCaches/timelineCache1.xml")
+        .workbook_rel("Python", "python.xml")
         .sheet_part(
             "Data",
             &format!(
-                r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><sheetProtection sheet="1"/><protectedRanges><protectedRange sqref="A1" name="r"/></protectedRanges><autoFilter ref="A1:A1"/><extLst><ext uri="x"/><ext uri="x"><x14:slicerList xmlns:x14="x"><x14:slicer r:id="rId9" xmlns:r="r"/></x14:slicerList></ext><ext><x14:sparklineGroups xmlns:x14="x"><x14:sparklineGroup/></x14:sparklineGroups></ext><ext><x15:timelineRefs xmlns:x15="x"/></ext><ext><x14:protectedRanges xmlns:x14="x"/></ext><ext><x14:ignoredErrors xmlns:x14="x"/></ext><ext><new xmlns="x"><conditionalFormatting/></new></ext></extLst></worksheet>"#
+                r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>1</v></c>{pictures}</row></sheetData><sheetProtection sheet="1"/><protectedRanges><protectedRange sqref="A1" name="r"/></protectedRanges><scenarios current="0"><scenario name="low"/></scenarios><autoFilter ref="A1:A1"/><ignoredErrors><ignoredError sqref="A1" numberStoredAsText="1"/></ignoredErrors><extLst><ext uri="x"/><ext uri="x"><x14:slicerList xmlns:x14="x"><x14:slicer r:id="rId9" xmlns:r="r"/></x14:slicerList></ext><ext><x14:sparklineGroups xmlns:x14="x"><x14:sparklineGroup/></x14:sparklineGroups></ext><ext><x15:timelineRefs xmlns:x15="x"/></ext><ext><x14:protectedRanges xmlns:x14="x"/></ext><ext><x14:ignoredErrors xmlns:x14="x"/></ext><ext><new xmlns="x"><conditionalFormatting/></new></ext></extLst></worksheet>"#
             ),
         )
         .sheet("Plain", r#"<row r="1"><c r="A1"><v>2</v></c></row>"#)
@@ -194,39 +207,49 @@ fn book_with_unread_content() -> Vec<u8> {
         .part(
             "xl/worksheets/_rels/sheet1.xml.rels",
             format!(
-                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/drawing" Target="../drawings/drawing1.xml"/><Relationship Id="rId2" Type="{rel}/table" Target="../tables/table1.xml"/><Relationship Id="rId3" Type="{rel}/table" Target="../tables/table2.xml"/><Relationship Id="rId4" Type="{rel}/pivotTable" Target="../pivotTables/pivotTable1.xml"/><Relationship Id="rId5" Type="{rel}/oleObject" Target="../embeddings/oleObject1.bin"/><Relationship Id="rId6" Type="{rel}/ctrlProp" Target="../ctrlProps/ctrlProp1.xml"/><Relationship Id="rId7" Type="{rel}/package" Target="../embeddings/doc1.docx"/><Relationship Id="rId8" Type="{rel}/control" Target="../activeX/activeX1.xml"/></Relationships>"#
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="{rel}/drawing" Target="../drawings/drawing1.xml"/><Relationship Id="rId2" Type="{rel}/table" Target="../tables/table1.xml"/><Relationship Id="rId3" Type="{rel}/table" Target="../tables/table2.xml"/><Relationship Id="rId4" Type="{rel}/pivotTable" Target="../pivotTables/pivotTable1.xml"/><Relationship Id="rId5" Type="{rel}/oleObject" Target="../embeddings/oleObject1.bin"/><Relationship Id="rId6" Type="{rel}/ctrlProp" Target="../ctrlProps/ctrlProp1.xml"/><Relationship Id="rId7" Type="{rel}/package" Target="../embeddings/doc1.docx"/><Relationship Id="rId8" Type="{rel}/control" Target="../activeX/activeX1.xml"/><Relationship Id="rId9" Type="{rel}/queryTable" Target="../queryTables/queryTable2.xml"/><Relationship Id="rId10" Type="{rel}/table" Target="../tables/table1.xml"/></Relationships>"#
             )
             .as_bytes(),
         )
         .build()
 }
 
+/// What each `not_compared` warning names.
+fn not_compared(book: &Workbook) -> Vec<&str> {
+    let named = book.warnings.iter().filter(|w| w.code == "not_compared");
+    named.map(|w| w.message.split_once(": ").unwrap().1).collect()
+}
+
 #[test]
 fn content_the_model_does_not_hold_is_named_in_one_warning() {
     let book = read_bytes(book_with_unread_content()).unwrap();
-    let unread: Vec<&str> =
-        book.warnings.iter().filter(|w| w.code == "not_compared").map(|w| w.message.as_str()).collect();
-    assert_eq!(unread.len(), 1, "{:?}", book.warnings);
-    for what in [
-        "workbook protection (1)",
-        "external links that name no workbook file (1)",
+    // Neither the filter, whose range and hidden rows are compared, nor an
+    // ignored error is named.
+    let named = [
+        "Python code (1)",
         "VBA macros (1)",
+        "chart sheets (1)",
+        "data connections (1)",
+        "data model (1)",
+        "drawings (charts, pictures, shapes) (1)",
+        "embedded objects and form controls (4)",
+        "external links that name no workbook file (1)",
+        "other extensions (1)",
+        "pictures in cells and linked data types (2)",
+        "pivot tables (1)",
+        "protected ranges (2)",
+        "query tables (2)",
+        "scenarios (1)",
         "sheet protection (1)",
+        "slicer caches (1)",
         "slicers (1)",
         "sparklines (1)",
+        "tables (3)",
+        "timeline caches (1)",
         "timelines (1)",
-        "protected ranges (1)",
-        "other extensions (1)",
-        "drawings (charts, pictures, shapes) (1)",
-        "tables (2)",
-        "pivot tables (1)",
-        "embedded objects and form controls (4)",
-        "chart sheets (1)",
-    ] {
-        assert!(unread[0].contains(what), "{what}: {}", unread[0]);
-    }
-    // A filter is not named: its range and hidden rows are compared.
-    assert!(!unread[0].contains("filter"), "{}", unread[0]);
+        "workbook protection (1)",
+    ];
+    assert_eq!(not_compared(&book), [named.join(", ")]);
     // The cells beside that content are still read.
     assert_eq!(cell(&book, "Data", 1, 1).value, Value::Number(1.0));
     assert_eq!(book.external_links, [""]);

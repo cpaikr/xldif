@@ -1280,6 +1280,7 @@ fn kinds_named(list: &str) -> String {
         ("workbook protection", "통합 문서 보호"),
         ("sheet protection", "시트 보호"),
         ("pivot tables", "피벗 테이블"),
+        ("query tables", "쿼리 테이블"),
         ("chart sheets", "차트 시트"),
         ("VBA macros", "VBA 매크로"),
         ("defined names", "이름 정의"),
@@ -1295,6 +1296,13 @@ fn kinds_named(list: &str) -> String {
         ("sparklines", "스파크라인"),
         ("slicers", "슬라이서"),
         ("timelines", "시간 표시 막대"),
+        ("slicer caches", "슬라이서 캐시"),
+        ("timeline caches", "시간 표시 막대 캐시"),
+        ("pictures in cells and linked data types", "셀에 넣은 그림과 연결된 데이터 형식"),
+        ("data connections", "데이터 연결"),
+        ("data model", "데이터 모델"),
+        ("scenarios", "시나리오"),
+        ("Python code", "Python 코드"),
         ("protected ranges", "편집을 허용한 범위"),
         ("other extensions", "그 밖의 확장 기능"),
     ]
@@ -1454,6 +1462,11 @@ mod tests {
                 "not_compared",
                 "base: this workbook has parts xldif does not read: other extensions (1), protected ranges (1), slicers (2), sparklines (3), timelines (1)",
                 "읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: 그 밖의 확장 기능 (1), 편집을 허용한 범위 (1), 슬라이서 (2), 스파크라인 (3), 시간 표시 막대 (1).",
+            ),
+            (
+                "not_compared",
+                "base: this workbook has parts xldif does not read: Python code (1), data connections (1), data model (1), pictures in cells and linked data types (4), pivot tables (1), query tables (2), scenarios (1), slicer caches (2), tables (3), timeline caches (1)",
+                "읽지 않는 내용이 있어, 그 변경은 보고하지 않습니다: Python 코드 (1), 데이터 연결 (1), 데이터 모델 (1), 셀에 넣은 그림과 연결된 데이터 형식 (4), 피벗 테이블 (1), 쿼리 테이블 (2), 시나리오 (1), 슬라이서 캐시 (2), 표 (3), 시간 표시 막대 캐시 (1).",
             ),
             (
                 "part_missing",

@@ -122,7 +122,8 @@ fn unread_element(name: &str, extension: bool) -> Option<&'static str> {
         "sparklineGroups" => Some("sparklines"),
         "slicerList" => Some("slicers"),
         "timelineRefs" => Some("timelines"),
-        "protectedRanges" if extension => Some("protected ranges"),
+        "protectedRanges" => Some("protected ranges"),
+        "scenarios" => Some("scenarios"),
         "ignoredErrors" => None,
         _ => extension.then_some("other extensions"),
     }
@@ -145,15 +146,33 @@ fn related_element(name: &str) -> Option<&'static str> {
     }
 }
 
-/// A part related to a worksheet that the model does not hold. Excel was
-/// seen to write `ctrlProp` for a form control and `package` for an embedded
-/// Office document; `oleObject` and `control` (for `ActiveX` controls) are from ECMA-376,
-/// unverified.
+/// A part related to the workbook that the model does not hold. The kinds of
+/// the caches and of Python code are from [MS-XLSX] 2.1, the others from
+/// ECMA-376 and, for the data model, from memory. Only `vbaProject` was seen in
+/// a saved file.
+fn unread_workbook_part(kind: &str) -> Option<&'static str> {
+    match kind.to_ascii_lowercase().as_str() {
+        "vbaproject" => Some("VBA macros"),
+        // The formula that runs it names it by number.
+        "python" => Some("Python code"),
+        "connections" => Some("data connections"),
+        "powerpivotdata" => Some("data model"),
+        "slicercache" => Some("slicer caches"),
+        "timelinecache" => Some("timeline caches"),
+        _ => None,
+    }
+}
+
+/// A part related to a worksheet, or to a table on it, that the model does not
+/// hold. Excel was seen to write `ctrlProp` for a form control and `package`
+/// for an embedded Office document; `oleObject`, `control` (for `ActiveX`
+/// controls), and `queryTable` are from ECMA-376, unverified.
 fn unread_sheet_part(kind: &str) -> Option<&'static str> {
     match kind {
         "drawing" => Some("drawings (charts, pictures, shapes)"),
         "table" => Some("tables"),
         "pivotTable" => Some("pivot tables"),
+        "queryTable" => Some("query tables"),
         "oleObject" | "package" | "control" | "ctrlProp" => Some("embedded objects and form controls"),
         _ => None,
     }
@@ -218,9 +237,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
     if wb.protected {
         notes.kind(NOT_COMPARED, "workbook protection");
     }
-    for _ in rels.iter().filter(|r| r.kind == "vbaProject") {
-        notes.kind(NOT_COMPARED, "VBA macros");
-    }
+    rels.iter().filter_map(|r| unread_workbook_part(&r.kind)).for_each(|what| notes.kind(NOT_COMPARED, what));
     // Formulas keep `[1]Sheet!A1`; which file `[1]` names is here. A link part
     // is read once, however often it is listed. Each listing is charged for the
     // address it holds, or counted in the warning of what it lacks.
@@ -273,10 +290,15 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                     SheetContext { shared: &shared, rels: &sheet_rels, styles: &styles, date1904: wb.date1904 };
                 parse_sheet(&text, &rel.target, &context, &mut sheet, &mut budget, &mut notes)?;
                 sheet.comments = read_comments(pkg, &sheet_rels, &people, &mut budget, &mut notes)?;
-                sheet_rels
-                    .iter()
-                    .filter_map(|r| unread_sheet_part(&r.kind))
-                    .for_each(|what| notes.kind(NOT_COMPARED, what));
+                let mut unread = |rels: &Relationships| {
+                    let kinds = rels.iter().filter_map(|r| unread_sheet_part(&r.kind));
+                    kinds.for_each(|what| notes.kind(NOT_COMPARED, what));
+                };
+                unread(&sheet_rels);
+                // A query that fills a table is related to the table.
+                for table in parts(&sheet_rels, "table") {
+                    unread(&pkg.relationships(table)?);
+                }
             }
             (Some(_), Some(_)) => notes.kind(NOT_COMPARED, "chart sheets"),
             (None, _) => notes.place(SHEET_PART_MISSING, || format!("{:?}", entry.name)),
@@ -525,6 +547,14 @@ struct RawCell {
     formula: Option<Formula>,
 }
 
+/// The parts of one kind that `rels` names, each once, however many of them
+/// name it.
+fn parts<'a>(rels: &'a Relationships, kind: &str) -> Vec<&'a str> {
+    let mut seen = HashSet::new();
+    let targets = rels.iter().filter(|r| r.kind == kind && !r.external).map(|r| r.target.as_str());
+    targets.filter(|t| seen.insert(*t)).collect()
+}
+
 /// A sheet's notes and threaded comments, one for a cell, in row order.
 /// Excel also saves a legacy note for each threaded comment (for older
 /// versions); a cell with a thread keeps only the thread, so one comment is
@@ -536,20 +566,14 @@ fn read_comments<R: Read + Seek>(
     budget: &mut Budget,
     notes: &mut Notes,
 ) -> Result<Vec<Comment>, Error> {
-    // A part is read once, however many relationships name it.
-    let parts = |kind: &str| -> Vec<&str> {
-        let mut seen = HashSet::new();
-        let targets = rels.iter().filter(|r| r.kind == kind && !r.external).map(|r| r.target.as_str());
-        targets.filter(|t| seen.insert(*t)).collect()
-    };
     let mut threads = BTreeMap::new();
-    for part in parts("threadedComment") {
+    for part in parts(rels, "threadedComment") {
         if let Some(text) = part_text(pkg, part, "threaded comments", notes)? {
             crate::sheet_objects::threaded_comments(&text, part, people, &mut threads, budget)?;
         }
     }
     let mut comments = BTreeMap::new();
-    for part in parts("comments") {
+    for part in parts(rels, "comments") {
         let Some(text) = part_text(pkg, part, "comments", notes)? else { continue };
         for note in crate::sheet_objects::legacy_comments(&text, part, budget)? {
             let cell = (note.row, note.col);
@@ -682,6 +706,15 @@ fn parse_sheet(
                         // Many cells may name one text, and each is compared.
                         budget.take_n(runs.len())?;
                         sheet.text_runs.insert((row_index, col), runs);
+                    }
+                    // Excel shows a picture placed in a cell, or a linked data
+                    // type, from its index into the value metadata, and gives
+                    // the cell an error for programs that know neither (from
+                    // memory, not seen in a saved file). A formula with such a
+                    // result is compared, and an error that Excel tells more of
+                    // (`#SPILL!`) has an index too.
+                    if kind == "e" && raw.formula.is_none() && e.attr("vm").is_some_and(|vm| vm != "0") {
+                        notes.kind(NOT_COMPARED, "pictures in cells and linked data types");
                     }
                     let value = match type_value(&kind, raw.value, raw.inline, context) {
                         Ok(v) => v,
