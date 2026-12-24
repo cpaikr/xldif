@@ -151,11 +151,12 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   writes for folded cells 32 MB, and then 100. A formula of more than 64 KB,
   where Excel allows 8,192 characters, is compared as it is written. In the
   report, a sheet's object changes together mark at most as many cells as a
-  grid may have (250,000), the narrowest first; the others are listed under
-  the grids. A report lists at most 20,000 changes, draws at most 1,000,000
-  cells, and writes long texts whole up to 16 MB in its grids and as much
-  again in its changes, then only their start. It says what it leaves out, by
-  sheet and kind, and its counts stay whole. Alignment work is capped per gap; a gap beyond the cap, with
+  grid may have (250,000), and those of all sheets 1,000,000, the narrowest
+  first; the others are listed under the grids. A report lists at most 20,000
+  changes, draws at most 1,000,000 cells, and writes long texts whole up to
+  16 MB in its grids and as much again in its changes, then only their start,
+  in both grids alike. It says what it leaves out, by sheet and kind, and its
+  counts stay whole. Alignment work is capped per gap; a gap beyond the cap, with
   no evidence to split it, is paired from its ends, searched only near its
   diagonal, or paired by position, each with an `alignment_fallback`
   warning: the best alignment may have been missed. The same goes for sheets

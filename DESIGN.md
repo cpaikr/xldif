@@ -233,7 +233,8 @@ all their digits where 15 don't tell them apart. A value of another type
 pptdif's search, over the cells the report draws, both sides and every
 sheet: sheets with no change, rows a large sheet leaves out, and the
 middle of a folded run are not drawn, so they are not searched; the
-field's tooltip says so. Commas
+field's tooltip says so, and that a text cut for want of room is found only
+by its start. Commas
 between digits are ignored. Enter steps through matches, opening their
 sheet, and goes on from the open sheet when the reader has moved; the 변경
 내역만 switch (Alt+C) limits it to changed cells.
