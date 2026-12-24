@@ -185,6 +185,15 @@ pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Err
             Event::Start(c) => match c.name.as_str() {
                 "formula1" | "formula2" => formulas.push(p.text_until_end(&[])?.trim().to_owned()),
                 "sqref" => sqref = p.text_until_end(&[])?,
+                // Items that hold a comma are quoted here, and the copy for
+                // older programs, in the `<mc:Fallback>` after it, divides
+                // them ([MS-XLSX] 2.4.66; not seen in a saved file). They are
+                // no formula: an item may read like a cell's name.
+                "list" => {
+                    let items = decode_xstring(&p.text_until_end(&[])?).replace('"', "\"\"");
+                    formulas.push(format!("\"{items}\""));
+                }
+                "Fallback" if !formulas.is_empty() => p.skip_element()?,
                 _ => depth += 1,
             },
             Event::End(_) => depth -= 1,

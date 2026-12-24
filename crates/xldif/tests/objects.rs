@@ -1463,6 +1463,38 @@ fn a_rule_says_the_same_in_either_list() {
     assert_eq!(in_main.sheets[0].conditional_formats.len(), 1);
 }
 
+/// Excel keeps a drop-down whose items hold commas as it was typed, and for
+/// older programs a copy that divides them.
+#[test]
+fn a_drop_down_is_its_items_not_the_copy_that_divides_them() {
+    let book = |items: &str| {
+        sheet(
+            &LINES,
+            &format!(
+                r#"<dataValidations><dataValidation type="list" sqref="B2:B10"><mc:AlternateContent xmlns:mc="m" xmlns:x12ac="x"><mc:Choice Requires="x12ac"><x12ac:list>{items}</x12ac:list></mc:Choice><mc:Fallback><formula1>"1,000,2"</formula1></mc:Fallback></mc:AlternateContent></dataValidation></dataValidations>"#
+            ),
+            &[],
+        )
+    };
+    let one = book(r#""1,000",2"#);
+    assert_eq!(one.sheets[0].validations[0].formulas, [r#""""1,000"",2""#]);
+    assert_eq!(both_ways(&one, &one), [[""; 0]; 2]);
+    assert_eq!(
+        objects(&one, &book(r#"1,"000,2""#)),
+        [r#"validation Changed rule type=list; formula="""1,000"",2"→type=list; formula="1,""000,2""""#]
+    );
+    // An item that reads like a cell's name does not follow its row.
+    let items = r#""1,000",A9"#;
+    let rows = |lines: &[&str], sqref: &str| {
+        let rule = format!(r#"<dataValidation type="list" sqref="{sqref}"><list>{items}</list></dataValidation>"#);
+        sheet(lines, &format!("<dataValidations>{rule}</dataValidations>"), &[])
+    };
+    assert_eq!(both_ways(&rows(&LINES, "B2:B10"), &rows(&inserted(), "B2:B11")), [[""; 0]; 2]);
+    // A choice that says nothing xldif reads leaves the copy.
+    let unknown = r#"<dataValidations><dataValidation type="list" sqref="B2:B10"><mc:AlternateContent xmlns:mc="m"><mc:Choice Requires="new"><entries/></mc:Choice><mc:Fallback><formula1>"1,2"</formula1></mc:Fallback></mc:AlternateContent></dataValidation></dataValidations>"#;
+    assert_eq!(sheet(&LINES, unknown, &[]).sheets[0].validations[0].formulas, [r#""1,2""#]);
+}
+
 /// A drop-down that takes its entries from another sheet is a rule like any
 /// other: it follows its rows and the rows of the sheet it reads.
 #[test]
