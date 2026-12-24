@@ -166,8 +166,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   program. So is a workbook that lists no sheets, or two whose names are
   equal without regard to case: a formula would not say which one it reads.
   Of two defined names of one scope, two notes on one cell, or two tables of
-  one name, the first is read and a `duplicate_entry` warning counts the others, so a workbook never
-  differs from itself. A part or address that the file refers to but does not
+  one name, the first is read and a `duplicate_entry` warning counts the
+  others, so a workbook never differs from itself. A part or address that the file refers to but does not
   hold reads as absent, and so does the formula of a cell that shares it with
   a cell that is not there; `part_missing` and `formula_missing` count them.
   Those are warnings because a sound file may refer to a part it lacks.
@@ -315,8 +315,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   formatting where `--summary` without `--formats` would not.
   A sheet's `counts` and `objectCounts` count every change by kind,
   whatever a listing leaves out, with value changes on cells a formula or a
-  pivot table fills apart as `valueComputed`. `omitted` uses the same keys, whichever
-  filter or the limit left a change out, so for every sheet and key the
+  pivot table fills apart as `valueComputed`. `omitted` uses the same keys,
+  whichever filter or the limit left a change out, so for every sheet and key the
   changes listed (a computed value carries `computed: true`) plus those
   omitted are the count. `--limit` (default 100) is shared across
   buckets of one sheet's, or the workbook's, changes of one kind

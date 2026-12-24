@@ -249,8 +249,8 @@ when Excel only wrote them another way:
   in a formula). The whole text was compared; `(the two differ further on)`
   says that the difference is in the part left out.
 - A `duplicate_entry` warning means the file holds two defined names, two
-  notes, or two tables of one name where Excel allows one, and only the first was compared. A program
-  other than Excel wrote or damaged it.
+  notes, or two tables of one name where Excel allows one, and only the first
+  was compared. A program other than Excel wrote or damaged it.
 - A `part_missing`, `formula_missing`, or `sheet_part_missing` warning means
   the file lacks something it refers to: comments, styles, link addresses, a
   shared formula's first cell, or a sheet. What is missing reads as absent, so
