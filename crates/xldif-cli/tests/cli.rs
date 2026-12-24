@@ -171,6 +171,42 @@ fn how_a_workbook_calculates_is_said_with_its_values() {
     );
 }
 
+/// A figure is what the last save left, so each command says when that may not
+/// be what the formulas give, and `compare` of which workbook.
+#[test]
+fn figures_that_may_be_stale_are_warned_of() {
+    let work = Work::new();
+    let book = |name: &str, calc: &str, value: &str| {
+        let row = format!(r#"<row r="1"><c r="A1"><v>5</v></c><c r="B1"><f>A1*2</f>{value}</c></row>"#);
+        let book = xldif_fixtures::raw::RawBook::new().sheet("S", &row).workbook_after(calc);
+        work.file(name, &book.build())
+    };
+    let sound = book("sound.xlsx", "<calcPr/>", "<v>10</v>");
+    for (calc, value, code, mode) in [
+        ("<calcPr/>", "<v>10</v>", None, "auto"),
+        (r#"<calcPr calcMode="autoNoTable"/>"#, "<v>10</v>", None, "autoNoTable"),
+        (r#"<calcPr calcMode="manual"/>"#, "<v>10</v>", Some("manual_calculation"), "manual"),
+        (r#"<calcPr fullCalcOnLoad="1"/>"#, "<v>10</v>", Some("full_calc_on_load"), "auto"),
+        ("<calcPr/>", "", Some("formula_without_value"), "auto"),
+    ] {
+        let stale = book("stale.xlsx", calc, value);
+        let warned = |args: &[&str]| {
+            let env = ok(&xldif(args.iter().copied()), args[0]);
+            let warnings = env["warnings"].as_array().unwrap().iter();
+            let text = |w: &Value, key: &str| w[key].as_str().unwrap().to_owned();
+            (warnings.map(|w| (text(w, "code"), text(w, "message"))).collect::<Vec<_>>(), env)
+        };
+        let (alone, env) = warned(&["inspect", s(&stale)]);
+        assert_eq!(alone.iter().map(|(code, _)| code.as_str()).collect::<Vec<_>>(), Vec::from_iter(code), "{calc}");
+        assert_eq!(env["result"]["calculation"]["mode"], mode);
+        assert_eq!(warned(&["cells", s(&stale)]).0, alone);
+        for (args, side) in [([s(&stale), s(&sound)], "base"), ([s(&sound), s(&stale)], "other")] {
+            let of_side: Vec<_> = alone.iter().map(|(code, says)| (code.clone(), format!("{side}: {says}"))).collect();
+            assert_eq!(warned(&["compare", args[0], args[1]]).0, of_side, "{calc}");
+        }
+    }
+}
+
 #[test]
 fn inspect_text_lists_sheets() {
     let work = Work::new();
@@ -695,6 +731,36 @@ fn compare_writes_a_self_contained_html_report() {
     let over_input = xldif(["compare", s(&base), s(&other), "--format", "html", "-o", s(&base), "--force"]);
     assert_eq!(envelope(&failure_run(over_input))["error"]["code"], "output_exists");
     assert!(std::fs::read(&base).unwrap().starts_with(b"PK"), "the input is untouched");
+}
+
+/// A workbook is known by its file, however its path is written.
+#[test]
+fn nothing_is_written_over_a_compared_workbook() {
+    let work = Work::new();
+    let book = |v: &str| xldif_fixtures::grid_book(&[("S", &[&["Cash", v]])]);
+    let (base, other) = (work.file("v1.xlsx", &book("1")), work.file("v2.xlsx", &book("2")));
+    std::fs::create_dir(work.0.join("reports")).unwrap();
+    for (workbook, content) in [(&base, book("1")), (&other, book("2"))] {
+        let name = workbook.file_name().unwrap();
+        let spelled = [workbook.clone(), work.0.join("reports").join("..").join(name)];
+        #[cfg(unix)]
+        let spelled = {
+            let link = work.0.join("link.xlsx");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(workbook, &link).unwrap();
+            let [same, around] = spelled;
+            [same, around, link]
+        };
+        for path in &spelled {
+            for format in ["json", "text", "html"] {
+                let run = xldif(["compare", s(&base), s(&other), "--format", format, "-o", s(path), "--force"]);
+                let error = &envelope(&failure_run(run))["error"];
+                assert_eq!(error["code"], "output_exists", "{format} to {}", path.display());
+                assert!(error["message"].as_str().unwrap().ends_with("over a compared workbook"), "{error}");
+            }
+        }
+        assert!(std::fs::read(workbook).unwrap() == content, "{} was written to", workbook.display());
+    }
 }
 
 fn failure_run(run: Run) -> Run {
@@ -1308,4 +1374,197 @@ fn the_limit_is_shared_across_sheets_and_kinds() {
     // 0 still lists everything.
     let r = &ok(&xldif(["compare", s(&base), s(&other), "--limit", "0"]), "compare")["result"];
     assert_eq!((r["listed"].as_u64(), r["omitted"].as_object().unwrap().len()), (Some(312), 1));
+}
+
+/// Two versions of a workbook that differ in every way a change has a kind
+/// for, some of them more than once.
+fn versions_that_differ_in_every_way() -> [Vec<u8>; 2] {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    [0u32, 1].map(|later| {
+        let text = |at: &str, text: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{text}</t></is></c>"#);
+        let line = |r: u32| {
+            let (a, qty) = (text(&format!("A{r}"), &format!("line {r}")), r * 10 + if r == 3 { later } else { 0 });
+            // Every other line is bold in the later version.
+            let bold = if r.is_multiple_of(2) { later } else { 0 };
+            format!(r#"<row r="{r}">{a}<c r="B{r}" s="{bold}"><v>{qty}</v></c><c r="C{r}"><v>{}</v></c></row>"#, r * 7)
+        };
+        let lines: String = (2..=6).map(line).collect();
+        let sum = format!("SUM(B2:B{})", 6 - later);
+        let rows = format!(
+            r#"<row r="1">{}{}{}</row>{lines}<row r="7">{}<c r="B7"><f>{sum}</f><v>{}</v></c></row>"#,
+            text("A1", "Item"),
+            text("B1", "Qty"),
+            text("C1", "Price"),
+            text("A7", "Total"),
+            200 - 59 * later
+        );
+        let each = |one: &dyn Fn(u32) -> String| (2..=6).map(one).collect::<String>();
+        let merges = each(&|r| format!(r#"<mergeCell ref="E{r}:{}{r}"/>"#, ["F", "G"][later as usize]));
+        let formats = each(&|r| {
+            format!(
+                r#"<conditionalFormatting sqref="B{r}"><cfRule type="expression" priority="{r}"><formula>B{r}&gt;{later}</formula></cfRule></conditionalFormatting>"#
+            )
+        });
+        let validations = each(&|r| {
+            format!(
+                r#"<dataValidation type="whole" sqref="C{r}"><formula1>{}</formula1></dataValidation>"#,
+                r * 100 + later
+            )
+        });
+        let links = each(&|r| format!(r#"<hyperlink ref="A{r}" location="Other!A{}"/>"#, r + later));
+        let sheet = format!(
+            r#"<worksheet xmlns="{main}"><sheetData>{rows}</sheetData><mergeCells>{merges}</mergeCells>{formats}<dataValidations>{validations}</dataValidations><hyperlinks>{links}</hyperlinks></worksheet>"#
+        );
+        let notes = each(&|r| {
+            format!(r#"<comment ref="B{r}" authorId="0"><text><t>note {later} on {r}</t></text></comment>"#)
+        });
+        let notes =
+            format!("<comments><authors><author>Kim</author></authors><commentList>{notes}</commentList></comments>");
+        let table = format!(
+            r#"<table xmlns="{main}" name="Sales{later}" ref="A1:C6"><tableColumns><tableColumn name="Item"/><tableColumn name="Qty"/><tableColumn name="Price"/></tableColumns></table>"#
+        );
+        // A line and a column that only the later version has.
+        let more = ["", r#"<c r="C1"><v>81</v></c>"#][later as usize];
+        let added = ["", r#"<row r="3"><c r="A3"><v>91</v></c><c r="B3"><v>92</v></c></row>"#][later as usize];
+        let other = format!(
+            r#"<row r="1"><c r="A1"><v>11</v></c><c r="B1"><v>12</v></c>{more}</row><row r="2"><c r="A2"><v>21</v></c><c r="B2"><v>22</v></c></row>{added}"#
+        );
+        let name = |n: u32| format!(r#"<definedName name="Rate{n}">S!$B${}</definedName>"#, n + later);
+        let names: String = (1..=9).map(name).collect();
+        let styles = format!(
+            r#"<styleSheet xmlns="{main}"><fonts><font><sz val="11"/></font><font><b/><sz val="11"/></font></fonts><cellXfs><xf fontId="0"/><xf fontId="1"/></cellXfs></styleSheet>"#
+        );
+        let theme = format!(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="x"><a:accent1><a:srgbClr val="44546{later}"/></a:accent1></a:clrScheme></a:themeElements></a:theme>"#
+        );
+        xldif_fixtures::raw::RawBook::new()
+            .sheet_part("S", &sheet)
+            .sheet_rel("comments", "../comments1.xml")
+            .part("xl/comments1.xml", notes.as_bytes())
+            .sheet_rel("table", "../tables/table1.xml")
+            .part("xl/tables/table1.xml", table.as_bytes())
+            .sheet_with_state("Other", (later == 1).then_some("hidden"), &other)
+            .workbook_rel("styles", "styles.xml")
+            .part("xl/styles.xml", styles.as_bytes())
+            .workbook_rel("theme", "theme/theme1.xml")
+            .part("xl/theme/theme1.xml", theme.as_bytes())
+            .external_link(["Budget.xlsx", "Forecast.xlsx"][later as usize])
+            .workbook_after(&format!("<definedNames>{names}</definedNames>"))
+            .build()
+    })
+}
+
+/// The changes a listing holds, of the sheets and then of the workbook.
+fn listed(result: &Value) -> Vec<Value> {
+    let sheets = result["sheets"].as_array().unwrap().iter().map(|sheet| &sheet["changes"]);
+    sheets.chain([&result["objects"]]).flat_map(|changes| changes.as_array().unwrap().clone()).collect()
+}
+
+#[test]
+fn every_kind_of_change_is_listed_by_its_name_and_alike_each_time() {
+    const KINDS: [(&str, &str); 15] = [
+        ("value", "value"),
+        ("formula", "formula"),
+        ("format", "format"),
+        ("merge", "merge"),
+        ("comment", "comment"),
+        ("validation", "validation"),
+        ("conditional-format", "conditionalFormat"),
+        ("hyperlink", "hyperlink"),
+        ("sheet", "sheet"),
+        ("name", "name"),
+        ("theme", "theme"),
+        ("external-link", "externalLink"),
+        ("table", "table"),
+        ("row", "row"),
+        ("column", "column"),
+    ];
+    let work = Work::new();
+    let [base, other] = versions_that_differ_in_every_way();
+    let (base, other) = (work.file("v1.xlsx", &base), work.file("v2.xlsx", &other));
+    let compared = |more: &[&str]| xldif(["compare", s(&base), s(&other)].iter().chain(more).copied());
+    let everything = ["--formats", "--computed", "--limit", "0"];
+    let run = compared(&everything);
+    let result = ok(&run, "compare")["result"].take();
+    let all = listed(&result);
+    // Every one has an id of its own.
+    let ids: std::collections::BTreeSet<&str> = all.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), all.len(), "{ids:?}");
+    // What a process keeps in no order is in another one the next time.
+    for _ in 0..3 {
+        assert_eq!(compared(&everything).stdout, run.stdout);
+    }
+
+    for (asked, kind) in KINDS {
+        let of_kind: Vec<Value> = all.iter().filter(|c| c["kind"] == kind).cloned().collect();
+        assert!(!of_kind.is_empty(), "no {kind}");
+        let only = ok(&compared(&["--kind", asked, "--computed", "--limit", "0"]), "compare");
+        assert_eq!(listed(&only["result"]), of_kind, "{asked}");
+    }
+    let two = ok(&compared(&["--sheet", "S", "--kind", "formula,value"]), "compare");
+    let two = listed(&two["result"]);
+    let found: Vec<(&str, &str)> =
+        two.iter().map(|c| (c["kind"].as_str().unwrap(), c["other"]["cell"].as_str().unwrap())).collect();
+    assert_eq!(found, [("value", "B3"), ("formula", "B7")]);
+
+    // The first line of the text counts them all.
+    let count = |kinds: &[&str]| all.iter().filter(|c| kinds.contains(&c["kind"].as_str().unwrap())).count();
+    let text = compared(&["--summary", "--formats", "--format", "text"]).stdout;
+    let head = text.lines().next().unwrap();
+    let objects = count(&[
+        "merge",
+        "comment",
+        "validation",
+        "conditionalFormat",
+        "hyperlink",
+        "sheet",
+        "name",
+        "theme",
+        "externalLink",
+        "table",
+    ]);
+    assert_eq!(
+        head,
+        format!(
+            "v1.xlsx → v2.xlsx: 2 sheet(s) changed, 0 only in base, 0 only in other, 0 renamed; rows +1 -0 moved 0 restyled 0; columns +1 -0 moved 0 restyled 0; {} value, {} formula, {} format, {objects} object change(s)",
+            count(&["value"]),
+            count(&["formula"]),
+            count(&["format"]),
+        )
+    );
+
+    // A file gets the whole listing, and a report as many changes as it has room
+    // for, whatever the limit is.
+    let file = work.0.join("changes.json");
+    let written = |more: &[&str]| {
+        ok(&compared(&[more, &["-o", s(&file), "--force"]].concat()), "compare");
+        std::fs::read_to_string(&file).unwrap()
+    };
+    assert_eq!(serde_json::from_str::<Value>(&written(&everything)).unwrap(), result);
+    assert_eq!(written(&["--format", "text", "--limit", "1"]), compared(&["--format", "text", "--limit", "1"]).stdout);
+    let report = written(&["--format", "html"]);
+    assert!(written(&["--format", "html", "--limit", "1"]) == report, "a limit changes the report");
+    for id in ids {
+        assert!(report.contains(id), "{id} is not in the report");
+    }
+}
+
+#[test]
+fn a_tolerance_and_a_comparison_by_position_are_asked_for_by_option() {
+    let work = Work::new();
+    let book = |rows: &[&[&str]]| xldif_fixtures::grid_book(&[("S", rows)]);
+    let base = work.file("v1.xlsx", &book(&[&["Cash", "100"], &["Debt", "40"]]));
+    let noise = work.file("noise.xlsx", &book(&[&["Cash", "100.004"], &["Debt", "41"]]));
+    let added = work.file("added.xlsx", &book(&[&["New", "7"], &["Cash", "100"], &["Debt", "40"]]));
+    let found = |other: &Path, more: &[&str]| {
+        let env = ok(&xldif(["compare", s(&base), s(other)].iter().chain(more).copied()), "compare");
+        let ids = listed(&env["result"]).iter().map(|c| c["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        (ids, env["result"]["sheets"][0]["alignment"]["method"].clone())
+    };
+    let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    assert_eq!(found(&noise, &[]).0, ids(&["s0:value:B1:B1", "s0:value:B2:B2"]));
+    assert_eq!(found(&noise, &["--tolerance", "0.005"]).0, ids(&["s0:value:B2:B2"]));
+    assert_eq!(found(&added, &[]), (ids(&["s0:row:-:1"]), "content".into()));
+    let (cells, method) = found(&added, &["--align", "position"]);
+    assert_eq!((cells.len(), method), (6, "position".into()), "{cells:?}");
 }
