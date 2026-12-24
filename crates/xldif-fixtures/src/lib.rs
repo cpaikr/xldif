@@ -8,7 +8,7 @@
 pub mod raw;
 
 pub use rust_xlsxwriter;
-use rust_xlsxwriter::Formula;
+use rust_xlsxwriter::{ConditionalFormatFormula, DataValidation, Format, Formula, Note};
 pub use rust_xlsxwriter::{Workbook, XlsxError};
 
 /// A formula with its cached result, as Excel would have saved it.
@@ -97,11 +97,62 @@ pub fn grid_book(sheets: &[(&str, &[&[&str]])]) -> Vec<u8> {
     book.save_to_buffer().expect("workbook builds")
 }
 
+/// One version of an invented workpaper, for the checks of the report's own
+/// script (`scripts/report_check.py`): the later one has each change whose card
+/// the script words by itself. A line is deleted that a total, a rule, and a
+/// name read; a memo changes on an amount that does not, a text only by a
+/// space at its end, and an allowance by its rate.
+pub fn report_book(later: bool) -> Result<Workbook, XlsxError> {
+    let mut book = Workbook::new();
+    let money = Format::new().set_num_format("#,##0");
+    let ws = book.add_worksheet().set_name("재무상태표")?;
+    for (col, heading) in (0..).zip(["과목", "당기", "전기", "비고"]) {
+        ws.write_string(0, col, heading)?;
+    }
+    let mut lines = vec![
+        ("현금", 1_204_500_000.0, 980_300_000.0, ""),
+        ("매출채권", if later { 3_298_382_400.0 } else { 3_310_882_400.0 }, 2_987_001_200.0, ""),
+        ("선급금", 12_500_000.0, 11_900_000.0, ""),
+        ("재고자산", 1_890_400_000.0, 1_720_300_000.0, if later { "실사 완료 " } else { "실사 완료" }),
+    ];
+    if later {
+        lines.remove(2);
+    }
+    for (row, (name, now, before, remark)) in (1..).zip(&lines) {
+        ws.write_string(row, 0, *name)?;
+        ws.write_number_with_format(row, 1, *now, &money)?;
+        ws.write_number_with_format(row, 2, *before, &money)?;
+        if !remark.is_empty() {
+            ws.write_string(row, 3, *remark)?;
+        }
+    }
+    let total = 1 + lines.len() as u32;
+    let sum = if later { "=B2+B3+#REF!+B4" } else { "=B2+B3+B4+B5" };
+    let result = if later { "#REF!" } else { "6418282400" };
+    ws.write_string(total, 0, "합계")?;
+    ws.write_formula_with_format(total, 1, formula(sum, result), &money)?;
+    ws.write_string(total + 1, 0, "평가충당금")?;
+    let (rate, allowance) = if later { ("=B4*0.5", "945200000") } else { ("=B5*0.3", "567120000") };
+    ws.write_formula_with_format(total + 1, 1, formula(rate, allowance), &money)?;
+    let note = if later { "은행조회서와 일치함" } else { "은행조회서 회신 대기 중" };
+    ws.insert_note(1, 1, &Note::new(note).set_author("감사인"))?;
+    let above = if later { "=B2>#REF!" } else { "=B2>$B$4" };
+    let rule = ConditionalFormatFormula::new().set_rule(above).set_format(Format::new().set_bold());
+    ws.add_conditional_format(1, 1, 2, 1, &rule)?;
+    let list: &[&str] = if later { &["정상", "담보", "소송"] } else { &["정상", "담보"] };
+    ws.add_data_validation(1, 4, 2, 4, &DataValidation::new().allow_list_strings(list)?)?;
+    book.define_name("중요성", if later { "=재무상태표!#REF!" } else { "=재무상태표!$B$4" })?;
+    Ok(book)
+}
+
 /// Every fixture, by file name, for checks outside Rust.
 pub fn all() -> Vec<(&'static str, Vec<u8>)> {
+    let saved = |book: Result<Workbook, XlsxError>| book.and_then(|mut b| b.save_to_buffer()).expect("fixture builds");
     vec![
-        ("basic.xlsx", basic().and_then(|mut b| b.save_to_buffer()).expect("basic fixture builds")),
+        ("basic.xlsx", saved(basic())),
         ("edge-cases.xlsx", edge_cases()),
+        ("report-1.xlsx", saved(report_book(false))),
+        ("report-2.xlsx", saved(report_book(true))),
     ]
 }
 

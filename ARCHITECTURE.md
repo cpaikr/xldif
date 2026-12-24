@@ -425,6 +425,10 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   itself shows nothing in JSON or in the report, and swapping the files
   mirrors the comparison. [align.rs](crates/dif-core/src/align.rs) holds the
   alignment's own (pairs keep order, use each item once, and are similar).
+- [`scripts/report_check.py`](scripts/report_check.py) opens a report on two
+  invented workbooks in a headless Chrome or Edge, steps through its changes
+  with the keyboard, and compares what the cards, the counts, and a search say.
+  No Rust test runs the report's script.
 - [`scripts/display_parity.py`](scripts/display_parity.py) compares display
   text with Excel's own (`Range.Text`, through COM on Windows) on a
   synthetic probe of format codes, and on given workbooks with counts only.

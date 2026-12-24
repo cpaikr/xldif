@@ -69,8 +69,10 @@
 
 - `python scripts/check.py` runs skill package checks, `cargo fmt`, `clippy`
   (pedantic, warnings denied), `test`, a CLI smoke run, `scripts/notices.py`
-  (a dependency without a licence file fails here, not at a release), and
-  reader parity against openpyxl on the public fixtures. When
+  (a dependency without a licence file fails here, not at a release),
+  reader parity against openpyxl on the public fixtures, and
+  `scripts/report_check.py`, the HTML report in a headless Chrome or Edge
+  (skipped in CI and where there is neither). When
   `fixtures/private/` exists it also runs parity and a compare smoke run
   (self-compares, swapped version pairs, `--summary` counts, HTML reports)
   over the private corpus, printing counts only. Parity needs `openpyxl`. On

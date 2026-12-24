@@ -181,6 +181,24 @@ def parity() -> None:
             print(f"ok   parity {label}")
 
 
+def report_script() -> None:
+    """The HTML report's own script, in a headless browser, on the invented
+    pair that `parity` has written (see scripts/report_check.py). Not in CI,
+    whose runners' browsers are not this repository's to choose."""
+    if os.environ.get("CI"):
+        print("skip report script: not in CI")
+        return
+    fixtures = TARGET / "xldif-parity-fixtures"
+    books = [str(fixtures / name) for name in ("report-1.xlsx", "report-2.xlsx")]
+    proc = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "report_check.py"), str(EXE), *books])
+    if proc.returncode == 3:
+        print("skip report script: needs Chrome or Edge")
+    elif proc.returncode != 0:
+        fail("report script")
+    else:
+        print("ok   report script")
+
+
 def counts_agree(overview: dict) -> bool:
     """A --summary result's counts by sheet and kind add up to its summary,
     and it lists no changes."""
@@ -352,6 +370,7 @@ def main() -> int:
     cli_smoke()
     licence_notices()
     parity()
+    report_script()
     compare_smoke()
     display_parity(corpus="--excel" in sys.argv[1:])
     format_parity(corpus="--excel" in sys.argv[1:])
