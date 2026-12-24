@@ -117,19 +117,36 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   done, 86 before. A ledger of 100,000 rows with its blocks reordered takes
   2.2 s instead of 3.6 s and leaves no row unpaired, where 33,195 on each side
   were.
+- Rules, merges, links, comments, and names. An object is what it says of the
+  rows and columns both workbooks have
+  ([common.rs](crates/xldif/src/common.rs),
+  [diff_rules.rs](crates/xldif/src/diff_rules.rs)). So a rule that Excel cut
+  into pieces, or that another program wrote another way, is no change, and
+  what lies wholly on an inserted or deleted row is covered by that row, but
+  for comments, which are always listed. A conditional format that passed
+  another one on the same cells is listed, and so is a rule that lost what it
+  read. Of 600 random pairs with such objects 2 differ from what was done, 163
+  before; on 276 pairs of real workbooks 252 objects are listed instead of
+  1,231, and nothing else changed.
+- The command lines. What xldif, pptdif, and docdif had copied from one another
+  there is one crate too ([dif-cli](crates/dif-cli/src/lib.rs)). JSON is
+  written as it is made: a comparison that lists 200,000 changes takes 398 MB
+  instead of 1,000 MB. A missing argument is named. `upgrade` on Windows leaves
+  `xldif.exe` where it is until the new one can be moved, waits for a file that
+  a virus scanner holds, and refuses to upgrade what an earlier one left
+  behind, saying how to put that right. The release workflow builds an
+  executable that needs no Visual C++ redistributable, and its `LICENSE.md`
+  has the notices of the 72 crates in it and of the standard library's 29,
+  which `check.py` tests with every commit.
 
 **Next action:** the items of [TODO.md](TODO.md#audit-2026-12-24) in this
-order. The first has landed.
+order. 1, 2, and 5 have landed, and 6 is begun.
 
-2. Rules and objects on the cells both workbooks have: 6 (its rules), 7, 22,
-   29, 30, 32 to 35.
 3. What a cell and a format say: 3, 5, 6 (its formats), 8, 9, 17, 36, 38, 54,
    55.
 4. The rules newer Excel keeps in the extension list
    ([Features](TODO.md#features)), and what warnings and errors say: 18, 37,
    43 to 45, 47, 48.
-5. The shared CLI crate, with 39 and 53, the release workflow, and licence
-   notices.
 6. The report: 27, 41, a bound on what it lists and writes (42), 46, 49, 51,
    its content security policy, runs over 20,000 rows; clean-ups and stale
    documents.
@@ -138,8 +155,12 @@ order. The first has landed.
 
 **Assumed for the owner** (tell the next run to change any of these):
 
-- The shared crate lives in this repository, and pptdif and docdif pin it to
-  a commit. Alternative: a repository of its own.
+- The two shared crates live in this repository, and pptdif and docdif pin
+  them to a commit. Alternative: a repository of their own.
+- The `LICENSE.md` in a release archive has the notices of everything in the
+  executable, because the versions released so far refuse an archive with a
+  fourth file. Alternative: a file of its own, once nobody runs v0.4.1 or
+  older.
 - Two members of one name make a workbook unreadable only where they differ
   and one of them is needed. Alternative: refuse every such file.
 - A workbook with two sheets of one name, or with none, is refused, since a
@@ -161,6 +182,14 @@ order. The first has landed.
 - A line inserted right below a total's last one, or above its first, and not
   covered by it is not pointed out, since the total did not change; the skill
   tells agents to look. Alternative: list such a total with what it would be.
+- A rule, a merge, or a link that lies wholly on inserted or deleted rows or
+  columns is not listed, since the row or column is, and neither is whether a
+  rule was extended to an inserted row. Comments are listed. Alternative: list
+  them all on inserted rows, as before.
+- Rules that say the same are one rule on all their cells, so one that Excel or
+  a person split is no change. Alternative: list a split.
+- The names that belong to a sheet only one workbook has are covered by that
+  sheet's change. Alternative: list each.
 - The line beside one that moved goes with it when their labels are the same on
   both sides, though all its figures changed (`KRW` under a currency that
   moved). Alternative: ask for a figure in common, and list the subtotals of a
@@ -175,6 +204,10 @@ order. The first has landed.
   ranges (xldif takes the top left of the box around them);
 - what becomes of a rule that reads the row above when the first row it
   covers is deleted, and of `B1<>B1048576` on a whole column;
+- whether a solid fill in a rule's style looks the same with and without its
+  `patternType`, which reads as a change now;
+- that `upgrade` puts the new executable in place while a program holds the old
+  or the new one: its tests run only in CI's Windows job;
 - the text Excel shows for the weekday codes `aaa` and `aaaa`;
 - what Insert Cut Cells does to a range: that it gets shorter when only its
   first or last row is moved away (reported for
@@ -190,6 +223,11 @@ Insert Cut Cells, which cell a rule with several ranges is written for, what
 becomes of a rule that reads the row above, and what `aaa` and `aaaa` show. A
 few minutes by hand would settle them. The run does not open or drive programs
 on the owner's screen.
+
+The next release is the first that the new workflow builds. Its scripts have run
+on this Mac, and the version now on main upgraded itself to what they packed. The
+build for Windows with the C++ runtime linked in has not run anywhere yet, so
+watch the `build` job.
 
 **When pptdif and docdif take the shared crates** (both still have copies of
 what is in them):
