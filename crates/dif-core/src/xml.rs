@@ -33,7 +33,8 @@ pub struct Attribute {
 pub struct Element {
     /// Local name, without any namespace prefix.
     pub name: String,
-    /// In document order.
+    /// In document order, without the declarations of namespaces: those say how
+    /// names are written, and nothing of the element.
     pub attrs: Vec<Attribute>,
 }
 
@@ -119,7 +120,9 @@ impl<'a> Parser<'a> {
             let attr = attr.map_err(|e| self.error(e))?;
             let value = attr.normalized_value(XmlVersion::Implicit1_0).map_err(|e| self.error(e))?.into_owned();
             let key: &str = attr.key.as_ref();
-            attrs.push(Attribute { name: local(key), value, prefixed: key.contains(':') });
+            if key != "xmlns" && !key.starts_with("xmlns:") {
+                attrs.push(Attribute { name: local(key), value, prefixed: key.contains(':') });
+            }
         }
         Ok(Element { name: local(start.name().as_ref()), attrs })
     }
@@ -368,6 +371,14 @@ mod tests {
             (Some("rId2"), Some("256"), Some("rId2"))
         );
         assert_eq!((e.plain_attr("name"), e.prefixed_attr("name")), (None, None));
+    }
+
+    #[test]
+    fn a_declared_namespace_is_no_attribute() {
+        let ev = events(r#"<x:c xmlns="urn:a" xmlns:id="urn:b" id="1" xmlnsx="2"/>"#);
+        let Event::Start(e) = &ev[0] else { panic!("{ev:?}") };
+        assert_eq!(e.attr("id"), Some("1"));
+        assert_eq!(e.describe_attrs(&[]), ["id=1", "xmlnsx=2"]);
     }
 
     #[test]
