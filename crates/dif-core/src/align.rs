@@ -1101,8 +1101,14 @@ mod tests {
         // would leave neither able to pair.
         let krw = item(Some("krw"), &[100]);
         let a = vec![krw.clone(), krw.clone(), item(Some("total"), &[200])];
-        let b = vec![item(Some("total"), &[201]), krw.clone(), krw];
+        let b = vec![item(Some("total"), &[201]), krw.clone(), krw.clone()];
         assert_eq!(align(&a, &b, ROWS).pairs, [(0, 1), (1, 2)]);
+        // Nor is a line named almost alike that took the total's place it.
+        let named = |name: &str, figure: u64| item(Some(name), &[1, figure]);
+        let a = vec![krw.clone(), krw.clone(), named("total", 200)];
+        let b = vec![named("total", 201), krw.clone(), krw, named("subtotal", 300)];
+        let al = align(&a, &b, ROWS);
+        assert_eq!((al.pairs, al.moves), (vec![(0, 1), (1, 2)], vec![(2, 0)]));
     }
 
     #[test]
@@ -1300,6 +1306,11 @@ mod tests {
         b.extend(now);
         let al = align(&a, &b, ROWS);
         assert_eq!(al.moves, [(1, 7), (2, 8), (3, 9), (4, 10), (6, 12)]);
+        // The same upside down: the line named once closes the section.
+        a.reverse();
+        b.reverse();
+        let al = align(&a, &b, ROWS);
+        assert_eq!(al.moves, [(6, 0), (8, 2), (9, 3), (10, 4), (11, 5)]);
     }
 
     #[test]

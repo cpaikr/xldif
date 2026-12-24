@@ -286,6 +286,9 @@ fn the_same_change_filled_over_a_table_folds_into_one() {
         _ => 3,
     };
     assert_eq!(ids(&uneven), ["B2:C4:B2:C4", "D2:D3:D2:D3", "E2:E4:E2:E4", "F2:F4:F2:F4", "G2:M4:G2:M4"]);
+    // The first month alone stops a line short of the others.
+    let shorter = |line: &str, month: &str| if line == "d" || (line, month) == ("c", "jan") { 2 } else { 3 };
+    assert_eq!(ids(&shorter), ["B2:B3:B2:B3", "C2:M4:C2:M4"]);
 }
 
 #[test]
