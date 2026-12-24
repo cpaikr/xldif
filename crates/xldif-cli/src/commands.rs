@@ -295,14 +295,19 @@ fn write_output(path: &Path, bytes: &[u8], inputs: &[&Path], force: bool) -> Res
 
 fn inspect_text(i: &Inspection, warnings: &[Warning]) -> String {
     let mut out = String::new();
+    let settings = [
+        (i.calculation.full_calc_on_load, ", recalculates on open"),
+        (i.calculation.iterative, ", iterative"),
+        (i.calculation.precision_as_displayed, ", precision as displayed"),
+    ];
+    let settings: String = settings.into_iter().filter(|(on, _)| *on).map(|(_, says)| says).collect();
     let _ = writeln!(
         out,
-        "{} ({:?}, {} dates, calculation {:?}{})",
+        "{} ({:?}, {} dates, calculation {:?}{settings})",
         escape(&i.file),
         i.format,
         if i.date1904 { "1904" } else { "1900" },
         i.calculation.mode,
-        if i.calculation.full_calc_on_load { ", recalculates on open" } else { "" }
     );
     for s in &i.sheets {
         let _ = writeln!(

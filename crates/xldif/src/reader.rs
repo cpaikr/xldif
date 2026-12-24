@@ -437,7 +437,12 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
         names: Vec::new(),
         external: Vec::new(),
         date1904: false,
-        calculation: Calculation { mode: CalcMode::Auto, full_calc_on_load: false },
+        calculation: Calculation {
+            mode: CalcMode::Auto,
+            full_calc_on_load: false,
+            iterative: false,
+            precision_as_displayed: false,
+        },
         protected: false,
     };
     // A Word or PowerPoint file is no damaged workbook.
@@ -456,6 +461,11 @@ fn parse_workbook(text: &str, part: &str, budget: &mut Budget) -> Result<Workboo
                         _ => CalcMode::Auto,
                     };
                     wb.calculation.full_calc_on_load = truthy(e.attr("fullCalcOnLoad"));
+                    // Both are from ECMA-376 (Part 1, 18.2.2), not seen in a
+                    // saved file.
+                    wb.calculation.iterative = truthy(e.attr("iterate"));
+                    wb.calculation.precision_as_displayed =
+                        e.attr("fullPrecision").is_some_and(|full| !truthy(Some(full)));
                 }
                 "sheet" => {
                     budget.take()?;

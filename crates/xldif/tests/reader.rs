@@ -267,7 +267,7 @@ fn a_setting_that_does_nothing_is_not_warned_of() {
         let book = RawBook::new()
             .workbook_before(&format!("<workbookProtection {book_lock}/>"))
             .sheet_part("S", &sheet)
-            .workbook_after(r#"<calcPr calcMode="manual" fullCalcOnLoad="1"/>"#);
+            .workbook_after(r#"<calcPr calcMode="manual" fullCalcOnLoad="1" iterate="1" fullPrecision="0"/>"#);
         let book = read_bytes(book.build()).unwrap();
         let (_, warnings) = xldif::views::inspect("book.xlsx", &book);
         (warnings.iter().map(|w| w.code).collect::<Vec<_>>(), not_compared(&book).join(""))
@@ -282,7 +282,8 @@ fn a_setting_that_does_nothing_is_not_warned_of() {
         assert_eq!(codes("", &format!(r#"{lock}="true""#), "").1, "workbook protection (1)");
     }
     assert_eq!(codes("", "", r#"sheet="1""#).1, "sheet protection (1)");
-    assert_eq!(codes("<f>B1</f>", "", ""), (vec!["manual_calculation", "full_calc_on_load"], String::new()));
+    let all = ["manual_calculation", "full_calc_on_load", "iterative_calculation", "precision_as_displayed"];
+    assert_eq!(codes("<f>B1</f>", "", ""), (all.to_vec(), String::new()));
 }
 
 #[test]

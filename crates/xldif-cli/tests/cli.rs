@@ -135,6 +135,37 @@ fn inspect_reports_structure_without_contents() {
     assert_eq!(codes, ["full_calc_on_load"]);
 }
 
+/// Settings that decide what a figure is: circular references that Excel does
+/// not report, and values rounded to what they show.
+#[test]
+fn inspect_says_how_the_workbook_calculates() {
+    let work = Work::new();
+    let book = |calc: &str| {
+        let book = xldif_fixtures::raw::RawBook::new()
+            .sheet("S", r#"<row r="1"><c r="A1"><f>B1</f><v>1</v></c></row>"#)
+            .workbook_after(calc);
+        work.file("book.xlsx", &book.build())
+    };
+    let inspected = |calc: &str| {
+        let env = ok(&xldif(["inspect", s(&book(calc))]), "inspect");
+        let codes: Vec<String> =
+            env["warnings"].as_array().unwrap().iter().map(|w| w["code"].as_str().unwrap().to_owned()).collect();
+        let calculation = &env["result"]["calculation"];
+        (codes, [&calculation["iterative"], &calculation["precisionAsDisplayed"]].map(|on| on.as_bool().unwrap()))
+    };
+    for usual in ["", "<calcPr/>", r#"<calcPr iterate="0" fullPrecision="1"/>"#] {
+        assert_eq!(inspected(usual), (vec![], [false, false]));
+    }
+    let both = r#"<calcPr iterate="1" iterateCount="50" fullPrecision="0"/>"#;
+    let codes = ["iterative_calculation", "precision_as_displayed"].map(str::to_owned).to_vec();
+    assert_eq!(inspected(both), (codes, [true, true]));
+    let text = xldif(["inspect", s(&book(both)), "--format", "text"]).stdout;
+    assert!(
+        text.starts_with("book.xlsx (Xlsx, 1900 dates, calculation Auto, iterative, precision as displayed)"),
+        "{text}"
+    );
+}
+
 #[test]
 fn inspect_text_lists_sheets() {
     let work = Work::new();

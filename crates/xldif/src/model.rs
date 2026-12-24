@@ -31,6 +31,12 @@ pub struct Calculation {
     /// Excel recalculates everything on open; cached values may be stale or
     /// placeholders (library-written files often set this).
     pub full_calc_on_load: bool,
+    /// Formulas that refer to each other in a circle are calculated a number
+    /// of times, and Excel doesn't report them.
+    pub iterative: bool,
+    /// Excel rounds each value to what its number format shows and stores
+    /// that.
+    pub precision_as_displayed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -7,7 +7,8 @@ use serde::Serialize;
 use crate::cellref::{Range, cell_name};
 use crate::limits::{MAX_SHOWN, cut};
 use crate::model::{
-    BookFormat, Calculation, DefinedName, FormulaKind, Sheet, SheetKind, Value, Visibility, Warning, Workbook, line_at,
+    BookFormat, CalcMode, Calculation, DefinedName, FormulaKind, Sheet, SheetKind, Value, Visibility, Warning,
+    Workbook, line_at,
 };
 use crate::numfmt::Formats;
 use crate::{Error, ErrorCode};
@@ -86,7 +87,7 @@ fn summarize(index: usize, sheet: &Sheet) -> SheetSummary {
 pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
     let sheets: Vec<SheetSummary> = book.sheets.iter().enumerate().map(|(i, s)| summarize(i, s)).collect();
     let mut warnings = book.warnings.clone();
-    warnings.extend(stale_value_warnings(book));
+    warnings.extend(calculation_warnings(book));
     let name_summary = |n: &DefinedName| NameSummary {
         name: n.name.clone(),
         scope: n.scope.map(|sheet| book.sheets[sheet].name.clone()),
@@ -105,28 +106,42 @@ pub fn inspect(file: &str, book: &Workbook) -> (Inspection, Vec<Warning>) {
     (inspection, warnings)
 }
 
-/// Warnings that a workbook's stored values may not be current. How its
-/// formulas are calculated says nothing of a workbook without one.
-pub fn stale_value_warnings(book: &Workbook) -> Vec<Warning> {
+/// Warnings that a workbook's stored values may not be current, or not what its
+/// formulas say. How formulas are calculated says nothing of a workbook
+/// without one.
+pub fn calculation_warnings(book: &Workbook) -> Vec<Warning> {
     let (mut formulas, mut missing) = (0, 0);
     for (_, cell) in book.sheets.iter().flat_map(Sheet::cells).filter(|(_, c)| c.formula.is_some()) {
         formulas += 1;
         missing += usize::from(cell.value == Value::Empty);
     }
-    let set = |setting: bool| setting && formulas > 0;
-    let mut out = Vec::new();
-    if set(book.calculation.mode == crate::model::CalcMode::Manual) {
-        out.push(Warning {
-            code: "manual_calculation",
-            message: "the workbook is set to manual calculation, so cached values may be stale".to_owned(),
-        });
-    }
-    if set(book.calculation.full_calc_on_load) {
-        out.push(Warning {
-            code: "full_calc_on_load",
-            message: "the workbook asks Excel to recalculate on open, so cached values may be placeholders".to_owned(),
-        });
-    }
+    let set = &book.calculation;
+    let settings = [
+        (
+            set.mode == CalcMode::Manual,
+            "manual_calculation",
+            "the workbook is set to manual calculation, so cached values may be stale",
+        ),
+        (
+            set.full_calc_on_load,
+            "full_calc_on_load",
+            "the workbook asks Excel to recalculate on open, so cached values may be placeholders",
+        ),
+        (
+            set.iterative,
+            "iterative_calculation",
+            "the workbook is set to iterative calculation, so Excel calculates circular references and does not \
+             report them",
+        ),
+        (
+            set.precision_as_displayed,
+            "precision_as_displayed",
+            "the workbook is set to precision as displayed, so stored values are rounded to what their number \
+             formats show",
+        ),
+    ];
+    let said = settings.into_iter().filter(|(on, ..)| *on && formulas > 0);
+    let mut out: Vec<Warning> = said.map(|(_, code, message)| Warning { code, message: message.to_owned() }).collect();
     if missing > 0 {
         out.push(Warning {
             code: "formula_without_value",

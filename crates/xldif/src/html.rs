@@ -1232,6 +1232,13 @@ fn notice(code: &str, message: &str) -> (Option<usize>, String) {
             Some("열 때 다시 계산하도록 설정되어 있어, 저장된 값이 실제 결과가 아닐 수 있습니다.".to_owned())
         }
         "manual_calculation" => Some("수동 계산으로 설정되어 있어, 저장된 값이 최신이 아닐 수 있습니다.".to_owned()),
+        "iterative_calculation" => {
+            Some("반복 계산으로 설정되어 있어, 순환 참조가 있어도 Excel이 알리지 않고 계산합니다.".to_owned())
+        }
+        "precision_as_displayed" => Some(
+            "표시된 정밀도로 계산하도록 설정되어 있어, 저장된 값이 표시 형식에 보이는 자릿수로 반올림되어 있습니다."
+                .to_owned(),
+        ),
         "formula_without_value" => rest
             .split_once(' ')
             .and_then(|(n, _)| n.parse::<usize>().ok())
@@ -1472,6 +1479,16 @@ mod tests {
                 "part_missing",
                 "base: the workbook refers to parts that its file does not hold, so what they held reads as absent: cell styles (1), comment authors (1), comments (3), external links (1), hyperlink addresses (4), shared strings (1), theme (1), threaded comments (2)",
                 "파일에 빠진 부분이 있어, 그 내용이 없는 것으로 보았습니다: 셀 서식 (1), 댓글 작성자 (1), 메모 (3), 외부 연결 (1), 하이퍼링크 주소 (4), 공유 문자열 (1), 테마 (1), 댓글 (2).",
+            ),
+            (
+                "iterative_calculation",
+                "base: the workbook is set to iterative calculation, so Excel does not report circular references",
+                "반복 계산으로 설정되어 있어, 순환 참조가 있어도 Excel이 알리지 않고 계산합니다.",
+            ),
+            (
+                "precision_as_displayed",
+                "base: the workbook is set to precision as displayed, so stored values are rounded",
+                "표시된 정밀도로 계산하도록 설정되어 있어, 저장된 값이 표시 형식에 보이는 자릿수로 반올림되어 있습니다.",
             ),
             (
                 "formula_missing",
