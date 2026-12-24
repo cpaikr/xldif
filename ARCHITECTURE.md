@@ -272,10 +272,12 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   warning or unread name `html.rs` has no Korean for shows as it came.
   Two kinds of content are neither read nor named. A filter's criteria are
   not, because its range (a defined name) and the rows it hides (row layout)
-  are compared. What every workbook has is not, because a warning that is
-  always there is not read: tab colours, frozen panes and other view settings,
-  outline groups, page setup, print settings, and ignored errors
-  ([comparing.md](skills/xldif/references/comparing.md) says so).
+  are compared. What every workbook has, or what changes nothing in its cells,
+  is not, because a warning that is always there is not read: tab colours,
+  frozen panes and other view settings, custom views, outline groups, page
+  setup, print settings, ignored errors, cell watches, and the settings of a
+  data consolidation ([comparing.md](skills/xldif/references/comparing.md)
+  says so).
 - **Read what Excel keeps.** Values stored under a merged range's hidden
   cells and phonetic runs are file content: the former are read, the latter
   are excluded from text, as Excel displays it.

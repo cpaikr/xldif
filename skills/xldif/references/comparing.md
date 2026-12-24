@@ -237,10 +237,11 @@ when Excel only wrote them another way:
   `valueComputed`, since a refresh writes them. The filter above it is a cell
   someone chose, and counts as typed. Where a refresh made it longer or
   shorter, the cells it filled before or fills now count as computed too.
-- Some things are left out without a warning, since every workbook has them:
-  tab colours, frozen panes, other view settings (hidden zeros, shown
-  formulas, zoom), outline groups, page setup, print settings, and ignored
-  errors. So are the criteria of a filter (the rows it hides are compared)
+- Some things are left out without a warning, since every workbook has them
+  or they change nothing in its cells: tab colours, frozen panes, other view
+  settings (hidden zeros, shown formulas, zoom), custom views, outline groups,
+  page setup, print settings, ignored errors, cell watches, and the settings of
+  a data consolidation (its results are cells). So are the criteria of a filter (the rows it hides are compared)
   and whether a sheet's protection has a password, or which. If the question
   is about one of these, say that xldif does not compare it.
 - `(cut here, N bytes in all)` in a rule, link, address, or displayed text
