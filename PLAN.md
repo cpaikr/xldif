@@ -139,12 +139,23 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   executable that needs no Visual C++ redistributable, and its `LICENSE.md`
   has the notices of the 72 crates in it and of the standard library's 29,
   which `check.py` tests with every commit.
+- What a cell and a format say. Two programs that write one format in two ways
+  no longer make it a change. `--formats` lists the font of part of a text
+  ([rich.rs](crates/xldif/src/rich.rs)), a gradient, the reading order, and the
+  last line's justification. The other cell a data table reads, a thread marked
+  as resolved, and the cells an array formula was entered in are compared.
+  Korean weekdays and months show as Excel should show them (`금`, `12월`).
+  Years, months, and days that stand as plain numbers at the top of a table
+  head their columns, and amounts do not
+  ([grid.rs](crates/xldif/src/diff/grid.rs)): with a column put in and every
+  figure new, twelve months read as one column added, where all twelve read as
+  removed and added. Of 67 kinds of invented schedules, 55 pair every column
+  that way, also with one deleted, and 22 did before. 276 pairs of real
+  workbooks and 2,400 random ones compare as before, in the same time.
 
 **Next action:** the items of [TODO.md](TODO.md#audit-2026-12-24) in this
-order. 1, 2, and 5 have landed, and 6 is begun.
+order. 1, 2, 3, and 5 have landed, and 6 is begun.
 
-3. What a cell and a format say: 3, 5, 6 (its formats), 8, 9, 17, 36, 38, 54,
-   55.
 4. The rules newer Excel keeps in the extension list
    ([Features](TODO.md#features)), and what warnings and errors say: 18, 37,
    43 to 45, 47, 48.
@@ -199,6 +210,12 @@ order. 1, 2, and 5 have landed, and 6 is begun.
   both sides, though all its figures changed (`KRW` under a currency that
   moved). Alternative: ask for a figure in common, and list the subtotals of a
   section that moved as removed and added.
+- A formula whose result spills over more or fewer cells than before is not
+  listed, since its values say so. One that was entered as an array of cells
+  is, when its range changed. Alternative: list both.
+- A date or time in the computer's own format (`[$-F800]`, `[$-F400]`) shows in
+  ISO form, because the file doesn't say how Excel shows it. Alternative: as a
+  Korean Windows does.
 
 **Waiting for Windows:**
 
@@ -213,7 +230,15 @@ order. 1, 2, and 5 have landed, and 6 is begun.
   `patternType`, which reads as a change now;
 - that `upgrade` puts the new executable in place while a program holds the old
   or the new one: its tests run only in CI's Windows job;
-- the text Excel shows for the weekday codes `aaa` and `aaaa`;
+- the text Excel shows for the Korean and weekday codes, which
+  `scripts/display_parity.py --probe` asks for. xldif shows `aaa` and
+  `[$-412]ddd` as 금, `aaaa` and `[$-412]dddd` as 금요일, `[$-412]mmm` as 12,
+  `[$-412]mmmm` as 12월, `[$-412]AM/PM h:mm` as 오후 2:30, `[$-412]a/p h:mm` as
+  p 2:30, and `e` as the year;
+- that a resolved thread has `done="1"` on the comment the others answer, and
+  which of a data table's two input cells is the row's;
+- whether part of a text has what its own font leaves out (bold, a color) from
+  the cell's font or not at all. xldif takes it for not at all;
 - what Insert Cut Cells does to a range: that it gets shorter when only its
   first or last row is moved away (reported for
   [cut and paste](https://techcommunity.microsoft.com/discussions/excelgeneral/in-excel-cut-and-paste-may-change-the-cell-range-set-in-a-formula/4465923)),
@@ -225,7 +250,7 @@ order. 1, 2, and 5 have landed, and 6 is begun.
 **For the owner to look at:** Excel for Mac is installed on this Mac, and
 some of these questions need Excel but not Windows: what a range does under
 Insert Cut Cells, which cell a rule with several ranges is written for, what
-becomes of a rule that reads the row above, and what `aaa` and `aaaa` show. A
+becomes of a rule that reads the row above, and what the Korean codes show. A
 few minutes by hand would settle them. The run does not open or drive programs
 on the owner's screen.
 
@@ -310,9 +335,10 @@ them, including what the first plan named and the code does not do.
   styles).
 - **`reader`:**
   - Workbook level: `workbook.xml` (sheet order, visibility, defined names,
-    `calcPr`, and the `workbookPr date1904` flag), shared strings (rich text
-    flattened to its text, phonetic runs dropped), `styles.xml` (through
-    `styles`), the theme's colour scheme (kept as a fingerprint only),
+    `calcPr`, and the `workbookPr date1904` flag), shared strings (their text,
+    with the parts that have a font of their own; phonetic runs dropped),
+    `styles.xml` (through `styles`), the theme's colour scheme (kept as a
+    fingerprint only),
     `persons.xml` for the authors of threaded comments, and the file each
     external link names (`externalReferences`, in the order formulas
     number them).
@@ -322,8 +348,9 @@ them, including what the first plan named and the code does not do.
   - Content with no place in the model is counted for the `not_compared`
     warning.
   - Not built: `indexedColors` (an indexed colour compares by its index,
-    whatever palette the workbook defines) and `metadata.xml` (a dynamic
-    array is not told from a legacy array formula).
+    whatever palette the workbook defines) and `metadata.xml`. An array
+    formula whose cell has an entry there spills; one that was entered as an
+    array has none (seen in a workbook Excel saved).
 - **`model`:** an immutable `Workbook` → `Sheet` → rows of written cells.
   - Each written cell holds a typed `Value` (number, text, bool, error,
     empty), an optional `Formula`, and a style index.
@@ -534,7 +561,10 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
 2. **Items.** Each sheet's content rows and columns become items with a
    label key and a multiset of content tokens:
    - A row's key is its leftmost text cell; a column's key is the header
-     text (or a year stored as a number) in the sheet's top ten content rows.
+     text in the sheet's top ten content rows, or a date there, or a number
+     that is a year, a month, or a day. Which numbers are, the row decides
+     (`heads` in `grid.rs`): a heading that changes with the figures would
+     keep its column from pairing.
    - Keys drop whitespace (Korean statements space out characters), case,
      and one leading outline marker ("Ⅰ.", "(1)", "1.", "가."), so a
      renumbered section still matches.
@@ -661,8 +691,9 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
   - A single reference to a deleted row, column, or sheet becomes `#REF!`.
     Nobody typed that, but the formula is broken, so it is listed, with
     `expected` equal to the text the other workbook has (2026-12-24).
-  - Array formulas compare by their anchor text; the spill range itself is
-    not compared yet, and dynamic-array metadata is not read.
+  - Array formulas compare by the text of their first cell, and one that was
+    entered as an array also by its range (`arrayRange`). The range of one that
+    spills changes with the data, so it is not listed (2026-12-24).
   - The alignment can't tell everything: a row typed over in place looks
     deleted with another one inserted, and rows sorted within a total look
     moved, while Excel adjusts nothing for either. So a reference has a few

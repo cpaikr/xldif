@@ -71,6 +71,12 @@ Numbers are never reused; a missing one has landed.
     taken for the whole gap, so a rule that ends in it can be listed though
     nobody touched it: in 56 of 2,400 random pairs with up to three such
     edits. To tell would take a reading for each row.
+59. **Columns without a heading of their own.** With a column put in and every
+    figure new, none pairs in a table without headings, or under dates that
+    show only their weekday. With one deleted, none does either for 당기 and
+    전기 over two columns each, three months under one word, or four quarters
+    under a year, and sometimes not for years beside a number that is no year.
+    To tell would take the headings of both workbooks at once.
 
 ### Reproduced: the report
 
@@ -112,6 +118,10 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 - A run of more than 20,000 inserted or deleted rows: `html.rs::lines` keeps
   the first 20,000, so the last rows the report draws cannot be selected.
 - The report has no content security policy; docdif's has one.
+- A number format's `formatCode16`, which newer Excel reads instead of its
+  `formatCode`, is not read. A literal `오전/오후` in a code shows as those
+  letters. A note's number typed as `(1)` and changed to `(2)` has a `delta`,
+  since `(1)` is also how a negative amount is typed.
 - Clean-ups: `read_xf`'s `nested` is always true; a doc comment sits on the
   wrong item at the end of `cells.rs`; `toggles` in `html.rs` has two versions
   of its comment.
