@@ -5,14 +5,6 @@ milestones; this file holds what is left. Remove an item when it lands.
 
 ## Features
 
-- **`x14` validation and conditional formatting.** Newer Excel writes some
-  data validation and conditional formatting rules in the worksheet's
-  extension list (`<extLst>`, `x14:` elements), which xldif does not read
-  yet. A `not_compared` warning names the extension list when a workbook
-  has one. (Seen in Excel-saved files: `x14:dataValidation` in the extension
-  whose `uri` starts `{CCE6A557-`, `x14:cfRule` in the one that starts
-  `{78C0D931-`, and a `cfRule` pointing to its `x14` half by an `x14:id` in
-  its own extension, `{B025F937-`.)
 - **Tables.** Excel tables (`xl/tables/*.xml`) and their styles are not
   compared; the `not_compared` warning names them. (Seen in 15 tables Excel
   saved: `table`, `tableColumn`, and `tableStyleInfo` with the style's name
@@ -30,30 +22,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: wrong or missing results
 
-18. **`-o DIR`** on a folder says it exists and to pass `--force`; with
-    `--force` it says it is a folder. Check for a folder first.
-37. **`not_compared` misses** data connections, query tables, the data model,
-    slicer and timeline caches, and scenarios. No document says that tab
-    colours, frozen panes, and page setup are left out.
-43. **A drop-down whose items hold commas** compares by a flattened copy. Excel
-    keeps the list as typed in `<mc:Choice><x12ac:list>` and a copy without
-    its quotes in `<mc:Fallback><formula1>`, which is what xldif reads, so
-    `"1,000",2` against `1,"000,2"` is no change. (The element is from
-    [MS-XLSX] 2.4.66, not seen in a saved file.)
-44. **Warnings for nothing.** `not_compared` names an empty
-    `<workbookProtection/>`, which openpyxl writes into every workbook: in 29
-    of 53 real workbooks it is the only thing named. It names
-    `<sheetProtection sheet="0"/>` too. `full_calc_on_load` and
-    `manual_calculation` warn about a workbook without a formula (8 of 53).
-45. **Sheet protection** is named by `not_compared` and could be compared.
-47. **Calculation settings that decide what a figure is** say nothing:
-    iterative calculation (`calcPr iterate="1"`: circular references are
-    calculated, and Excel no longer reports them) and precision as displayed
-    (`fullPrecision="0"`: stored values are rounded to what the format shows).
-48. **A picture placed in a cell, or a linked data type,** can be swapped
-    without a word, and `not_compared` does not name it. (Such a cell is
-    `<c t="e" vm="1"><v>#VALUE!</v>` with its content in `xl/richData`: from
-    memory, not seen in a saved file.)
 50. **A refreshed pivot table's figures count as typed** (`valueInput`, 입력값
     in the report), since its cells are plain values. Decided: a value change
     inside a pivot table's `location` is computed, as one inside an array
@@ -107,9 +75,6 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 
 ### Found by reading only
 
-- Validations that refer to another sheet may be stored in
-  `x14:dataValidations` by newer Excel (from memory), which would put common
-  lists among the content that is not compared.
 - `is_computed` scans every array range for each changed cell.
 - `series.rs::group` compares each file with every series.
 - If xldif is killed while Excel converts a workbook, the copy stays in
@@ -150,6 +115,13 @@ verified. See [PLAN.md](PLAN.md#risks-to-watch) for details:
 - the Korean names of days, months, AM, and PM that `aaa`, `aaaa`, and a
   Korean locale tag show (`korean` in `numfmt.rs`), and `e` for the year:
   `scripts/display_parity.py --probe` asks Excel;
+- the elements that `x12ac:list` stands in (a drop-down whose items hold
+  commas), and that Excel 2007 writes a value for a lowest or highest
+  threshold (`<cfvo type="min" val="0"/>`);
+- a picture in a cell or a linked data type (`<c t="e" vm="1">` with the
+  error `#VALUE!`), and the relationship kinds of the data model, query tables,
+  data connections, slicer and timeline caches, and Python code;
+- `calcPr`'s `iterate` and `fullPrecision`, and `sheetProtection`'s defaults;
 - the `oleObject` and `control` relationship kinds named by the
   `not_compared` warning (`drawing`, `table`, `chartsheet`, `ctrlProp`, and
   `package` were observed in Excel-saved files);

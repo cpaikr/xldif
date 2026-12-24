@@ -80,7 +80,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   - [numfmt.rs](crates/xldif/src/numfmt.rs): number format codes rendered
     as the text Excel shows, and date serials as ISO dates;
   - [sheet_objects.rs](crates/xldif/src/sheet_objects.rs): row and column
-    records, merges, comments, validation, conditional formats, hyperlinks;
+    records, merges, comments, validation, conditional formats, hyperlinks,
+    sheet protection;
   - [common.rs](crates/xldif/src/common.rs): the rows, columns, and cells
     both sheets of a pair have, numbered alike, so that what an object covers
     has one form however its ranges are written;
@@ -228,23 +229,40 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   shares no cell with, but hides no change. Past 32 million pairs of ranges,
   whether two conditional formats share a cell is not known: rules are not
   joined then, and every one that moved in the order is listed.
+- **One rule, whichever list it is in.** Excel keeps what its 2007 version
+  doesn't know of validations and conditional formats in the worksheet's
+  extension list. The same readers take both lists, so a rule says the same in
+  either, and one written in two halves (a data bar) is one rule. The id that
+  ties the halves together is another one with each save and is never part of
+  what a rule says. Where Excel writes a drop-down's items twice, because older
+  programs divide them at each comma, the copy for those programs is not read.
 - **Stored values only.** The reader takes each cell's cached result as
-  written; nothing is recalculated. `inspect` warns when values may be stale
-  (manual calculation, recalculate-on-open, formulas without a result).
+  written; nothing is recalculated. Each command warns when values may be stale
+  (manual calculation, recalculate-on-open, formulas without a result), when
+  Excel calculates circular references without reporting them, and when it
+  stores values rounded to what they show. The settings are said only of a
+  workbook with formulas.
 - **Say what is not read.** Content the model has no place for (charts and
-  other drawings, chart sheets, tables, pivot tables, embedded objects,
-  sheet and workbook protection, worksheet extension lists, external links
-  that name no workbook file, VBA) is counted while reading and named in
-  one `not_compared` warning per workbook, so an empty comparison never
-  silently covers it
-  ([reader.rs](crates/xldif/src/reader.rs)). Reading a workbook gives at
+  other drawings, pictures in cells and linked data types, chart sheets,
+  tables, pivot tables, slicers, timelines, sparklines, scenarios, embedded
+  objects, data connections and the data model, workbook protection and
+  protected ranges, external links that name no workbook file, VBA, Python) is
+  counted while reading and named in one `not_compared` warning per workbook,
+  so an empty comparison never silently covers it
+  ([reader.rs](crates/xldif/src/reader.rs)). In a worksheet's extension list,
+  what the reader doesn't know is counted as `other extensions`. Something is
+  named only when it is there: a protection that locks nothing, which some
+  programs write into every workbook, is not. Reading a workbook gives at
   most one warning of each code, with counts or the first place and how many
   more, so a small file cannot ask for any number. The HTML report shows every
   warning over the grids in Korean, with the original as its tooltip; a
   warning or unread name `html.rs` has no Korean for shows as it came.
-  Autofilter criteria are the
-  exception: they are not read and not named, because the filter's range
-  (a defined name) and the rows it hides (row layout) are compared.
+  Two kinds of content are neither read nor named. A filter's criteria are
+  not, because its range (a defined name) and the rows it hides (row layout)
+  are compared. What every workbook has is not, because a warning that is
+  always there is not read: tab colours, frozen panes and other view settings,
+  outline groups, page setup, print settings, and ignored errors
+  ([comparing.md](skills/xldif/references/comparing.md) says so).
 - **Read what Excel keeps.** Values stored under a merged range's hidden
   cells and phonetic runs are file content: the former are read, the latter
   are excluded from text, as Excel displays it.

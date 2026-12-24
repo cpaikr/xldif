@@ -92,7 +92,7 @@ two serial numbers: date cells are then compared by `date`, and their
 | `format` | with `--formats`: number format, font, fill, borders, alignment, protection, named style, or the font of part of a text (`text.runs`); `properties` lists each one; neighbouring cells with the same change fold into a range |
 | `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
 | `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, compared on the cells both workbooks have; a changed `comment` has `text`, `author`, or `resolved` (its thread was marked as resolved, or opened again) in `properties`; a changed `validation` or `conditionalFormat` has `rule` (what it says), `ranges` (other cells), or `priority` (which of two rules on a cell comes first) in `properties`, and `expected` where Excel would have adjusted its formulas |
-| `sheet` | visibility; added, removed, renamed, and moved sheets are sheet statuses |
+| `sheet` | `visibility`, or `protection`: `none`, `on`, or `on, allowing sort, autoFilter`, with what the protected sheet still allows; added, removed, renamed, and moved sheets are sheet statuses |
 | `name`, `theme` | workbook-level, under `objects` |
 | `externalLink` | workbook-level, under `objects`: a file another workbook is linked to on one side only (`onlyBase`, `onlyOther`), or a link that names another file on each side (`changed`, with both targets) |
 
@@ -118,6 +118,12 @@ when Excel only wrote them another way:
 - A blank row that was filled in is listed as `onlyOther`, and one typed over
   as `onlyBase` and `onlyOther`. The rules, merges, and links on it were there
   before, so a change of one of them is listed as well.
+- A rule says the same whether Excel keeps it among the sheet's older rules or
+  with its newer ones, where it puts a drop-down that takes its entries from
+  another sheet. A data bar has two halves, and its text two `dataBar{…}`: the
+  first is what Excel 2007 shows, the second what newer versions do.
+- A drop-down whose items hold commas shows them quoted, and each quote twice:
+  `"""1,000"",2"` offers `1,000` and `2`.
 - A comment is always listed, on inserted and deleted rows too.
 - A rule that lost a reference because its row, column, or sheet was deleted
   is listed with `rule`, and `expected` is what the other workbook has: the
@@ -199,11 +205,23 @@ when Excel only wrote them another way:
   is a change, and the same total without that line, deleted, is not.
 - Warnings about stale values mean the stored results may not match the
   formulas; say that figures come from the last save.
+- An `iterative_calculation` warning means that Excel calculates circular
+  references in that workbook and does not report them, so a figure can feed
+  on itself. `precision_as_displayed` means that Excel stores each value
+  rounded to what its number format shows, so a changed format changes
+  figures. When only one of the two workbooks has the warning, someone turned
+  the setting on or off: say so.
 - A `not_compared` warning names content xldif does not read in that
-  workbook (charts, tables, pivot tables, protection, newer conditional
-  formats and validations, links to something other than a workbook,
-  macros).
-  "No changes" does not cover it; say what was left out.
+  workbook (charts, tables, pivot tables, slicers, pictures in cells, data
+  connections, workbook protection, links to something other than a
+  workbook, macros, and more). "No changes" does not cover it; say what was
+  left out.
+- Some things are left out without a warning, since every workbook has them:
+  tab colours, frozen panes, other view settings (hidden zeros, shown
+  formulas, zoom), outline groups, page setup, print settings, and ignored
+  errors. So are the criteria of a filter (the rows it hides are compared)
+  and whether a sheet's protection has a password, or which. If the question
+  is about one of these, say that xldif does not compare it.
 - `(cut here, N bytes in all)` in a rule, link, address, or displayed text
   means that only its first 2,083 characters are shown (fewer of a file's name
   in a formula). The whole text was compared; `(the two differ further on)`

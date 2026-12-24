@@ -10,8 +10,8 @@ saves, and `--unsaved` reads a workbook as Excel has it open.
 
 `compare` reports value, formula, and format changes; inserted, deleted, and
 moved rows, columns, and sheets; row and column layout; and merges, comments,
-data validation, conditional formatting, hyperlinks, sheet visibility,
-defined names, the theme, and the files external links name.
+data validation, conditional formatting, hyperlinks, sheet visibility and
+protection, defined names, the theme, and the files external links name.
 `--format html -o report.html` writes a self-contained side-by-side report
 for people, and the [`xldif` agent skill](skills/xldif/SKILL.md) teaches
 agents to drive the CLI. [PLAN.md](PLAN.md) says what is done and what is
