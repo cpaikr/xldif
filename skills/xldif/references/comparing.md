@@ -259,7 +259,11 @@ when Excel only wrote them another way:
   page setup, print settings, ignored errors, cell watches, and the settings of
   a data consolidation (its results are cells). So are the criteria of a filter (the rows it hides are compared)
   and whether a sheet's protection has a password, or which. If the question
-  is about one of these, say that xldif does not compare it.
+  is about one of these, say that xldif does not compare it. A print area, the
+  rows and columns repeated on each page, and the range of a filter are
+  compared all the same: Excel keeps them as defined names
+  (`_xlnm.Print_Area`, `_xlnm.Print_Titles`, `_xlnm._FilterDatabase`), so a
+  change of one is a `name` change.
 - `(cut here, N bytes in all)` in a rule, link, address, or displayed text
   means that only its first 2,083 characters are shown (fewer of a file's name
   in a formula). The whole text was compared; `(the two differ further on)`

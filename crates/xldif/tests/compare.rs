@@ -359,6 +359,31 @@ fn swapping_the_sides_mirrors_the_changes() {
     assert_eq!(forward, mirrored);
 }
 
+/// Nothing on either sheet says which line is which: twelve labels in turn,
+/// and every figure changed.
+#[test]
+fn a_sheet_too_large_to_align_fully_says_so() {
+    let book = |lines: usize, shift: usize| {
+        let ledger: Vec<[String; 2]> =
+            (0..lines).map(|n| [format!("month {}", n % 12), (n + shift).to_string()]).collect();
+        let ledger: Vec<Vec<&str>> = ledger.iter().map(|line| line.iter().map(String::as_str).collect()).collect();
+        let mut ledger: Vec<&[&str]> = ledger.iter().map(Vec::as_slice).collect();
+        if shift > 0 {
+            ledger.insert(0, &["opening", "1"]);
+        }
+        read_bytes(grid_book(&[("Ledger", &ledger), ("BS", BS)])).unwrap()
+    };
+    let fell_back = |lines: usize| {
+        let c = compare("a", &book(lines, 0), "b", &book(lines, 10_000), CompareOptions::default());
+        let said = c.warnings.iter().filter(|w| w.code == "alignment_fallback");
+        let said = said.map(|w| w.message.split(':').next().unwrap().to_owned()).collect::<Vec<_>>();
+        let listed = serde_json::to_value(c.overview(&Filter { all: true, ..Filter::default() })).unwrap();
+        (said, [0, 1].map(|n| listed["sheets"][n]["alignment"]["fellBack"].as_bool().unwrap()))
+    };
+    assert_eq!(fell_back(100), (vec![], [false, false]));
+    assert_eq!(fell_back(1_200), (vec!["sheet \"Ledger\"".to_owned()], [true, false]));
+}
+
 #[test]
 fn listing_filters_and_counts_what_it_leaves_out() {
     let other: Grid = &[BS[0], BS[1], &["Cash", "101", "91"], &["Receivables", "201", "181"], BS[4], BS[5]];
@@ -1076,16 +1101,18 @@ fn the_report_holds_what_the_details_show_for_each_side() {
 /// The cells of an array formula and of a pivot table hold no formula.
 #[test]
 fn what_excel_fills_counts_as_computed() {
+    // What stands in E3 and fills E4 too.
+    const ARRAY: &str = r#"<f t="array" ref="E3:E4">A3:A4</f>"#;
+    const DATA_TABLE: &str = r#"<f t="dataTable" ref="E3:E4" dt2D="0" dtr="0" r1="A1"/>"#;
     let main = xldif_fixtures::raw::MAIN_NS;
-    // An array formula in E3:E4, and a filter in A1 above the pivot table.
+    // Two columns, with a filter in A1 above the pivot table.
     // Without a total its cells are empty, and there is a row more below.
-    let book = |filter: u32, total: Option<u32>, typed: u32, pivot: Option<&str>, array: bool| {
+    let book = |filter: u32, total: Option<u32>, typed: u32, pivot: Option<&str>, fills: &str| {
         let label = |at: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{at}</t></is></c>"#);
-        let array = if array { r#"<f t="array" ref="E3:E4">A3:A4</f>"# } else { "" };
         let below = if total.is_none() { format!(r#"<row r="12">{}</row>"#, label("A12")) } else { String::new() };
         let total = total.map(|total| format!("<v>{total}</v>")).unwrap_or_default();
         let rows = format!(
-            r#"<row r="1">{}<c r="B1"><v>{filter}</v></c></row><row r="3">{}<c r="B3">{total}</c><c r="E3">{array}<v>1</v></c></row><row r="4">{}<c r="B4">{total}</c><c r="E4">{total}</c></row><row r="9">{}<c r="B9"><v>{typed}</v></c></row>{below}"#,
+            r#"<row r="1">{}<c r="B1"><v>{filter}</v></c></row><row r="3">{}<c r="B3">{total}</c><c r="E3">{fills}<v>1</v></c></row><row r="4">{}<c r="B4">{total}</c><c r="E4">{total}</c></row><row r="9">{}<c r="B9"><v>{typed}</v></c></row>{below}"#,
             label("A1"),
             label("A3"),
             label("A4"),
@@ -1109,25 +1136,146 @@ fn what_excel_fills_counts_as_computed() {
         typed
     };
     let pivot = Some("A3:B7");
-    let base = book(1, Some(10), 100, pivot, true);
-    assert_eq!(typed(&base, &book(2, Some(20), 200, pivot, true)), ["B1", "B9"]);
+    let base = book(1, Some(10), 100, pivot, ARRAY);
+    for fills in [ARRAY, DATA_TABLE] {
+        let other = book(2, Some(20), 200, pivot, fills);
+        assert_eq!(typed(&base, &other), ["B1", "B9"]);
+        assert_eq!(typed(&other, &base), ["B1", "B9"]);
+    }
     // A refresh fills cells that were empty, or empties them.
-    let shorter = book(3, None, 300, Some("A3:A4"), true);
+    let shorter = book(3, None, 300, Some("A3:A4"), ARRAY);
     assert_eq!(typed(&shorter, &base), ["B1", "B9"]);
     assert_eq!(typed(&base, &shorter), ["B1", "B9"]);
     // Pasted as values, elsewhere now, or narrower, so typed over there. Where
-    // the array formula went away, a formula change says so.
+    // the array formula or data table went away, a formula change says so.
     for gone in [None, Some("G3:H7"), Some("A3:A7")] {
-        let other = book(2, Some(20), 200, gone, false);
-        for (from, to) in [(&base, &other), (&other, &base), (&shorter, &other), (&other, &shorter)] {
-            assert_eq!(typed(from, to), ["B1", "B3", "B4", "B9"], "{gone:?}");
+        let other = book(2, Some(20), 200, gone, "");
+        for before in [&base, &shorter, &book(1, Some(10), 100, pivot, DATA_TABLE)] {
+            assert_eq!(typed(before, &other), ["B1", "B3", "B4", "B9"], "{gone:?}");
+            assert_eq!(typed(&other, before), ["B1", "B3", "B4", "B9"], "{gone:?}");
         }
     }
-    let pasted = [book(1, Some(10), 100, None, false), book(2, Some(20), 200, None, false)];
+    let pasted = [book(1, Some(10), 100, None, ""), book(2, Some(20), 200, None, "")];
     assert_eq!(typed(&pasted[0], &pasted[1]), ["B1", "B3", "B4", "E4", "B9"]);
     // Only what the pivot table shows is compared.
     let named = &base.warnings[..];
     assert!(matches!(named, [w] if w.code == "not_compared" && w.message.ends_with(": pivot tables (1)")), "{named:?}");
+}
+
+#[test]
+fn a_figure_that_a_merge_hides_is_compared() {
+    let book = |hidden: u32| {
+        let main = xldif_fixtures::raw::MAIN_NS;
+        let sheet = format!(
+            r#"<worksheet xmlns="{main}"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>{hidden}</v></c></row></sheetData><mergeCells><mergeCell ref="A1:B1"/></mergeCells></worksheet>"#
+        );
+        read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("S", &sheet).build()).unwrap()
+    };
+    let c = compare("a", &book(2), "b", &book(3), CompareOptions::default());
+    assert_eq!(brief(&c.sheets[0]), ["value Changed B1→B1"]);
+}
+
+#[test]
+fn a_theme_is_its_colors() {
+    let book = |theme: Option<(&str, &str)>| {
+        let book = xldif_fixtures::raw::RawBook::new().sheet("S", "");
+        let Some((name, accent)) = theme else { return read_bytes(book.build()).unwrap() };
+        let part = format!(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="{name}"><a:themeElements><a:clrScheme name="{name}"><a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1><a:accent1><a:srgbClr val="{accent}"/></a:accent1></a:clrScheme></a:themeElements></a:theme>"#
+        );
+        read_bytes(book.workbook_rel("theme", "theme/theme1.xml").part("xl/theme/theme1.xml", part.as_bytes()).build())
+            .unwrap()
+    };
+    let usual = Some(("Office", "4472C4"));
+    let changes = |base, other| {
+        let c = compare("a", &book(base), "b", &book(other), CompareOptions::default());
+        assert_eq!(c.summary.objects, c.objects.len());
+        c.objects.iter().map(|c| format!("{} {:?}", c.id, c.status)).collect::<Vec<_>>()
+    };
+    for other in [Some(("Office", "156082")), None] {
+        assert_eq!(changes(usual, other), ["theme Changed"], "{other:?}");
+        assert_eq!(changes(other, usual), ["theme Changed"], "{other:?}");
+    }
+    assert_eq!(changes(usual, Some(("Another name", "4472C4"))), [""; 0]);
+}
+
+/// What every workbook has, or what changes nothing in its cells, would only
+/// be in the way. comparing.md names all of it, since no warning does.
+#[test]
+fn what_changes_nothing_in_the_cells_is_left_out_without_a_word() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let book = |before: &str, row: &str, after: &str, names: &str| {
+        let line = |r: u32, more: &str| {
+            format!(
+                r#"<row r="{r}"{more}><c r="A{r}" t="inlineStr"><is><t>line {r}</t></is></c><c r="B{r}"><v>{r}5</v></c></row>"#
+            )
+        };
+        let sheet = format!(
+            r#"<worksheet xmlns="{main}">{before}<sheetData>{}{}{}</sheetData>{after}</worksheet>"#,
+            line(1, ""),
+            line(2, row),
+            line(3, "")
+        );
+        let names = format!("<definedNames>{names}</definedNames>");
+        read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("S", &sheet).workbook_after(&names).build()).unwrap()
+    };
+    let plain = book("", "", "", "");
+    let changes = |other: &xldif::model::Workbook| {
+        let c = compare("a", &plain, "b", other, CompareOptions::default());
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+        let names = c.objects.iter().map(|c| c.id.clone());
+        brief(&c.sheets[0]).into_iter().chain(names).collect::<Vec<_>>()
+    };
+    let outlined = r#" outlineLevel="1""#;
+    for (before, row, after) in [
+        (
+            r#"<sheetPr><tabColor rgb="FFFF0000"/><outlinePr summaryBelow="0"/><pageSetUpPr fitToPage="1"/></sheetPr>"#,
+            "",
+            "",
+        ),
+        (
+            r#"<sheetViews><sheetView showFormulas="1" showZeros="0" zoomScale="80" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" state="frozen"/><selection pane="bottomLeft" activeCell="B3"/></sheetView></sheetViews>"#,
+            "",
+            "",
+        ),
+        (
+            r#"<sheetFormatPr defaultRowHeight="15" outlineLevelRow="1" outlineLevelCol="1"/><cols><col min="2" max="2" width="9.140625" outlineLevel="1"/></cols>"#,
+            outlined,
+            "",
+        ),
+        (
+            "",
+            "",
+            r#"<customSheetViews><customSheetView guid="{0B1C}" hiddenRows="1"><pane ySplit="1"/></customSheetView></customSheetViews>"#,
+        ),
+        (
+            "",
+            "",
+            r#"<printOptions gridLines="1"/><pageMargins left="1" right="1" top="1" bottom="1" header="1" footer="1"/><pageSetup orientation="landscape"/><headerFooter><oddHeader>Draft</oddHeader></headerFooter><rowBreaks count="1"><brk id="2" man="1"/></rowBreaks>"#,
+        ),
+        (
+            "",
+            "",
+            r#"<cellWatches><cellWatch r="B2"/></cellWatches><ignoredErrors><ignoredError sqref="B2" formula="1"/></ignoredErrors>"#,
+        ),
+        (
+            "",
+            "",
+            r#"<dataConsolidate function="average"><dataRefs><dataRef ref="A1:B2" sheet="S"/></dataRefs></dataConsolidate>"#,
+        ),
+    ] {
+        assert_eq!(changes(&book(before, row, after, "")), [""; 0], "{before}{after}");
+    }
+    // Of a filter the rows it hides are compared, and its range, which is a
+    // defined name. So is a print area.
+    let filter = r#"<autoFilter ref="A1:B3"><filterColumn colId="0"><filters><filter val="line 3"/></filters></filterColumn></autoFilter>"#;
+    let name = |name: &str| format!(r#"<definedName name="_xlnm.{name}" localSheetId="0">S!$A$1:$B$3</definedName>"#);
+    assert_eq!(changes(&book("", "", filter, "")), [""; 0]);
+    assert_eq!(
+        changes(&book("", r#" hidden="1""#, filter, &name("_FilterDatabase"))),
+        ["row Changed 2→2", "name:S!_xlnm._FilterDatabase"]
+    );
+    assert_eq!(changes(&book("", "", "", &name("Print_Area"))), ["name:S!_xlnm.Print_Area"]);
 }
 
 #[test]

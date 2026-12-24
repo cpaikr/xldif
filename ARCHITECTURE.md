@@ -299,7 +299,8 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   frozen panes and other view settings, custom views, outline groups, page
   setup, print settings, ignored errors, cell watches, and the settings of a
   data consolidation ([comparing.md](skills/xldif/references/comparing.md)
-  says so).
+  says so). A print area and the titles repeated on each page are defined
+  names, and compared as such.
 - **Read what Excel keeps.** Values stored under a merged range's hidden
   cells and phonetic runs are file content: the former are read, the latter
   are excluded from text, as Excel displays it.
