@@ -239,6 +239,25 @@ fn sheets_pair_by_name_then_by_content() {
     assert_eq!(words, ["이름 변경", "시트 삭제", "시트 이동", "시트 추가"]);
 }
 
+/// Half of what the two hold together has to be on both, so a sheet that was
+/// renamed may have grown by as much again and no more.
+#[test]
+fn a_sheet_that_was_renamed_and_edited_is_still_that_sheet() {
+    let lines: Vec<[String; 2]> = (0..18).map(|n| [format!("line {n}"), format!("{}", 100 + n)]).collect();
+    let rows: Vec<Vec<&str>> = lines.iter().map(|line| line.iter().map(String::as_str).collect()).collect();
+    let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+    for (longer, same) in [(12, true), (18, false)] {
+        for swapped in [false, true] {
+            let (short, long): (Grid, Grid) = (&rows[..8], &rows[..longer]);
+            let (base, other) = if swapped { (long, short) } else { (short, long) };
+            let s = content(&[("BS", BS), ("Loans", base)], &[("BS", BS), ("Borrowings", other)]).summary;
+            let sheets = (s.sheets_renamed, s.sheets_only_base, s.sheets_only_other);
+            assert_eq!(sheets, if same { (1, 0, 0) } else { (0, 1, 1) }, "{longer}");
+            assert_eq!(s.rows_only_base + s.rows_only_other, if same { 4 } else { 0 });
+        }
+    }
+}
+
 #[test]
 fn a_sheet_renamed_only_in_case_pairs_by_name() {
     // Nothing in it is as it was, so its content would not pair it.
@@ -396,6 +415,28 @@ fn listing_filters_and_counts_what_it_leaves_out() {
     assert_eq!(all.sheets.len(), 2);
     let rows_only = c.list(&Filter { kinds: vec![Kind::Row], ..Filter::default() });
     assert_eq!((rows_only.listed, rows_only.omitted["BS"]["value"]), (0, 4));
+}
+
+/// The figures a formula fills are more than those a person typed, and often
+/// stand before them. They have a share of their own, after the typed ones.
+#[test]
+fn calculated_figures_do_not_crowd_typed_ones_out_of_a_limit() {
+    let book = |shift: u32| {
+        let line = |r: u32| {
+            let qty = r + shift;
+            format!(r#"<row r="{r}"><c r="A{r}"><f>B{r}*2</f><v>{}</v></c><c r="B{r}"><v>{qty}</v></c></row>"#, qty * 2)
+        };
+        let rows: String = (1..=6).map(line).collect();
+        read_bytes(xldif_fixtures::raw::RawBook::new().sheet("Sales", &rows).build()).unwrap()
+    };
+    let options = CompareOptions { align: AlignMode::Position, ..CompareOptions::default() };
+    let c = compare("a", &book(0), "b", &book(100), options);
+    let listed = |limit: usize| {
+        let listing = c.clone().list(&Filter { limit: Some(limit), ..Filter::default() });
+        listing.sheets[0].changes.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(listed(1), ["s0:value:B1:B1"]);
+    assert_eq!(listed(4), ["s0:value:A1:A1", "s0:value:B1:B1", "s0:value:A2:A2", "s0:value:B2:B2"]);
 }
 
 #[test]

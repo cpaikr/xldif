@@ -219,6 +219,8 @@ mod tests {
             ("[x] x [x]", "[x] x x [x]"),
             ("[x] x [x]", "x [x] x [x]"),
             ("[x] x [x]", "[x] x [x] x"),
+            // A piece without a character, which nobody sees.
+            ("매출[] 원가", "매출 원가"),
         ] {
             assert!(same(base, other), "{base} and {other}");
         }
