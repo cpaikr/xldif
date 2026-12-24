@@ -21,7 +21,7 @@
 
 use std::fmt::Write as _;
 
-use crate::cellref::{MAX_COL, MAX_ROW, Range, col_name, parse_col};
+use crate::cellref::{MAX_COL, MAX_ROW, col_name, parse_col};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Point {
@@ -64,6 +64,16 @@ impl Point {
         }
     }
 
+    /// Whether its row, and whether its column, goes with the cell that the
+    /// formula is in.
+    fn relative(&self) -> [bool; 2] {
+        match *self {
+            Self::Cell { row_abs, col_abs, .. } => [!row_abs, !col_abs],
+            Self::Row { abs, .. } => [!abs, false],
+            Self::Col { abs, .. } => [false, !abs],
+        }
+    }
+
     /// The point in another row and column, where it has one.
     fn at(self, at_row: Option<u32>, at_col: Option<u32>) -> Self {
         match self {
@@ -97,7 +107,7 @@ pub struct Reference {
 
 impl Reference {
     /// Whether what it read was deleted, the cells or their whole sheet.
-    fn is_lost(&self) -> bool {
+    pub fn is_lost(&self) -> bool {
         self.target == Target::Gone || self.sheet.as_deref() == Some(DELETED_SHEET)
     }
 
@@ -108,6 +118,25 @@ impl Reference {
             Self { sheet: Some(DELETED_SHEET.to_owned()), target: self.target.clone() },
             Self { sheet: None, target: Target::Gone },
         ]
+    }
+
+    /// Whether it goes with the cell it is in, in its rows and in its columns.
+    pub fn relative(&self) -> [bool; 2] {
+        let Target::Cells { start, end } = &self.target else { return [false; 2] };
+        let [a, b] = [start, end.as_ref().unwrap_or(start)].map(Point::relative);
+        [a[0] || b[0], a[1] || b[1]]
+    }
+
+    /// Whether it reads round the edge of the sheet, in the cell at `row`,
+    /// `col`.
+    pub fn goes_round(&self, row: u32, col: u32) -> bool {
+        let Target::Cells { start, end } = &self.target else { return false };
+        let round = |n: u32, from: u32, max: u32| distance(n, from, max) != i64::from(n) - i64::from(from);
+        [Some(start), end.as_ref()].into_iter().flatten().any(|point| {
+            let [by_row, by_col] = point.relative();
+            point.row().is_some_and(|n| by_row && round(n, row, MAX_ROW))
+                || point.col().is_some_and(|n| by_col && round(n, col, MAX_COL))
+        })
     }
 }
 
@@ -140,13 +169,6 @@ impl Target {
     pub fn over(start: &Point, end: Option<&Point>, [rows, cols]: [Option<Span>; 2]) -> Self {
         let first = start.at(rows.map(|s| s.0), cols.map(|s| s.0));
         Self::Cells { start: first, end: end.map(|end| end.at(rows.map(|s| s.1), cols.map(|s| s.1))) }
-    }
-}
-
-impl From<Range> for Target {
-    fn from(r: Range) -> Self {
-        let corner = |row, col| Point::Cell { row, col, row_abs: false, col_abs: false };
-        Self::Cells { start: corner(r.first_row, r.first_col), end: Some(corner(r.last_row, r.last_col)) }
     }
 }
 
@@ -462,23 +484,29 @@ fn is_spacing(t: &Token) -> bool {
     matches!(t, Token::Text(s) if s.trim().is_empty())
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
+}
+
+/// Whether two references are the same, as [`same`] compares them.
+pub fn same_reference(a: &Reference, b: &Reference) -> bool {
+    let sheets = match (&a.sheet, &b.sheet) {
+        (Some(s), Some(t)) => same_name(s, t),
+        (s, t) => s == t,
+    };
+    sheets
+        && match (&a.target, &b.target) {
+            (Target::Name(m), Target::Name(n)) => same_name(m, n),
+            (s, t) => s == t,
+        }
+}
+
 /// Whether two token streams are the same formula: spacing ignored, names
 /// compared without case, string literals and cells exactly.
 pub fn same(a: &[Token], b: &[Token]) -> bool {
-    let same_name = |p: &str, q: &str| p.eq_ignore_ascii_case(q) || p.to_lowercase() == q.to_lowercase();
     let same_token = |p: &Token, q: &Token| match (p, q) {
         (Token::Text(p), Token::Text(q)) => same_name(p, q),
-        (Token::Ref(p), Token::Ref(q)) => {
-            let sheets = match (&p.sheet, &q.sheet) {
-                (Some(s), Some(t)) => same_name(s, t),
-                (s, t) => s == t,
-            };
-            sheets
-                && match (&p.target, &q.target) {
-                    (Target::Name(m), Target::Name(n)) => same_name(m, n),
-                    (s, t) => s == t,
-                }
-        }
+        (Token::Ref(p), Token::Ref(q)) => same_reference(p, q),
         _ => p == q,
     };
     let (mut x, mut y) = (a.iter().filter(|t| !is_spacing(t)), b.iter().filter(|t| !is_spacing(t)));
@@ -496,19 +524,22 @@ pub fn same(a: &[Token], b: &[Token]) -> bool {
 /// absolute. Equal forms in neighbouring cells mean "the same formula
 /// filled down or across", which is how a block of changes folds into one.
 /// In one cell, forms are equal exactly when the formulas are the [`same`].
+///
+/// An offset is the shorter way round the sheet's edges: a rule that reads
+/// the row above is `B1<>B1048576` where it is written for the first row.
 pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
     let point = |out: &mut String, p: &Point| match *p {
         Point::Cell { row: r, col: c, row_abs, col_abs } => {
-            let rr = if row_abs { format!("R{r}") } else { format!("R[{}]", i64::from(r) - i64::from(row)) };
-            let cc = if col_abs { format!("C{c}") } else { format!("C[{}]", i64::from(c) - i64::from(col)) };
+            let rr = if row_abs { format!("R{r}") } else { format!("R[{}]", distance(r, row, MAX_ROW)) };
+            let cc = if col_abs { format!("C{c}") } else { format!("C[{}]", distance(c, col, MAX_COL)) };
             out.push_str(&rr);
             out.push_str(&cc);
         }
         Point::Row { row: r, abs } => {
-            let _ = if abs { write!(out, "R{r}") } else { write!(out, "R[{}]", i64::from(r) - i64::from(row)) };
+            let _ = if abs { write!(out, "R{r}") } else { write!(out, "R[{}]", distance(r, row, MAX_ROW)) };
         }
         Point::Col { col: c, abs } => {
-            let _ = if abs { write!(out, "C{c}") } else { write!(out, "C[{}]", i64::from(c) - i64::from(col)) };
+            let _ = if abs { write!(out, "C{c}") } else { write!(out, "C[{}]", distance(c, col, MAX_COL)) };
         }
     };
     let mut out = String::new();
@@ -544,11 +575,30 @@ pub fn relative_form(tokens: &[Token], row: u32, col: u32) -> String {
     out
 }
 
+/// How far `n` is after `from`, the shorter way round the sheet's edges.
+fn distance(n: u32, from: u32, max: u32) -> i64 {
+    let (far, max) = (i64::from(n) - i64::from(from), i64::from(max));
+    if far > max / 2 {
+        far - max
+    } else if far <= -max / 2 {
+        far + max
+    } else {
+        far
+    }
+}
+
+/// Where a line is after a shift, given the last one of the sheet.
+type Offset = fn(u32, i64, u32) -> Option<u32>;
+
 fn offset(n: u32, by: i64, max: u32) -> Option<u32> {
     u32::try_from(i64::from(n) + by).ok().filter(|v| (1..=max).contains(v))
 }
 
-fn shift_point(p: &Point, rows: i64, cols: i64) -> Option<Point> {
+fn offset_round(n: u32, by: i64, max: u32) -> Option<u32> {
+    u32::try_from((i64::from(n) - 1 + by).rem_euclid(i64::from(max)) + 1).ok()
+}
+
+fn shift_point(p: &Point, rows: i64, cols: i64, offset: Offset) -> Option<Point> {
     Some(match *p {
         Point::Cell { row, col, row_abs, col_abs } => Point::Cell {
             row: if row_abs { row } else { offset(row, rows, MAX_ROW)? },
@@ -565,9 +615,19 @@ fn shift_point(p: &Point, rows: i64, cols: i64) -> Option<Point> {
 /// written: relative parts move, `$` parts stay. This is how a shared
 /// formula reads in each cell after its anchor.
 pub fn shift(tokens: &[Token], rows: i64, cols: i64) -> Vec<Token> {
+    shift_by(tokens, rows, cols, offset)
+}
+
+/// The formula of a rule as it reads `rows` down and `cols` right of the cell
+/// it was written for. Off one edge of the sheet it goes on from the other.
+pub fn shift_round(tokens: &[Token], rows: i64, cols: i64) -> Vec<Token> {
+    shift_by(tokens, rows, cols, offset_round)
+}
+
+fn shift_by(tokens: &[Token], rows: i64, cols: i64, offset: Offset) -> Vec<Token> {
     map_cells(tokens, |_, start, end| {
-        let start = shift_point(start, rows, cols)?;
-        let end = end.map(|e| shift_point(e, rows, cols));
+        let start = shift_point(start, rows, cols, offset)?;
+        let end = end.map(|e| shift_point(e, rows, cols, offset));
         Some(match end {
             None => Target::Cells { start, end: None },
             Some(end) => Target::Cells { start, end: Some(end?) },
@@ -689,7 +749,7 @@ impl AxisMap {
     }
 
     /// How many of `sorted` lie strictly between `lo` and `hi`.
-    fn between(sorted: &[u32], lo: u32, hi: u32) -> u32 {
+    pub fn between(sorted: &[u32], lo: u32, hi: u32) -> u32 {
         let a = sorted.partition_point(|&x| x <= lo);
         let b = sorted.partition_point(|&x| x < hi);
         u32::try_from(b.saturating_sub(a)).unwrap_or(u32::MAX)
@@ -794,7 +854,7 @@ impl AxisMap {
     }
 
     /// The `index`-th number (0-based) after `after` that is not in `taken`.
-    fn nth_free(taken: &[u32], after: u32, index: u32) -> Option<u32> {
+    pub fn nth_free(taken: &[u32], after: u32, index: u32) -> Option<u32> {
         let taken = &taken[taken.partition_point(|&x| x <= after)..];
         // The free numbers before each taken one never get fewer down the
         // list, so a binary search finds how many taken ones the answer is
@@ -977,17 +1037,14 @@ impl SheetMap {
         let cols = cols.map(|s| self.cols.adjust(s).ok_or(())).transpose().ok()?;
         Some(Target::over(start, end, [rows, cols]))
     }
-
-    /// The top left cell of what is left of a range, by its base numbers;
-    /// `None` when nothing is.
-    pub fn first_kept(&self, r: Range) -> Option<(u32, u32)> {
-        Some((self.rows.left(r.first_row, r.last_row)?.0, self.cols.left(r.first_col, r.last_col)?.0))
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{AxisMap, Index, Point, Reference, SheetMap, Target, Token, map_cells, render, same, shift, tokenize};
+    use super::{
+        AxisMap, Index, Point, Reference, SheetMap, Target, Token, map_cells, relative_form, render, same, shift,
+        shift_round, tokenize,
+    };
     use crate::carry::{Carry, Ways};
     use crate::links::Naming;
 
@@ -1187,6 +1244,28 @@ mod tests {
     }
 
     #[test]
+    fn a_rules_formula_reads_on_round_the_sheets_edge() {
+        let read = |f: &str, rows, cols| render(&shift_round(&tokenize(f), rows, cols));
+        assert_eq!(read("B1<>B1048576", 1, 0), "B2<>B1");
+        assert_eq!(read("A2>XFD2+$A$1", -1, 1), "B1>A1+$A$1");
+        assert_eq!(read("B2>#REF!", 5, 5), "G7>#REF!");
+        // Whatever cell it is read for, it is the same formula.
+        let form = |f: &str, row, col| relative_form(&tokenize(f), row, col);
+        assert_eq!(form("B1<>B1048576", 1, 2), form("B2<>B1", 2, 2));
+        assert_eq!(form("XFD5+$A:XFD", 5, 1), form("A5+$A:A", 5, 2));
+        assert_eq!(form("B1", 1_048_576, 2), form("B2", 1, 2));
+        assert_ne!(form("B1048575", 1, 2), form("B1048576", 1, 2));
+        // Half the sheet away is as far one way as the other.
+        assert_eq!(form("B524289", 1, 2), form("B1", 524_289, 2));
+        let round = |f: &str, row, col| match &tokenize(f)[0] {
+            Token::Ref(r) => r.goes_round(row, col),
+            _ => false,
+        };
+        assert!(round("B1048576", 1, 2) && round("XFD1", 1, 1) && round("1:1048576", 1, 1));
+        assert!(!round("B2", 1, 2) && !round("$B$1048576", 1, 2) && !round("Rate!Name", 1, 2));
+    }
+
+    #[test]
     fn three_d_and_external_references_shift_but_never_remap() {
         for f in ["SUM(Jan:Dec!B5)", "[1]Data!B1*2", "SUM('Sheet 1:Sheet 3'!A1)", "Notes!#REF!+#REF!"] {
             round_trip(f);
@@ -1249,10 +1328,6 @@ mod tests {
         let mut split = map(vec![]);
         split.rows = AxisMap::new(vec![(1, 1), (6, 2), (7, 4)], vec![(2, 3), (3, 5)], vec![4, 5], vec![], 1_048_576);
         assert_eq!(render(&remap(&tokenize("SUM(B2:B3)+SUM(B2:C2)"), &split, |_| None)), "SUM(#REF!)+SUM(B3:C3)");
-        assert_eq!(
-            split.first_kept(crate::cellref::Range { first_row: 2, first_col: 2, last_row: 2, last_col: 3 }),
-            Some((2, 2))
-        );
     }
 
     #[test]

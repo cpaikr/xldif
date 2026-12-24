@@ -47,22 +47,28 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     by the file they name, so a formula's `[1]` is read in the other
     workbook's numbering, and a renamed sheet under its new name, before it
     is compared;
-  - [carry.rs](crates/xldif/src/carry.rs): what a base formula, rule, name,
-    or range should be in the other workbook: as Excel would have adjusted
-    it, or in another form that is no change where the other workbook has
-    that one. A row typed over aligns as one deleted and one inserted, so a
-    reference to it may be as far from the rows around it as it was, and a
-    range may take in new rows beside its own: as many as it lost at that
-    end, or in all where its rows were put in another order. A range that
-    leaves out a row it had, where it could still cover it, is a change;
+  - [carry.rs](crates/xldif/src/carry.rs): what a base reference, in a
+    formula, a rule, or a name, should be in the other workbook: as Excel
+    would have adjusted it, or in another form that is no change where the
+    other workbook has that one. A row typed over aligns as one deleted and
+    one inserted, so a reference to it may be as far from the rows around it
+    as it was, and a range may take in new rows beside its own: as many as
+    it lost at that end, or in all where its rows were put in another order.
+    A range that leaves out a row it had, where it could still cover it, is
+    a change;
   - [styles.rs](crates/xldif/src/styles.rs): cell formats from `styles.xml`,
     resolved into comparable properties with symbolic colors;
   - [numfmt.rs](crates/xldif/src/numfmt.rs): number format codes rendered
     as the text Excel shows, and date serials as ISO dates;
   - [sheet_objects.rs](crates/xldif/src/sheet_objects.rs): row and column
     records, merges, comments, validation, conditional formats, hyperlinks;
-  - [diff_objects.rs](crates/xldif/src/diff_objects.rs): formats, layout, and
-    those objects compared through the alignment;
+  - [common.rs](crates/xldif/src/common.rs): the rows, columns, and cells
+    both sheets of a pair have, numbered alike, so that what an object covers
+    has one form however its ranges are written;
+  - [diff_objects.rs](crates/xldif/src/diff_objects.rs): formats, layout,
+    merges, and comments compared through the alignment, and
+    [diff_rules.rs](crates/xldif/src/diff_rules.rs): validations, conditional
+    formats, and hyperlinks;
   - [html.rs](crates/xldif/src/html.rs): the self-contained side-by-side
     report, built from a comparison listing and the two workbooks;
   - [diff.rs](crates/xldif/src/diff.rs): the comparison's result types and
@@ -182,6 +188,21 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   whichever file is the base, so the rows, columns, and values reported for
   `A B` are those for `B A` with the sides exchanged. Formula changes have
   a direction and are exempt.
+- **An object is what it says of the cells both workbooks have.** Merges and
+  rules compare by the numbers of the cells they cover
+  ([common.rs](crates/xldif/src/common.rs)), never by their ranges as
+  written, and rules that say the same are one rule on all their cells unless
+  their result depends on the other cells of their ranges, or another
+  conditional format on the same cells stands between them. What is wholly on
+  a listed row or column is covered by that change; comments are listed all
+  the same. An object on blank rows the other sheet lacks is listed, since no
+  row says so. The alignment doesn't tell a row typed into a blank one from
+  one inserted beside it, so for each gap between two paired rows the reading
+  is taken under which more of the objects start and end on the same rows.
+  The work is counted in intervals: past 16 million for one sheet pair,
+  ranges compare as they are written, which can list a rule that was only
+  split. Past 32 million pairs of ranges, whether two conditional formats
+  share a cell is not known, and rules are not joined.
 - **Stored values only.** The reader takes each cell's cached result as
   written; nothing is recalculated. `inspect` warns when values may be stale
   (manual calculation, recalculate-on-open, formulas without a result).
@@ -304,8 +325,9 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
 - [`crates/xldif/tests/objects.rs`](crates/xldif/tests/objects.rs) covers
   formats, layout, and every object kind on `rust_xlsxwriter` output,
   including an inserted row that every object must follow, and, on written
-  XML, rules whose ranges or formulas read deleted, inserted, moved, or
-  typed-over rows and other sheets.
+  XML, rules in pieces, what they leave unsaid, objects on
+  inserted, deleted, and blank rows, and rules whose ranges or formulas read
+  deleted, inserted, moved, or typed-over rows and other sheets.
 - [`crates/xldif/tests/compare.rs`](crates/xldif/tests/compare.rs) covers each
   alignment case: inserted, deleted, and moved rows, also with a figure
   changed; a remark, a category, or a heading put elsewhere; an inserted

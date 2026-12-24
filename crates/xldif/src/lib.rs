@@ -6,8 +6,10 @@
 
 mod carry;
 pub mod cellref;
+mod common;
 pub mod diff;
 mod diff_objects;
+mod diff_rules;
 pub mod formula;
 pub mod html;
 mod limits;

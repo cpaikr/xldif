@@ -203,6 +203,14 @@ pub struct RangeRule {
     /// The rule's formulas, as stored. They are compared after carrying
     /// them through the alignment, as cell formulas are.
     pub formulas: Vec<String>,
+    /// Which of the conditional formats on a cell comes first: the one with
+    /// the lowest number.
+    pub priority: Option<i32>,
+    /// Whether it says the same of each of its cells whatever the others are,
+    /// so that two rules that say the same are one on the cells of both. A
+    /// color scale is not, whose colors go from its lowest cell to its
+    /// highest.
+    pub joins: bool,
 }
 
 impl Sheet {

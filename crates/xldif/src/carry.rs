@@ -8,14 +8,13 @@
 //! rows that moved. Excel adjusts nothing for either. So a reference has more
 //! than one form that is no change ([`Ways::elsewhere`]), and the one the
 //! other workbook has decides ([`Carry::follow`], [`Carry::choose`],
-//! [`Carry::range`]). A form that leaves out a row the range had and could
+//! [`Carry::cell`]). A form that leaves out a row the range had and could
 //! still cover is not one of them, even where it is what Excel's adjustment
 //! makes of it.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
-use crate::cellref::Range;
 use crate::formula::{self, AxisMap, Point, Reference, SheetMap, Span, Target, Token};
 use crate::links::Naming;
 
@@ -191,68 +190,44 @@ impl<'a> Carry<'a> {
         sheet.map_or(Some(self.this), |name| self.sheets.get(&name.to_lowercase()))
     }
 
-    /// A base formula as the other workbook should have it, given how it
+    /// A base reference as the other workbook should have it, given how it
     /// reads under that workbook's names ([`Naming::read`]), and whether a
-    /// form of a reference is `there`, by its place among the references.
-    /// A reference to a sheet that is not in both workbooks stays as it is.
-    fn carried(&self, read: &[Token], there: impl Fn(usize, &Token) -> bool) -> Vec<Token> {
-        let mut references = 0;
-        let mut carry = |t: &Token| {
-            let Token::Ref(r) = t else { return t.clone() };
-            let place = references;
-            references += 1;
-            let (Target::Cells { start, end }, Some(ways)) = (&r.target, self.ways(r.sheet.as_deref())) else {
-                return t.clone();
-            };
-            let token = |target: &Target| Token::Ref(Reference { sheet: r.sheet.clone(), target: target.clone() });
-            token(&ways.settle(start, end.as_ref(), |target| there(place, &token(target))))
+    /// form of it is `there`. One to a sheet that is not in both workbooks
+    /// stays as it is.
+    pub fn choose(&self, r: &Reference, there: impl Fn(&Reference) -> bool) -> Reference {
+        let (Target::Cells { start, end }, Some(ways)) = (&r.target, self.ways(r.sheet.as_deref())) else {
+            return r.clone();
         };
-        read.iter().map(&mut carry).collect()
+        let reference = |target: &Target| Reference { sheet: r.sheet.clone(), target: target.clone() };
+        reference(&ways.settle(start, end.as_ref(), |target| there(&reference(target))))
     }
 
     /// What a base formula should be in the other workbook, where the
     /// formula in its place is `to`. A reference to a sheet that was removed
     /// is lost there, or as it was written.
     pub fn follow(&self, read: &[Token], to: &[Token]) -> Vec<Token> {
-        let there: Vec<&Token> = to.iter().filter(|t| matches!(t, Token::Ref(_))).collect();
-        let is_there = |place: usize, form: &Token| {
-            there.get(place).is_some_and(|t| formula::same(std::slice::from_ref(form), std::slice::from_ref(*t)))
+        let mut there = to.iter().filter_map(|t| if let Token::Ref(r) = t { Some(r) } else { None });
+        let carry = |t: &Token| {
+            let Token::Ref(r) = t else { return t.clone() };
+            let there = there.next();
+            let is_there = |form: &Reference| there.is_some_and(|r| formula::same_reference(form, r));
+            let carried = self.choose(r, is_there);
+            let removed = carried.sheet.as_deref().is_some_and(|sheet| self.naming.removed(sheet));
+            let lost = removed.then(|| carried.without_sheet().into_iter().find(is_there)).flatten();
+            Token::Ref(lost.unwrap_or(carried))
         };
-        let mut carried = self.carried(read, is_there);
-        let references = carried.iter_mut().filter(|t| matches!(t, Token::Ref(_)));
-        for (place, token) in references.enumerate() {
-            if let Token::Ref(r) = token
-                && r.sheet.as_deref().is_some_and(|sheet| self.naming.removed(sheet))
-                && let Some(lost) = r.without_sheet().map(Token::Ref).into_iter().find(|form| is_there(place, form))
-            {
-                *token = lost;
-            }
-        }
-        carried
+        read.iter().map(carry).collect()
     }
 
-    /// What a base formula should be in the other workbook when it is not
-    /// known yet which formula there is its counterpart: `there` says
-    /// whether any of them has a reference.
-    pub fn choose(&self, read: &[Token], there: impl Fn(&Token) -> bool) -> Vec<Token> {
-        self.carried(read, |_, form| there(form))
-    }
-
-    /// Where a base range of this sheet should be in the other workbook,
-    /// where `there` says whether it has a range; `None` when nothing is
-    /// left of it.
-    pub fn range(&self, r: Range, there: impl Fn(Range) -> bool) -> Option<Range> {
-        let range = |target: &Target| match target {
-            Target::Cells { start, end: Some(end) } => Some(Range {
-                first_row: start.row()?,
-                first_col: start.col()?,
-                last_row: end.row()?,
-                last_col: end.col()?,
-            }),
+    /// Where something on a base cell of this sheet is in the other workbook,
+    /// where `there` says whether a cell has such a thing.
+    pub fn cell(&self, row: u32, col: u32, there: impl Fn((u32, u32)) -> bool) -> Option<(u32, u32)> {
+        let cell = Point::Cell { row, col, row_abs: false, col_abs: false };
+        let place = |form: Target| match form {
+            Target::Cells { start, .. } => start.row().zip(start.col()),
             _ => None,
         };
-        let Target::Cells { start, end } = Target::from(r) else { return None };
-        range(&self.this.settle(&start, end.as_ref(), |target| range(target).is_none_or(&there)))
+        self.this.elsewhere(&cell, None).filter_map(place).find(|&cell| there(cell))
     }
 }
 

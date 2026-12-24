@@ -16,6 +16,11 @@ use crate::model::{Comment, LineProps, RangeRule, Text};
 use crate::xstring::decode_xstring;
 use crate::{Error, ErrorCode};
 
+/// The conditional formats whose result in a cell depends on the other cells
+/// of their ranges.
+const OF_ALL_ITS_CELLS: &[&str] =
+    &["colorScale", "dataBar", "iconSet", "top10", "aboveAverage", "duplicateValues", "uniqueValues"];
+
 /// What an attribute of a rule says when it is left out (ECMA-376 Part 1,
 /// 18.3.1), by its element. One program writes what another leaves out, and
 /// `true` for `1`.
@@ -136,7 +141,7 @@ pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Err
     let rule = Text([attributes(e, &["sqref", "uid"]).join("; ").into(), Arc::default(), Arc::default()]);
     let formulas = formulas.into_iter().map(|(_, text)| text).collect();
     let ranges = parse_sqref(e.attr("sqref").unwrap_or_default()).into();
-    Ok(RangeRule { ranges, rule, formulas })
+    Ok(RangeRule { ranges, rule, formulas, priority: None, joins: true })
 }
 
 /// Reads a `<conditionalFormatting>` (just started): one rule per
@@ -197,7 +202,9 @@ pub fn conditional_formatting(
                     }
                 }
                 let rule = Text([attrs.join("; ").into(), style, rest.into()]);
-                rules.push(RangeRule { ranges: Arc::clone(&ranges), rule, formulas });
+                let priority = c.attr("priority").and_then(|p| p.parse().ok());
+                let joins = !c.attr("type").is_some_and(|kind| OF_ALL_ITS_CELLS.contains(&kind));
+                rules.push(RangeRule { ranges: Arc::clone(&ranges), rule, formulas, priority, joins });
             }
             Event::Start(_) => depth += 1,
             Event::End(_) => depth -= 1,

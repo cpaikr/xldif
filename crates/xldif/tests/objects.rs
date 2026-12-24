@@ -378,11 +378,12 @@ fn rule_formulas_follow_inserted_rows() {
     assert!(of_kind(&c, Kind::Validation).is_empty(), "{:?}", of_kind(&c, Kind::Validation));
 }
 
-/// Rows of a label and two figures, all different: one row for each label.
+/// Rows of a label and two figures, all different: one row for each label, and
+/// a blank one for an empty label.
 fn labelled(labels: &[&str]) -> String {
     use std::fmt::Write as _;
     let mut xml = String::new();
-    for (r, label) in (1..).zip(labels) {
+    for (r, label) in (1..).zip(labels).filter(|(_, label)| !label.is_empty()) {
         let n = label.bytes().fold(7u32, |h, b| h * 31 % 99_991 + u32::from(b));
         let _ = write!(
             xml,
@@ -718,14 +719,34 @@ fn a_rule_left_as_it_was_over_a_deleted_row_says_what_was_expected() {
             let expected = found[0].expected.as_deref().unwrap();
             assert!(expected.ends_with("; formula=Lists!$A$2:$A$3"), "{expected}");
         }
-        // The same for the rows a rule covers: the last one was deleted.
+        // The same for the rows a rule covers: a row between was deleted, and
+        // one rule goes on to the row after the last.
+        let without: Vec<&str> = LINES.iter().copied().filter(|l| *l != "tax").collect();
         let found = rule_changes(
             kind,
             (&LINES, &[("B2:B10", "$B$2&gt;0"), ("B2:B10", "$C$2&gt;0")]),
-            (&LINES[..9], &[("B2:B9", "$B$2&gt;0"), ("B2:B10", "$C$2&gt;0")]),
+            (&without, &[("B2:B9", "$B$2&gt;0"), ("B2:B10", "$C$2&gt;0")]),
         );
         assert_eq!(found, ["Changed ranges B2:B9→B2:B10"]);
     }
+}
+
+/// A workbook of these lines, with this after the rows of its sheet, and with
+/// notes.
+fn sheet(lines: &[&str], after: &str, notes: &[(&str, &str)]) -> xldif::model::Workbook {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let sheet = format!(r#"<worksheet xmlns="{main}"><sheetData>{}</sheetData>{after}</worksheet>"#, labelled(lines));
+    let mut book = xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &sheet);
+    if !notes.is_empty() {
+        let note = |(at, text): &(&str, &str)| {
+            format!(r#"<comment ref="{at}" authorId="0"><text><t>{text}</t></text></comment>"#)
+        };
+        let notes: String = notes.iter().map(note).collect();
+        let xml =
+            format!("<comments><authors><author>Kim</author></authors><commentList>{notes}</commentList></comments>");
+        book = book.sheet_rel("comments", "notes.xml").part("xl/worksheets/notes.xml", xml.as_bytes());
+    }
+    read_bytes(book.build()).unwrap()
 }
 
 /// The object changes between two workbooks as `kind status`, with where a
@@ -751,6 +772,303 @@ fn objects(base: &xldif::model::Workbook, other: &xldif::model::Workbook) -> Vec
 /// objects.
 fn both_ways(base: &xldif::model::Workbook, other: &xldif::model::Workbook) -> [Vec<String>; 2] {
     [objects(base, other), objects(other, base)]
+}
+
+fn rules_xml(rules: &[(&str, &str)]) -> String {
+    let rule = |(n, (sqref, formula)): (usize, &(&str, &str))| {
+        format!(
+            r#"<conditionalFormatting sqref="{sqref}"><cfRule type="expression" priority="{n}"><formula>{formula}</formula></cfRule></conditionalFormatting>"#
+        )
+    };
+    (1..).zip(rules).map(rule).collect()
+}
+
+fn merges_xml(merges: &[&str]) -> String {
+    let merge = |r: &&str| format!(r#"<mergeCell ref="{r}"/>"#);
+    let merges: String = merges.iter().map(merge).collect();
+    format!("<mergeCells>{merges}</mergeCells>")
+}
+
+/// `LINES` with one more after the fifth.
+fn inserted() -> Vec<&'static str> {
+    LINES[..5].iter().chain(&["added"]).chain(&LINES[5..]).copied().collect()
+}
+
+#[test]
+fn a_rule_covers_the_same_however_its_cells_are_written() {
+    let more = inserted();
+    for kind in RULE_KINDS {
+        let whole: &[(&str, &str)] = &[("B2:C10", "B2&gt;0")];
+        for pieces in [
+            &[("B2:C4 B5:C10", "B2&gt;0")][..],
+            // Two rules, each written for its own first cell.
+            &[("B2:C4", "B2&gt;0"), ("B5:C10", "B5&gt;0")],
+            // By columns, with an overlap, and out of order.
+            &[("C2:C10 B4:B10 B2:B6", "B2&gt;0")],
+        ] {
+            assert!(rule_changes(kind, (&LINES, whole), (&LINES, pieces)).is_empty(), "{pieces:?}");
+            assert!(rule_changes(kind, (&LINES, pieces), (&LINES, whole)).is_empty(), "{pieces:?}");
+        }
+        // Whether an inserted row was given the rule is not a change of it.
+        for after in [
+            &[("B2:C11", "B2&gt;0")][..],
+            &[("B2:C5 B7:C11", "B2&gt;0")],
+            &[("B2:C5", "B2&gt;0"), ("B7:C11", "B7&gt;0")],
+            &[("B6:C6", "B6&gt;0"), ("B2:C5 B7:C11", "B2&gt;0")],
+        ] {
+            assert!(rule_changes(kind, (&LINES, whole), (&more, after)).is_empty(), "{after:?}");
+            assert!(rule_changes(kind, (&more, after), (&LINES, whole)).is_empty(), "{after:?}");
+        }
+        // One cell less is, and so is another limit for a part.
+        let found = rule_changes(kind, (&LINES, whole), (&LINES, &[("B2:C9 B10", "B2&gt;0")]));
+        assert_eq!(found, ["Changed ranges B2:C10→B2:C9 B10"]);
+        let found = rule_changes(kind, (&LINES, whole), (&LINES, &[("B2:C4", "B2&gt;0"), ("B5:C10", "B5&gt;9")]));
+        assert_eq!(found, ["Changed ranges B2:C10→B2:C4", "OnlyOther B5:C10"]);
+        // Where a rule should be now is said with the rows inserted in it.
+        let found = rule_changes(kind, (&LINES, whole), (&more, &[("B2:C10", "B2&gt;0")]));
+        assert_eq!(found, ["Changed ranges B2:C11→B2:C10"]);
+    }
+}
+
+/// Of a rule in many pieces, the report names the piece that was changed.
+#[test]
+fn a_change_of_one_piece_of_a_rule_is_said_of_that_piece() {
+    let pieces: &[(&str, &str)] =
+        &[("B2:B4", "B2&gt;0"), ("B5:B7", "B5&gt;0"), ("C2:C10", "C2&gt;0"), ("B8:B9", "B8&gt;0")];
+    let with = |i: usize, piece: Option<(&'static str, &'static str)>| {
+        let mut pieces = pieces.to_vec();
+        pieces.splice(i..=i, piece);
+        pieces
+    };
+    for kind in RULE_KINDS {
+        for (other, changed) in
+            [(with(1, None), "OnlyBase B5:B7"), (with(1, Some(("B5:B6", "B5&gt;0"))), "Changed ranges B5:B7→B5:B6")]
+        {
+            assert_eq!(rule_changes(kind, (&LINES, pieces), (&LINES, &other)), [changed]);
+        }
+        let found = rule_changes(kind, (&LINES, pieces), (&LINES, &with(3, Some(("B8:B9", "B8&gt;5")))));
+        assert_eq!(found.len(), 1);
+        assert!(found[0].starts_with("Changed rule ") && found[0].ends_with("formula=B8>5"), "{found:?}");
+    }
+}
+
+/// The colors of a scale go from the lowest cell of its ranges to the highest,
+/// so two scales are not one on the cells of both.
+#[test]
+fn a_rule_that_compares_its_cells_with_each_other_is_not_joined() {
+    let scales = |ranges: &[&str], rule: &str| {
+        let xml = |sqref: &&str| format!(r#"<conditionalFormatting sqref="{sqref}">{rule}</conditionalFormatting>"#);
+        sheet(&LINES, &ranges.iter().map(xml).collect::<String>(), &[])
+    };
+    let scale = r#"<cfRule type="colorScale" priority="1"><colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF00FF00"/></colorScale></cfRule>"#;
+    let kinds = ["top10", "aboveAverage", "duplicateValues", "uniqueValues", "dataBar", "iconSet"];
+    let others = kinds.map(|kind| format!(r#"<cfRule type="{kind}" priority="1"/>"#));
+    for rule in others.iter().map(String::as_str).chain([scale]) {
+        let [one, two] = [scales(&["B2:B10"], rule), scales(&["B2:B5", "B6:B10"], rule)];
+        let found = both_ways(&one, &two);
+        assert_eq!(found[0], ["conditionalFormat Changed ranges B2:B10→B2:B5", "conditionalFormat OnlyOther B6:B10"]);
+        assert_eq!(found[1], ["conditionalFormat Changed ranges B2:B5→B2:B10", "conditionalFormat OnlyBase B6:B10"]);
+        assert!(objects(&one, &scales(&["B2:B5 B6:B10"], rule)).is_empty());
+    }
+}
+
+/// Whoever types under a table fills blank rows that its rules cover already.
+#[test]
+fn typing_into_blank_rows_moves_no_object() {
+    let blank = ["heading", "cash", "stock", "", "", "", "bonds", "capital"];
+    let below: Vec<&str> = LINES.iter().copied().chain(["pensions", "leases"]).collect();
+    let rule = rules_xml(&[("B2:B100", "B2&gt;0")]);
+    let [table, longer] = [sheet(&LINES, &rule, &[]), sheet(&below, &rule, &[])];
+    assert_eq!(both_ways(&table, &longer), [vec![], vec![]] as [Vec<String>; 2]);
+    // Into the middle one of three merged ones, and with a note on the last.
+    let mut typed = blank;
+    typed[4] = "loans";
+    let after = merges_xml(&["B4:C4", "B5:C5", "B6:C6"]);
+    let [with_blank, with_typed] = [blank, typed].map(|lines| sheet(&lines, &after, &[("A6", "to do")]));
+    assert_eq!(both_ways(&with_blank, &with_typed), [vec![], vec![]] as [Vec<String>; 2]);
+    // Into the only one. A merge that is gone from it was taken off.
+    let one = |line: &'static str, after: &str| sheet(&["heading", "cash", line, "bonds", "capital"], after, &[]);
+    let merge = merges_xml(&["B3:C3"]);
+    assert_eq!(both_ways(&one("", &merge), &one("loans", &merge)), [vec![], vec![]] as [Vec<String>; 2]);
+    let found = both_ways(&one("", &merge), &one("loans", ""));
+    assert_eq!(found, [["merge OnlyBase B3:C3"], ["merge OnlyOther B3:C3"]]);
+    // A row deleted right above a blank one is not that one.
+    let above = sheet(&["heading", "cash", "stock", "", "bonds", "capital"], &merges_xml(&["B4:C4"]), &[]);
+    assert_eq!(both_ways(&above, &one("", &merge)), [vec![], vec![]] as [Vec<String>; 2]);
+    // An inserted row does move them.
+    let more = inserted();
+    let moved = sheet(&more, &rules_xml(&[("B2:B101", "B2&gt;0")]), &[]);
+    assert_eq!(both_ways(&table, &moved), [vec![], vec![]] as [Vec<String>; 2]);
+    // One inserted below the table moves a note further down.
+    let [table, moved] = [(&LINES[..], "A14"), (&below[..11], "A15")].map(|(l, at)| sheet(l, "", &[(at, "to do")]));
+    assert_eq!(both_ways(&table, &moved), [vec![], vec![]] as [Vec<String>; 2]);
+}
+
+/// Rows that neither side's table has, each on a side of its own.
+#[test]
+fn rules_on_blank_rows_the_other_sheet_lacks_are_not_the_same() {
+    let rule = rules_xml(&[("B5", "B5&gt;0")]);
+    let base = sheet(&["heading", "cash", "", "", "", "bonds", "capital"], &rule, &[]);
+    let other = sheet(&["heading", "cash", "", "bonds", "", "", "capital"], &rule, &[]);
+    for found in both_ways(&base, &other) {
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+}
+
+/// A rule that covers more than it did is that rule, whatever covers its old
+/// cells now.
+#[test]
+fn a_rule_is_known_by_what_it_says_before_its_cells() {
+    let base = sheet(&LINES, &rules_xml(&[("B2:B5", "B2&gt;1")]), &[]);
+    let other = sheet(&LINES, &rules_xml(&[("B2:B5", "B2&gt;2"), ("B2:B8", "B2&gt;1")]), &[]);
+    let found = both_ways(&base, &other);
+    let expected =
+        |there, only| [format!("conditionalFormat Changed ranges {there}"), format!("conditionalFormat {only} B2:B5")];
+    assert_eq!(found, [expected("B2:B5→B2:B8", "OnlyOther"), expected("B2:B8→B2:B5", "OnlyBase")]);
+}
+
+#[test]
+fn an_object_on_a_listed_row_is_said_by_the_row() {
+    let link = |cell: &str| format!(r#"<hyperlinks><hyperlink ref="{cell}" location="Entry!A1"/></hyperlinks>"#);
+    let validation = |sqref: &str| {
+        format!(
+            r#"<dataValidations><dataValidation type="whole" sqref="{sqref}"><formula1>5</formula1></dataValidation></dataValidations>"#
+        )
+    };
+    let plain = sheet(&LINES, "", &[]);
+    let more = inserted();
+    for object in [merges_xml(&["B6:C6"]), rules_xml(&[("B6:C6", "B6&gt;0")]), validation("B6:C6"), link("B6")] {
+        assert_eq!(both_ways(&plain, &sheet(&more, &object, &[])), [vec![], vec![]] as [Vec<String>; 2], "{object}");
+        // On a row that was there it is a change.
+        let [added, removed] = both_ways(&plain, &sheet(&LINES, &object, &[]));
+        assert!(added.len() == 1 && added[0].contains("OnlyOther B6"), "{added:?}");
+        assert!(removed.len() == 1 && removed[0].contains("OnlyBase B6"), "{removed:?}");
+    }
+    // Excel keeps no merge on the one cell that is left of it.
+    let merged = sheet(&more, &merges_xml(&["B5:B6"]), &[]);
+    assert_eq!(both_ways(&plain, &merged), [vec![], vec![]] as [Vec<String>; 2]);
+    let merged = sheet(&more, &merges_xml(&["B5:C6"]), &[]);
+    assert_eq!(both_ways(&plain, &merged)[0], ["merge OnlyOther B5:C6"]);
+    // No row says that a blank one is gone.
+    let [three, two] = [["cash", "", "", "stock"], ["cash", "", "stock", "land"]];
+    let blank = sheet(&three, &merges_xml(&["A2:C2", "A3:C3"]), &[]);
+    let found = both_ways(&blank, &sheet(&two[..3], &merges_xml(&["A2:C2"]), &[]));
+    assert_eq!(found, [["merge OnlyBase A3:C3"], ["merge OnlyOther A3:C3"]]);
+}
+
+#[test]
+fn a_note_is_listed_on_an_inserted_or_a_deleted_row() {
+    let more = sheet(&inserted(), "", &[("A6", "why this is here"), ("A7", "checked")]);
+    let found = both_ways(&sheet(&LINES, "", &[("A6", "checked")]), &more);
+    assert_eq!(found, [["comment OnlyOther A6"], ["comment OnlyBase A6"]]);
+    // One that is typed over keeps its note, and of two next to each other
+    // each keeps its own.
+    let lines = |a, b| ["heading", "cash", a, b, "land", "plant"];
+    let base = sheet(&lines("stock", "loans"), "", &[("A3", "one"), ("A4", "two")]);
+    assert!(objects(&base, &sheet(&lines("amber", "violet"), "", &[("A3", "one"), ("A4", "two")])).is_empty());
+    let one_row = sheet(&["heading", "cash", "amber", "land", "plant"], "", &[("A3", "two")]);
+    assert_eq!(both_ways(&base, &one_row), [["comment OnlyBase A3"], ["comment OnlyOther A3"]]);
+}
+
+/// `B3<>B2` marks where a list goes on to something else. Its first cell reads
+/// a row outside the rule.
+#[test]
+fn a_rule_that_reads_the_row_above_is_not_changed_by_a_deleted_row() {
+    let without = |gone: &str| -> Vec<&str> { LINES.iter().copied().filter(|l| *l != gone).collect() };
+    for kind in RULE_KINDS {
+        // Excel writes the formula for the first cell of the range.
+        let above: &[(&str, &str)] = &[("B3:B10", "AND(B3&lt;&gt;B2,B3&gt;0)")];
+        let after: &[(&str, &str)] = &[("B3:B9", "AND(B3&lt;&gt;B2,B3&gt;0)")];
+        for gone in ["cash", "stock", "land", "reserves"] {
+            let after = if gone == "cash" { &[("B2:B9", "AND(B2&lt;&gt;B1,B2&gt;0)")] } else { after };
+            for (base, other) in
+                [((&LINES[..], above), (&*without(gone), after)), ((&*without(gone), after), (&LINES[..], above))]
+            {
+                let found = rule_changes(kind, base, other);
+                assert!(found.is_empty(), "{gone}: {found:?}");
+            }
+        }
+        // On a whole column the first cell reads the last one of the sheet.
+        let column: &[(&str, &str)] = &[("B1:B1048576", "B1&lt;&gt;B1048576")];
+        for gone in ["heading", "cash", "land", "reserves"] {
+            let gone = without(gone);
+            for (base, other) in [(&LINES[..], &gone[..]), (&gone, &LINES)] {
+                let found = rule_changes(kind, (base, column), (other, column));
+                assert!(found.is_empty(), "{found:?}");
+            }
+        }
+        // Another row is a change, with what it should have been.
+        let base = ruled(kind, &LINES, above, LISTS);
+        let other = ruled(kind, &without("stock"), &[("B3:B9", "AND(B3&lt;&gt;B1,B3&gt;0)")], LISTS);
+        let c = compare("a", &base, "b", &other, CompareOptions::default());
+        let found = of_kind(&c, kind);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].properties[0].other.ends_with("formula=AND(B3<>B1,B3>0)"), "{found:?}");
+        // What is another rule altogether was not to be adjusted: the cell
+        // that reads round the edge of the sheet says nothing about the rest.
+        let [base, other] = [(&LINES[..], "B1&lt;&gt;B1048576"), (&without("stock"), "B1&gt;5")]
+            .map(|(lines, f)| ruled(kind, lines, &[("B1:B1048576", f)], LISTS));
+        let c = compare("a", &base, "b", &other, CompareOptions::default());
+        let found = of_kind(&c, kind);
+        assert_eq!((found.len(), found[0].expected.as_deref()), (1, None), "{found:?}");
+        // Excel adjusts the formula for the rule's first cell, though some
+        // further down read what they did, and another rule still reads so.
+        let far: &[(&str, &str)] = &[("B6:B10", "B6&gt;B2"), ("C13:C15", "C13&gt;C9")];
+        let adjusted: &[(&str, &str)] = &[("B5:B9", "B5&gt;B2"), ("C12:C14", "C12&gt;C8")];
+        assert!(rule_changes(kind, (&LINES, far), (&without("land"), adjusted)).is_empty());
+    }
+}
+
+#[test]
+fn a_rule_that_lost_a_reference_is_a_change() {
+    let shorter: Vec<&str> = LINES.iter().copied().filter(|l| *l != "capital").collect();
+    for kind in RULE_KINDS {
+        let changes = |base: &xldif::model::Workbook, other: &xldif::model::Workbook| -> Vec<[Option<String>; 3]> {
+            let c = compare("a", base, "b", other, CompareOptions::default());
+            let text = |l: &Option<xldif::diff::Location>| l.as_ref().and_then(|l| l.text.clone());
+            of_kind(&c, kind)
+                .iter()
+                .inspect(|c| assert_eq!((c.status, &*c.properties[0].name), (Status::Changed, "rule")))
+                .map(|c| [text(&c.base), text(&c.other), c.expected.clone()])
+                .collect()
+        };
+        // Its row was deleted.
+        let base = ruled(kind, &LINES, &[("B2:B4", "B2&gt;$C$9")], LISTS);
+        let found = changes(&base, &ruled(kind, &shorter, &[("B2:B4", "B2&gt;#REF!")], LISTS));
+        assert_eq!(found.len(), 1);
+        assert!(found[0][0].as_ref().unwrap().ends_with("; formula=B2>$C$9"), "{found:?}");
+        assert!(found[0][1].as_ref().unwrap().ends_with("; formula=B2>#REF!"), "{found:?}");
+        assert_eq!(found[0][1], found[0][2]);
+        // Its sheet was deleted. Two rules that read two places of it say the
+        // same now, and each is listed with what it said.
+        let rules = [("B2:B4", "B2&gt;Lists!$A$2"), ("B6:B9", "B6&gt;Lists!$A$3")];
+        let base = ruled(kind, &LINES, &rules, LISTS);
+        for lost in ["#REF!", "#REF!$A$2"] {
+            let formulas = [format!("B2&gt;{lost}"), format!("B6&gt;{lost}")];
+            let rules = [("B2:B4", &*formulas[0]), ("B6:B9", &*formulas[1])];
+            let entry = ruled_sheet(kind, &labelled(&LINES), &rules);
+            let entry = read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &entry).build()).unwrap();
+            let mut found = changes(&base, &entry);
+            found.sort();
+            assert_eq!(found.len(), 2, "{found:?}");
+            for (found, (was, is)) in found.iter().zip([("B2>Lists!$A$2", "B2>"), ("B6>Lists!$A$3", "B6>")]) {
+                assert!(found[0].as_ref().unwrap().ends_with(was), "{found:?}");
+                assert!(found[1].as_ref().unwrap().ends_with(&format!("{is}{lost}")), "{found:?}");
+                assert_eq!(found[1], found[2]);
+            }
+            // It was lost before.
+            assert!(changes(&entry, &entry).is_empty());
+        }
+        // Another program leaves the name of the sheet, and Excel an error.
+        let entry = ruled_sheet(kind, &labelled(&LINES), &rules);
+        let entry = read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &entry).build()).unwrap();
+        assert!(changes(&base, &entry).is_empty());
+        // Also where a rule had lost another reference before.
+        let lost = [rules[0], ("C2:C4", "C2&gt;#REF!")];
+        let entry = ruled_sheet(kind, &labelled(&LINES), &lost);
+        let entry = read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &entry).build()).unwrap();
+        assert!(changes(&ruled(kind, &LINES, &lost, LISTS), &entry).is_empty());
+    }
 }
 
 /// One program writes what another leaves out, and each has its own ids.
@@ -859,6 +1177,22 @@ fn names_of_a_sheet_only_one_workbook_has_are_not_listed() {
         assert!(c.objects.is_empty(), "{:?}", c.objects);
         assert_eq!(c.sheets.iter().filter(|s| s.status == status).count(), 1);
     }
+}
+
+/// Excel leaves a rule in thousands of pieces on a sheet that rows are pasted
+/// into for years.
+#[test]
+fn a_rule_in_thousands_of_pieces_compares_quickly() {
+    let pieces = |n: u32, step: u32| {
+        let ranges: Vec<String> = (0..n).map(|i| format!("B{}:F{}", i * 10 + 2, i * 10 + 1 + step)).collect();
+        sheet(&LINES, &rules_xml(&[(&ranges.join(" "), "B2&gt;0")]), &[])
+    };
+    let whole = sheet(&LINES, &rules_xml(&[("B2:F50001", "B2&gt;0")]), &[]);
+    let start = std::time::Instant::now();
+    assert!(objects(&pieces(5_000, 10), &whole).is_empty());
+    assert!(objects(&whole, &pieces(5_000, 10)).is_empty());
+    assert_eq!(objects(&pieces(5_000, 10), &pieces(5_000, 9)).len(), 1);
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
 /// A sheet of these lines with a merge and a note on row 5.

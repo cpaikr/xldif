@@ -60,31 +60,6 @@ Numbers are never reused; a missing one has landed.
     and no document says so.
 18. **`-o DIR`** on a folder says it exists and to pass `--force`; with
     `--force` it says it is a folder. Check for a folder first.
-22. **Rules that read the row above** are listed with the same text on both
-    sides when the first row they cover is deleted (`B3<>B2` on `B3:B10`),
-    and when any row is, for a whole column (`B1<>B1048576`: Excel wraps
-    round). Reading the rule at another of its cells would settle both.
-29. **An object on a row that moved** follows it when all its rows moved as
-    one block. When only some of them did, its ranges are judged as if they
-    had been deleted. Goes with 32, which numbers the rows both workbooks have.
-30. **A rule that lost a reference to a deletion says nothing.** A formula
-    or a name that did is listed, with `expected` equal to what the other
-    workbook has. The same for a rule. (For a deleted sheet it is listed
-    already, without `expected`.)
-32. **Rules are matched on their ranges as written**, so the same rule on the
-    same cells is a change when Excel wrote it in pieces: `B2:B20` against
-    `B2:B10 B11:B20`, one rule against two with the halves, an inserted row
-    whose cell has its own piece or none. Copying and moving rows makes
-    Excel write such pieces. Decided: compare what each rule covers of the
-    rows and columns both workbooks have, joining a side's rules that say the
-    same, except those whose result depends on the other cells of their range
-    (colour scales, data bars, icon sets, top or bottom ranks, averages,
-    duplicates).
-33. **What a listed row or column covers.** Objects on inserted rows are
-    listed and those on deleted rows are not. Decided: merges, rules, and
-    links wholly on inserted or deleted rows or columns are covered by that
-    change, and so is a merge that shrank to one cell. Comments are always
-    listed, since nothing else shows them.
 36. **Formatting of part of a cell's text** changes without a word. Report it
     with `--formats`, or say in comparing.md that it is not compared.
 37. **`not_compared` misses** data connections, query tables, the data model,

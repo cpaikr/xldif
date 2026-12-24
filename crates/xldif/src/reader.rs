@@ -681,7 +681,9 @@ fn parse_sheet(
                     });
                     if let Some(range) = e.attr("ref").and_then(crate::cellref::Range::parse) {
                         let rule = crate::sheet_objects::hyperlink(&e, address, budget)?;
-                        sheet.hyperlinks.push(RangeRule { ranges: [range].into(), rule, formulas: Vec::new() });
+                        let ranges = [range].into();
+                        let (formulas, priority, joins) = (Vec::new(), None, false);
+                        sheet.hyperlinks.push(RangeRule { ranges, rule, formulas, priority, joins });
                     }
                 }
                 "dataValidation" => {

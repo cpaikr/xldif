@@ -620,7 +620,7 @@ pub fn compare(
         let (mut changes, n_adjusted, n_computed) = sheet_changes(&id, gb, go, al, carry, &shared);
         adjusted += n_adjusted;
         computed += n_computed;
-        changes.extend(sheet_object_changes(&id, b, o, carry, &mut styles));
+        changes.extend(sheet_object_changes(&id, b, o, (&al.rows, &al.cols), carry, &mut styles));
         changes.sort_by_key(order_key);
         if al.fell_back {
             pair_warnings.push(Warning {

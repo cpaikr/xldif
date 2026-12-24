@@ -88,7 +88,7 @@ two serial numbers: date cells are then compared by `date`, and their
 | `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it; the same change filled down or across is one change with a range, whose formulas are its first cell's |
 | `format` | with `--formats`: number format, font, fill, borders, alignment, protection, or named style; `properties` lists each one; neighbouring cells with the same change fold into a range |
 | `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
-| `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, carried through the alignment before comparing; a changed `validation` or `conditionalFormat` has `rule` or `ranges` in `properties`, and `expected` where Excel would have adjusted its formulas |
+| `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, compared on the cells both workbooks have; a changed `validation` or `conditionalFormat` has `rule` (what it says) or `ranges` (other cells) in `properties`, and `expected` where Excel would have adjusted its formulas |
 | `sheet` | visibility; added, removed, renamed, and moved sheets are sheet statuses |
 | `name`, `theme` | workbook-level, under `objects` |
 | `externalLink` | workbook-level, under `objects`: a file another workbook is linked to on one side only (`onlyBase`, `onlyOther`), or a link that names another file on each side (`changed`, with both targets) |
@@ -100,8 +100,24 @@ reference became `#REF!`, and a range that leaves out a line it covered
 before, because the line was moved past the others or another one was typed
 over it.
 
-The names that belong to a sheet only one workbook has are not listed: that
-sheet's own change covers them.
+Objects are listed when they cover other cells or say something else, not
+when Excel only wrote them another way:
+
+- Rules that say the same are one rule on all their cells. Excel splits a rule
+  into pieces when rows are copied or moved, and that is no change. Of a rule
+  in pieces, the piece that changed is listed. A rule that compares its cells
+  with each other (a color scale, data bars, icons, top or bottom ranks,
+  averages, duplicates) stays one for each of its lists of ranges.
+- A listed row or column covers the merges, rules, and links that are wholly
+  on it. So a new row's rules aren't listed one by one, and neither is whether
+  a rule was extended to it: `ranges` counts only cells both workbooks have.
+  Look at the row itself if that matters.
+- A comment is always listed, on inserted and deleted rows too.
+- A rule that lost a reference because its row, column, or sheet was deleted
+  is listed with `rule`, and `expected` is what the other workbook has: the
+  rule no longer works, which the deletion doesn't say.
+- The names that belong to a sheet only one workbook has are covered by that
+  sheet's own change.
 
 ## Explain what matters
 
