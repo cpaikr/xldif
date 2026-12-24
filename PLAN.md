@@ -105,7 +105,8 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   take 1.3 s instead of 2.4 s. Real workbooks compare as before, except that
   sheets pair whatever the case of their names.
 - Moved rows and columns, and the references to them. A line that moved is
-  reported as moved whatever changed in it, with each figure that changed. A
+  reported as moved whatever changed in it, with each figure that changed; a
+  remark, a category, or a heading put on another line is a changed cell. A
   range follows its rows when they moved together, and a reference to a line
   typed over is judged by its place. A formula or name that lost what it read,
   and a total that leaves out a line it had, are listed. One edit filled over a
@@ -133,7 +134,7 @@ order. The first has landed.
    its content security policy, runs over 20,000 rows; clean-ups and stale
    documents.
 7. Weak tests, by a sample of mutations (`cargo-mutants`).
-8. Tables, and row labels from dates ([Features](TODO.md#features)); 50.
+8. Tables, and row labels from dates ([Features](TODO.md#features)); 50, 56.
 
 **Assumed for the owner** (tell the next run to change any of these):
 
@@ -157,6 +158,13 @@ order. The first has landed.
   though Excel's own adjustment makes it so when that line was moved past the
   others or deleted with another inserted in its place. Alternative: count it
   as adjusted, and list only the row.
+- A line inserted right below a total's last one, or above its first, and not
+  covered by it is not pointed out, since the total did not change; the skill
+  tells agents to look. Alternative: list such a total with what it would be.
+- The line beside one that moved goes with it when their labels are the same on
+  both sides, though all its figures changed (`KRW` under a currency that
+  moved). Alternative: ask for a figure in common, and list the subtotals of a
+  section that moved as removed and added.
 
 **Waiting for Windows:**
 
@@ -189,7 +197,8 @@ on the owner's screen.
   moved paragraph without comparing it (`Status::Moved` in its `diff.rs`), so
   an edit in one would go unreported: compare every moved pair first.
 - An item whose label or content occurs once on each side pairs with that one
-  or with none, no longer with what took its place.
+  or with none, no longer with what took its place, unless the rest of it says
+  that the label was put on another item.
 - Large inputs in another order reach `alignment_fallback` less often.
 
 **Checking on this Mac:** `check.py` runs Python with `-I`, which hides
