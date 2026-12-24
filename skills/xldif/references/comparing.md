@@ -45,7 +45,10 @@ Start with the counts, then list only what matters:
 Formatting is not compared unless asked: `formatsCompared` is false, and
 cell formats and row and column size or style changes are left out of the
 listing and the summary. Add `--formats` (or `--kind format`) when the user
-asks about formatting. Hidden rows and columns are always reported.
+asks about formatting. Hidden rows and columns are always reported. A
+property that a format doesn't have reads `none`, which is also how `general`
+and `bottom` alignment read. Sizes, widths, and tints are shown, and compared,
+to four decimals.
 
 `.xls`, `.xlsb`, and password-protected workbooks work where Excel is
 installed (Windows): xldif reads a copy Excel saves as `.xlsx`, which takes

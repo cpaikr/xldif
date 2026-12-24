@@ -156,7 +156,7 @@ pub struct Layout {
 pub struct LineProps {
     pub index: u32,
     pub last: u32,
-    /// As written, only when set by hand (`customHeight`/`customWidth`).
+    /// Only when set by hand (`customHeight`/`customWidth`).
     pub size: Option<String>,
     pub hidden: bool,
     /// The style unwritten cells in this row or column take, when set.

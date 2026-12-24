@@ -143,9 +143,46 @@ pub fn short(what: impl fmt::Display, text: &str, most: usize) -> Result<String,
     Ok(text.to_owned())
 }
 
+/// A measure as its number says it, with at most four decimals: a font's size,
+/// a row's height, a column's width, a color's tint. Programs write `15` or
+/// `15.0`, and versions of Excel differ from the fifth decimal of a tint on.
+/// What is no number stays as it is written.
+pub fn measure(text: &str) -> String {
+    match text.trim().parse::<f64>() {
+        // Excel's widths are in 256ths, and many of those lie halfway between
+        // two numbers of four decimals. So these round a little below half.
+        Ok(n) if n.abs() < 1e9 => ((n * 1e4 + 0.5001).floor() / 1e4).to_string(),
+        _ => text.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Room;
+    use super::{Room, measure};
+
+    #[test]
+    fn a_measure_is_its_number_however_it_is_written() {
+        for (written, shown) in [
+            ("15", "15"),
+            ("15.0", "15"),
+            ("1.5E1", "15"),
+            ("0.79998168889431442", "0.8"),
+            ("-0.249977111117893", "-0.25"),
+            ("-0.14999847407452621", "-0.15"),
+            ("8.7109375", "8.7109"),
+            // 10 + 8/256, whole and cut short by another program.
+            ("10.03125", "10.0313"),
+            ("10.031249999999", "10.0313"),
+            ("-0.00001", "0"),
+            ("", ""),
+            ("wide", "wide"),
+            ("NaN", "NaN"),
+            ("1e300", "1e300"),
+        ] {
+            assert_eq!(measure(written), shown, "{written}");
+        }
+        assert_ne!(measure("15.75"), measure("15.7501"));
+    }
 
     #[test]
     fn a_text_is_placed_whole_until_the_room_is_used() {

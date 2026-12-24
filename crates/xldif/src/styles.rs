@@ -21,7 +21,7 @@ use std::sync::Arc;
 use dif_core::xml::{Element, Event, Parser};
 
 use crate::Error;
-use crate::limits::{Budget, MAX_CODE, MAX_NAME, MAX_WORD, short};
+use crate::limits::{Budget, MAX_CODE, MAX_NAME, MAX_WORD, measure, short};
 
 /// A color as the file names it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -32,7 +32,7 @@ pub enum Color {
     Auto,
     /// `AARRGGBB`, upper-cased.
     Rgb(String),
-    /// A theme color index with tint, the tint kept as written.
+    /// A theme color index with tint, empty for none.
     Theme {
         index: u32,
         tint: String,
@@ -66,8 +66,8 @@ fn color(e: &Element) -> Result<Color, Error> {
     } else if e.attr("rgb").is_some() {
         Color::Rgb(text(e, "rgb", MAX_WORD)?.to_ascii_uppercase())
     } else if let Some(index) = e.attr("theme").and_then(|t| t.parse().ok()) {
-        let tint =
-            Some(text(e, "tint", MAX_WORD)?).filter(|t| t.parse::<f64>().is_ok_and(|v| v != 0.0)).unwrap_or_default();
+        let tint = Some(measure(&text(e, "tint", MAX_WORD)?));
+        let tint = tint.filter(|t| t.parse::<f64>().is_ok_and(|v| v != 0.0)).unwrap_or_default();
         Color::Theme { index, tint }
     } else if let Some(i) = e.attr("indexed").and_then(|t| t.parse().ok()) {
         Color::Indexed(i)
@@ -80,7 +80,7 @@ fn color(e: &Element) -> Result<Color, Error> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Font {
     pub name: String,
-    /// Points, as written.
+    /// Points.
     pub size: String,
     pub bold: bool,
     pub italic: bool,
@@ -120,7 +120,11 @@ pub struct Border {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Alignment {
+    /// `left`, `center`, …; empty for `general`, which is what a format
+    /// without one has.
     pub horizontal: String,
+    /// `top`, `center`, …; empty for `bottom`, which is what a format without
+    /// one has.
     pub vertical: String,
     pub wrap: bool,
     pub indent: u32,
@@ -145,16 +149,16 @@ pub struct CellFormat {
 
 impl CellFormat {
     /// `(property, value)` for every property, in a fixed order; two formats
-    /// differ exactly where these differ.
+    /// differ exactly where these differ. One that a format lacks is `none`.
     pub fn properties(&self) -> Vec<(&'static str, String)> {
         let edge = |e: &Edge| if e.style.is_empty() { "none".to_owned() } else { format!("{} {}", e.style, e.color) };
         let flag = |b: bool| if b { "yes" } else { "no" }.to_owned();
         let text = |s: &str| if s.is_empty() { "none".to_owned() } else { s.to_owned() };
         let f = &self.font;
         vec![
-            ("numberFormat", self.number_format.clone()),
-            ("font.name", f.name.clone()),
-            ("font.size", f.size.clone()),
+            ("numberFormat", text(&self.number_format)),
+            ("font.name", text(&f.name)),
+            ("font.size", text(&f.size)),
             ("font.bold", flag(f.bold)),
             ("font.italic", flag(f.italic)),
             ("font.underline", text(&f.underline)),
@@ -179,7 +183,7 @@ impl CellFormat {
             ("alignment.shrink", flag(self.alignment.shrink)),
             ("protection.locked", flag(self.locked)),
             ("protection.hidden", flag(self.hidden)),
-            ("style", self.style.clone()),
+            ("style", text(&self.style)),
         ]
     }
 
@@ -376,7 +380,7 @@ fn read_font(p: &mut Parser<'_>, mut font: Font) -> Result<Font, Error> {
                 let val = e.attr("val");
                 match e.name.as_str() {
                     "name" | "rFont" => font.name = text(&e, "val", MAX_NAME)?,
-                    "sz" => font.size = text(&e, "val", MAX_WORD)?,
+                    "sz" => font.size = measure(&text(&e, "val", MAX_WORD)?),
                     "b" => font.bold = switch(&e, "val", true),
                     "i" => font.italic = switch(&e, "val", true),
                     "strike" => font.strike = switch(&e, "val", true),
@@ -483,11 +487,16 @@ fn edge_slot<'a>(b: &'a mut Border, name: &str) -> &'a mut Edge {
 }
 
 fn read_alignment(e: &Element, unsaid: Alignment) -> Result<Alignment, Error> {
-    let word = |name, unsaid| if e.attr(name).is_some() { text(e, name, MAX_WORD) } else { Ok(unsaid) };
+    // Excel writes the one a cell has anyway, or leaves it out.
+    let word = |name, usual, unsaid| match e.attr(name) {
+        None => Ok(unsaid),
+        Some(said) if said == usual => Ok(String::new()),
+        Some(_) => text(e, name, MAX_WORD),
+    };
     let number = |name, unsaid| e.attr(name).and_then(|v| v.parse().ok()).unwrap_or(unsaid);
     Ok(Alignment {
-        horizontal: word("horizontal", unsaid.horizontal)?,
-        vertical: word("vertical", unsaid.vertical)?,
+        horizontal: word("horizontal", "general", unsaid.horizontal)?,
+        vertical: word("vertical", "bottom", unsaid.vertical)?,
         wrap: switch(e, "wrapText", unsaid.wrap),
         indent: number("indent", unsaid.indent),
         rotation: number("textRotation", unsaid.rotation),
@@ -591,7 +600,7 @@ fn read_dxf(p: &mut Parser<'_>) -> Result<String, Error> {
     // Cell formats have only a gradient's type.
     let gradient = gradient.map(|fill| ("fill.gradient", fill));
     let described = set.chain(gradient).map(|(name, value)| {
-        let plain = !value.is_empty() && !value.contains([',', ';', '"']);
+        let plain = !value.contains([',', ';', '"']);
         if plain { format!("{name} {value}") } else { format!("{name} {value:?}") }
     });
     Ok(described.collect::<Vec<_>>().join(", "))
@@ -765,7 +774,7 @@ mod tests {
         assert_eq!(fancy.font.underline, "single");
         assert_eq!(fancy.font.color, Color::Rgb("FFFF0000".into()));
         assert_eq!(fancy.fill.pattern, "solid");
-        assert_eq!(fancy.fill.fg.to_string(), "theme:4 tint 0.39997558519241921");
+        assert_eq!(fancy.fill.fg.to_string(), "theme:4 tint 0.4");
         assert_eq!(fancy.border.left.style, "thin");
         assert_eq!(fancy.border.bottom.color, Color::Auto);
         assert!(fancy.border.top.style.is_empty());
@@ -830,7 +839,69 @@ mod tests {
         let font = |name: &str, rest: &str| dxf(&format!(r#"<font><rFont val="{name}"/>{rest}</font>"#));
         assert_ne!(font("Arial, font.bold yes", ""), font("Arial", "<b/>").replace("font.bold yes, ", ""));
         assert_eq!(font("A, B", ""), r#"font.name "A, B""#);
-        assert_eq!(font("", "<b/>"), r#"font.name "", font.bold yes"#);
+        assert_eq!(font("", "<b/>"), "font.name none, font.bold yes");
+        // One that sets what a cell has anyway still sets it.
+        assert_eq!(dxf(r#"<alignment vertical="bottom"/>"#), "alignment.vertical none");
+    }
+
+    /// Two formats, each given by its font, its fill's color, and its
+    /// alignment.
+    fn compared(base: [&str; 3], other: [&str; 3]) -> Vec<String> {
+        let parts = |i: usize, name: &str| format!("<{name}>{}</{name}><{name}>{}</{name}>", base[i], other[i]);
+        let fill = |color: &str| format!(r#"<patternFill patternType="solid"><fgColor {color}/></patternFill>"#);
+        let xml = format!(
+            r#"<styleSheet><fonts>{}</fonts><fills><fill>{}</fill><fill>{}</fill></fills>
+               <cellXfs><xf fontId="0" fillId="0">{}</xf><xf fontId="1" fillId="1">{}</xf></cellXfs></styleSheet>"#,
+            parts(0, "font"),
+            fill(base[1]),
+            fill(other[1]),
+            base[2],
+            other[2]
+        );
+        let styles = parse(&xml, 1000).unwrap();
+        let differences = styles.format(0).differences(&styles.format(1));
+        differences.into_iter().map(|(name, base, other)| format!("{name}: {base} → {other}")).collect()
+    }
+
+    #[test]
+    fn a_format_written_another_way_is_no_change() {
+        let format = [r#"<sz val="11"/>"#, r#"theme="4" tint="0.79998168889431442""#, ""];
+        let written = [
+            r#"<sz val="11.0"/>"#,
+            r#"theme="4" tint="0.79998168889431""#,
+            r#"<alignment horizontal="general" vertical="bottom"/>"#,
+        ];
+        assert_eq!(compared(format, written), [""; 0]);
+        let changed = [
+            r#"<sz val="11.5"/>"#,
+            r#"theme="4" tint="0.59999389629810485""#,
+            r#"<alignment horizontal="center" vertical="top"/>"#,
+        ];
+        assert_eq!(
+            compared(written, changed),
+            [
+                "font.size: 11 → 11.5",
+                "fill.fg: theme:4 tint 0.8 → theme:4 tint 0.6",
+                "alignment.horizontal: none → center",
+                "alignment.vertical: none → top",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_property_a_format_lacks_reads_none() {
+        let full = r#"<styleSheet><numFmts><numFmt numFmtId="200" formatCode=""/></numFmts>
+            <fonts><font><name val="Arial"/><sz val="9"/></font><font/></fonts>
+            <cellXfs><xf numFmtId="0" fontId="0" xfId="0"/><xf numFmtId="200" fontId="1" xfId="7"/></cellXfs>
+            <cellStyles><cellStyle name="Normal" xfId="0"/></cellStyles></styleSheet>"#;
+        let styles = parse(full, 1000).unwrap();
+        let none = |(name, _, other): (&'static str, _, String)| (name, other);
+        let lacking: Vec<_> = styles.format(0).differences(&styles.format(1)).into_iter().map(none).collect();
+        let expected = ["numberFormat", "font.name", "font.size", "style"].map(|name| (name, "none".to_owned()));
+        assert_eq!(lacking, expected);
+        // No property ever reads as nothing at all.
+        let formats = [styles.format(1), super::CellFormat::default()];
+        assert!(formats.iter().flat_map(super::CellFormat::properties).all(|(_, value)| !value.is_empty()));
     }
 
     #[test]

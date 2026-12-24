@@ -314,6 +314,28 @@ fn row_and_column_styles_and_sizes_are_compared_and_counted() {
 }
 
 #[test]
+fn a_size_written_another_way_is_no_change() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    let book = |width: &str, height: &str| {
+        let sheet = format!(
+            r#"<worksheet xmlns="{main}"><cols><col min="1" max="1" customWidth="1"{width}/></cols><sheetData><row r="1" customHeight="1"{height}><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#
+        );
+        read_bytes(xldif_fixtures::raw::RawBook::new().sheet_part("S", &sheet).build()).unwrap()
+    };
+    let sizes = |base: &xldif::model::Workbook, other: &xldif::model::Workbook| -> Vec<String> {
+        let c = compare("a", base, "b", other, CompareOptions::default());
+        let shown = |c: &Change| c.properties.iter().map(|p| format!("{} {}→{}", p.name, p.base, p.other)).collect();
+        c.sheets[0].changes.iter().map(shown).collect()
+    };
+    let base = book(r#" width="10.03125""#, r#" ht="15""#);
+    assert_eq!(sizes(&base, &book(r#" width="10.031249999""#, r#" ht="15.0""#)), [""; 0]);
+    let resized = book(r#" width="12.5703125""#, r#" ht="15.75""#);
+    assert_eq!(sizes(&base, &resized), ["width 10.0313→12.5703", "height 15→15.75"]);
+    // One said to be set by hand, but not to what.
+    assert_eq!(sizes(&base, &book("", "")), ["width 10.0313→default", "height 15→default"]);
+}
+
+#[test]
 fn rules_on_one_range_keep_unique_ids_and_edits_are_edits() {
     let c = pair(|wb, later| {
         let ws = wb.add_worksheet();
@@ -1255,6 +1277,11 @@ fn a_rule_written_another_way_is_no_change() {
             r#"<cfRule type="iconSet" priority="1"><iconSet{set}><cfvo type="percent" val="0"{first}/><cfvo type="percent" val="50"/></iconSet></cfRule>"#
         ))
     };
+    let scale = |low: &str, high: &str| {
+        format(&format!(
+            r#"<cfRule type="colorScale" priority="1"><colorScale><cfvo type="min"/><cfvo type="max"/><color {low}/><color {high}/></colorScale></cfRule>"#
+        ))
+    };
     for (one, same, another) in [
         (
             validation(r#"type="whole" allowBlank="true" prompt="true""#),
@@ -1281,6 +1308,11 @@ fn a_rule_written_another_way_is_no_change() {
             icons("", ""),
             icons(r#" iconSet="3TrafficLights1" showValue="1" percent="1" reverse="0""#, r#" gte="1""#),
             icons("", r#" gte="0""#),
+        ),
+        (
+            scale(r#"theme="4" tint="0.79998168889431442""#, r#"theme="5""#),
+            scale(r#"theme="4" tint="0.79998168889431""#, r#"theme="5" tint="0""#),
+            scale(r#"theme="4" tint="0.59999389629810485""#, r#"theme="5""#),
         ),
     ] {
         assert!(both_ways(&one, &same).iter().all(Vec::is_empty), "{:?}", objects(&one, &same));

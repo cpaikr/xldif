@@ -30,10 +30,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: wrong or missing results
 
-6. **Written-out defaults differ from absent ones:** `horizontal="general"`,
-   `vertical="bottom"`, and a row height of `15` against `15.0`.
-   (Excel itself writes `horizontal="general"`, `vertical="bottom"`,
-   `justifyLastLine="0"`, and `readingOrder="0"`.)
 8. **Weekday codes `aaa` and `aaaa`** are shown as those letters
    (`2025-12-19(aaa)`). They are common in Korean workbooks. Decided: `금`
    and `금요일`; the text Excel shows needs a check on Windows.

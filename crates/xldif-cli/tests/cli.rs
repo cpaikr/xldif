@@ -766,6 +766,32 @@ fn cells_and_changes_carry_display_text_and_iso_dates() {
 }
 
 #[test]
+fn a_property_that_one_side_lacks_says_so() {
+    let book = |style: usize, author: &str| {
+        let fonts = r#"<font><name val="Calibri"/><sz val="11"/></font><font><sz val="11"/></font>"#;
+        let styles = format!(
+            r#"<styleSheet><fonts>{fonts}</fonts><cellXfs><xf fontId="0"/><xf fontId="1"/></cellXfs></styleSheet>"#
+        );
+        let note = r#"<comment ref="A1" authorId="0"><text><t>why?</t></text></comment>"#;
+        let notes = format!(
+            "<comments><authors><author>{author}</author></authors><commentList>{note}</commentList></comments>"
+        );
+        xldif_fixtures::raw::RawBook::new()
+            .workbook_rel("styles", "styles.xml")
+            .part("xl/styles.xml", styles.as_bytes())
+            .sheet("S", &format!(r#"<row r="1"><c r="A1" s="{style}"><v>1</v></c></row>"#))
+            .sheet_rel("comments", "notes.xml")
+            .part("xl/worksheets/notes.xml", notes.as_bytes())
+            .build()
+    };
+    let work = Work::new();
+    let (base, other) = (work.file("a.xlsx", &book(0, "")), work.file("b.xlsx", &book(1, "Kim")));
+    let text = xldif(["compare", s(&base), s(&other), "--formats", "--format", "text"]).stdout;
+    assert!(text.contains("\tfont.name: Calibri → none\n"), "{text}");
+    assert!(text.contains("\tauthor: (none) → Kim\n"), "{text}");
+}
+
+#[test]
 fn compare_warns_about_content_it_does_not_read() {
     let work = Work::new();
     let main = xldif_fixtures::raw::MAIN_NS;
