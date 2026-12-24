@@ -2,6 +2,7 @@
 //! case in PLAN.md gives exactly the expected changes.
 #![allow(clippy::format_collect, clippy::format_push_string)]
 
+use xldif::cellref::col_name;
 use xldif::diff::{AlignMode, Change, CompareOptions, Comparison, Filter, Kind, SheetComparison, Status, compare};
 use xldif::read_bytes;
 use xldif_fixtures::grid_book;
@@ -1086,6 +1087,44 @@ fn the_report_gives_a_difference_only_between_plain_numbers() {
         ("B10", "none"),
     ];
     assert_eq!(difs, want.map(|(cell, text)| (cell.to_owned(), text.to_owned())));
+}
+
+#[test]
+fn the_report_marks_every_cell_of_a_change_filled_over_a_table() {
+    // One edit over 1,000 lines and 12 months, right of a column the later
+    // workbook inserts: every formula in the grids is marked with it, and it
+    // is not left to the list under them.
+    let book = |factor: usize, inserted: Option<&str>| {
+        let first = if inserted.is_some() { 3 } else { 2 };
+        let line = |r: usize| -> Vec<String> {
+            let formula = |c: u32| format!("={}$1*{factor}|{}", col_name(c), r * factor);
+            let own = std::iter::once(format!("line {r}")).chain(inserted.map(str::to_owned));
+            own.chain((first..first + 12).map(formula)).collect()
+        };
+        let head = std::iter::once("Line").chain(inserted.map(|_| "Unit")).map(str::to_owned);
+        let head = head.chain((1..=12).map(|m| format!("month {m}"))).collect();
+        let rows: Vec<Vec<String>> = std::iter::once(head).chain((1..=1000).map(line)).collect();
+        let rows: Vec<Vec<&str>> = rows.iter().map(|r| r.iter().map(String::as_str).collect()).collect();
+        let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        read_bytes(grid_book(&[("S", &rows)])).unwrap()
+    };
+    let (b, o) = (book(2, None), book(3, Some("each")));
+    let c = compare("a", &b, "b", &o, CompareOptions::default());
+    let list = c.list(&Filter { all: true, ..Filter::default() });
+    let at = list.sheets[0].changes.iter().position(|c| c.kind == Kind::Formula).unwrap();
+    let filled = &list.sheets[0].changes[at];
+    assert_eq!((&*filled.id, list.summary.formula), ("s0:formula:B2:M1001:C2:N1001", 1));
+    assert_eq!(filled.expected.as_deref(), Some("C$1*2"));
+    let html = xldif::html::render_html(&list, &b, &o, &[], false);
+    let at = at.to_string();
+    let marked = html.split("<td ").filter_map(|td| td.split_once('>')?.0.split_once("data-c=\"")?.1.split_once('"'));
+    assert_eq!(marked.filter(|(ids, _)| ids.split(' ').any(|id| id == at)).count(), 2 * 12_000);
+    // Row by row, from the block's second cell on.
+    let data = html.split_once("id=\"data\">").unwrap().1.split_once("</script>").unwrap().0;
+    let data: serde_json::Value = serde_json::from_str(data).unwrap();
+    let expected = data["sheets"][0]["cells"][&at]["expected"].as_array().unwrap();
+    assert_eq!(expected.len(), 11_999);
+    assert_eq!([&expected[0], &expected[10], &expected[11]], ["D$1*2", "N$1*2", "C$1*2"]);
 }
 
 #[test]

@@ -27,7 +27,7 @@ its output to a file, and work from that file.
 Each version is compared with the last version kept, not with the one saved
 just before it, so many small saves add up until they amount to a revision.
 `edits` counts what a person changed: values typed, changed, or cleared
-between constants (`summary.valueInput`), formula changes (a fill down
+between constants (`summary.valueInput`), formula changes (a fill
 counted once), and rows, columns, and sheets added, removed, moved, or
 renamed. Values that formulas recalculated (`summary.valueComputed`),
 formats, and workbook objects are listed in the counts but do not count:

@@ -75,9 +75,6 @@ Numbers are never reused; a missing one has landed.
     or a name that did is listed, with `expected` equal to what the other
     workbook has. The same for a rule. (For a deleted sheet it is listed
     already, without `expected`.)
-31. **One edit filled over 12 columns and 3 rows is 12 changes**: formula
-    changes fold down columns only, though `diff.rs` says down or across.
-    Fold into rectangles.
 32. **Rules are matched on their ranges as written**, so the same rule on the
     same cells is a change when Excel wrote it in pieces: `B2:B20` against
     `B2:B10 B11:B20`, one rule against two with the halves, an inserted row

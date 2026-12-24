@@ -149,7 +149,7 @@ Reading the result:
   (also on a changed validation, conditional format, or name). When that is
   what the other formula says, Excel made the change: what the formula read
   was deleted, and a reference became #REF!.
-  The same change filled down a column folds into one change with a range;
+  The same change filled down or across folds into one change with a range;
   formulas that differ only by that adjustment are counted in
   summary.formulasAdjusted and not listed. summary.valueInput counts value
   changes between constants (typed by a person) and summary.valueComputed

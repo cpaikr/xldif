@@ -12,8 +12,8 @@
 //! through the alignment, the way Excel adjusts references when rows and
 //! columns are inserted or deleted (references to other sheets follow those
 //! sheets' alignments). A formula that differs only by that adjustment is
-//! counted as adjusted, not listed. Runs of the same formula change filled
-//! down or across a column fold into one change with a range.
+//! counted as adjusted, not listed. The same formula change filled down or
+//! across a block of cells is one change with a range.
 //!
 //! This module holds the result types and the comparison of two workbooks.
 //! [`grid`] turns a sheet into what alignment reads, [`axis`] aligns one
@@ -182,8 +182,8 @@ pub enum Place {
         row: u32,
         col: u32,
     },
-    /// A folded run of more than one cell (a formula filled down, a block
-    /// formatted alike): written as its first cell and its range.
+    /// A folded block of more than one cell (a formula filled down or across,
+    /// cells formatted alike): written as its first cell and its range.
     Block(Range),
     /// The ranges an object covers (a merge, a rule): written as `range`,
     /// several separated by spaces.
@@ -503,7 +503,7 @@ pub struct Summary {
     /// formula, or an array formula's or data table's range): mostly
     /// recalculation after an edit elsewhere. Part of `value`.
     pub value_computed: usize,
-    /// Formula changes, counting a folded run once.
+    /// Formula changes, counting a folded block once.
     pub formula: usize,
     /// Formulas whose text differs only because Excel adjusted them for
     /// inserted or deleted rows and columns; not listed.

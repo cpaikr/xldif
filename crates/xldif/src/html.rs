@@ -113,17 +113,19 @@ fn slots(axis: &Axis) -> Vec<Slot> {
 }
 
 /// How many cells a change marks on one side: all it touches, or none when it
-/// is too large, and then it is listed under the grids instead.
-fn marked_size(loc: Option<&Location>) -> usize {
-    const MAX_MARKED: usize = 10_000;
+/// is too large, and then it is listed under the grids instead. A formula
+/// change may be filled over a whole table, and every cell of it holds a
+/// formula; the cells of the others may all be blank.
+fn marked_size(kind: Kind, loc: Option<&Location>) -> usize {
+    let most = if kind == Kind::Formula { MAX_GRID_CELLS } else { 10_000 };
     let size = |r: Range| (r.last_row - r.first_row + 1) as usize * (r.last_col - r.first_col + 1) as usize;
     let all = loc.map(|loc| loc.ranges().into_iter().map(size).sum()).unwrap_or_default();
-    if all > MAX_MARKED { 0 } else { all }
+    if all > most { 0 } else { all }
 }
 
 /// The cells a change marks on one side.
-fn touched(loc: Option<&Location>) -> Vec<(u32, u32)> {
-    let ranges = loc.filter(|loc| marked_size(Some(loc)) > 0).map(Location::ranges).unwrap_or_default();
+fn touched(kind: Kind, loc: Option<&Location>) -> Vec<(u32, u32)> {
+    let ranges = loc.filter(|loc| marked_size(kind, Some(loc)) > 0).map(Location::ranges).unwrap_or_default();
     ranges
         .iter()
         .flat_map(|r| (r.first_row..=r.last_row).flat_map(move |row| (r.first_col..=r.last_col).map(move |c| (row, c))))
@@ -135,7 +137,7 @@ fn touched(loc: Option<&Location>) -> Vec<(u32, u32)> {
 /// objects together mark no more cells than a grid may have. The widest go
 /// first, so a note keeps its mark beside many wide rules.
 fn unmarked(changes: &[Change]) -> HashSet<usize> {
-    let size = |c: &Change| marked_size(c.base.as_ref()) + marked_size(c.other.as_ref());
+    let size = |c: &Change| marked_size(c.kind, c.base.as_ref()) + marked_size(c.kind, c.other.as_ref());
     let objects = changes.iter().enumerate().filter(|(_, c)| kind_class(c.kind) == "o");
     let mut objects: Vec<(usize, usize)> = objects.map(|(i, c)| (size(c), i)).collect();
     objects.sort_unstable();
@@ -273,7 +275,7 @@ fn render_sheet(
                 }
                 _ if unmarked.contains(&i) => {}
                 _ => {
-                    for p in touched(loc) {
+                    for p in touched(c.kind, loc) {
                         on_cell[side].entry(p).or_default().push(i);
                         in_row[side].entry(p.0).or_default().push(i);
                     }
@@ -613,7 +615,7 @@ struct GroupCells {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     expected: Vec<String>,
     /// The cells whose marks differ from those of the cell before, by place
-    /// in the group (the first is 0). Formulas filled down mostly share
+    /// in the group (the first is 0), row by row. Filled formulas mostly share
     /// their marks; they part where a row number gains a digit.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     marks: Vec<(usize, Option<Marks>)>,
@@ -630,7 +632,8 @@ fn group_cells(
 ) -> BTreeMap<usize, GroupCells> {
     let mut out = BTreeMap::new();
     for (i, change) in changes.iter().enumerate().filter(|(_, c)| c.kind == Kind::Formula) {
-        let cells: Vec<_> = touched(change.base.as_ref()).into_iter().zip(touched(change.other.as_ref())).collect();
+        let [base, other] = [&change.base, &change.other].map(|loc| touched(change.kind, loc.as_ref()));
+        let cells: Vec<_> = base.into_iter().zip(other).collect();
         let Some((&(_, first), rest)) = cells.split_first() else { continue };
         let mut group = GroupCells::default();
         // Every cell's expected formula has one position-free form, so the

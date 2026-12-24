@@ -240,6 +240,77 @@ fn folded_ranges_cover_only_changed_cells() {
     assert!(f.iter().all(|c| c.base.as_ref().unwrap().range().is_none()));
 }
 
+/// The formula changes, by id without the sheet's part, between two tables of
+/// lines by month whose formulas are `=B$1*<factor>`: one table's lines,
+/// months, and factors, then the other's.
+fn filled(base: (&[&str], &[&str], Factor), other: (&[&str], &[&str], Factor)) -> Vec<(String, Option<String>)> {
+    let table = |(lines, months, factor): (&[&str], &[&str], Factor)| -> Vec<Vec<String>> {
+        let head = std::iter::once("Line").chain(months.iter().copied()).map(str::to_owned).collect();
+        let line = |line: &&str| {
+            let formula =
+                |(month, col): (&&str, u32)| format!("={}$1*{}|1", xldif::cellref::col_name(col), factor(line, month));
+            std::iter::once(format!("line {line}")).chain(months.iter().zip(2..).map(formula)).collect()
+        };
+        std::iter::once(head).chain(lines.iter().map(line)).collect()
+    };
+    let (b, o) = (table(base), table(other));
+    let (gb, go) = (as_grid(&b), as_grid(&o));
+    let rb: Vec<&[&str]> = gb.iter().map(Vec::as_slice).collect();
+    let ro: Vec<&[&str]> = go.iter().map(Vec::as_slice).collect();
+    let c = run(&[("S", &rb)], &[("S", &ro)]);
+    let f = formulas(&c);
+    assert_eq!(c.summary.formula, f.len());
+    f.iter().map(|c| (c.id.replacen("s0:formula:", "", 1), c.expected.clone())).collect()
+}
+
+type Factor<'a> = &'a dyn Fn(&str, &str) -> u32;
+
+const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+#[test]
+fn the_same_change_filled_over_a_table_folds_into_one() {
+    let lines = ["a", "b", "c", "d"];
+    let ids = |other: Factor| -> Vec<String> {
+        let found = filled((&lines, &MONTHS, &|_, _| 2), (&lines, &MONTHS, other));
+        found.into_iter().map(|(id, _)| id).collect()
+    };
+    // Three lines over twelve months.
+    assert_eq!(ids(&|line, _| if line == "d" { 2 } else { 3 }), ["B2:M4:B2:M4"]);
+    // One line across.
+    assert_eq!(ids(&|line, _| if line == "b" { 3 } else { 2 }), ["B3:M3:B3:M3"]);
+    // March kept its formula in line c, so its fill is shorter, and May has
+    // an edit of its own: a fold covers only cells with its change.
+    let uneven = |line: &str, month: &str| match (line, month) {
+        ("d", _) | ("c", "mar") => 2,
+        (_, "may") => 4,
+        _ => 3,
+    };
+    assert_eq!(ids(&uneven), ["B2:C4:B2:C4", "D2:D3:D2:D3", "E2:E4:E2:E4", "F2:F4:F2:F4", "G2:M4:G2:M4"]);
+}
+
+#[test]
+fn a_change_filled_over_a_table_stops_at_inserted_rows_and_columns() {
+    // A line inserted above c and a month above April: a fold across either
+    // would cover it too.
+    let mut months = MONTHS.to_vec();
+    months.insert(3, "extra");
+    let found = filled((&["a", "b", "c"], &MONTHS, &|_, _| 2), (&["a", "b", "new", "c"], &months, &|_, _| 3));
+    let april = Some("F$1*2".to_owned());
+    let want = [("B2:D3:B2:D3", None), ("E2:M3:F2:N3", april.clone()), ("B4:D4:B5:D5", None), ("E4:M4:F5:N5", april)];
+    assert_eq!(found, want.map(|(id, expected)| (id.to_owned(), expected)));
+}
+
+#[test]
+fn a_change_on_a_moved_row_folds_with_nothing() {
+    let months = &MONTHS[..2];
+    let found = filled(
+        (&["a", "b", "c", "d", "e", "f", "g"], months, &|_, _| 2),
+        (&["a", "d", "e", "f", "g", "b", "c"], months, &|line, _| if "abc".contains(line) { 3 } else { 2 }),
+    );
+    let ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["B2:C2:B2:C2", "B3:B7", "C3:C7", "B4:B8", "C4:C8"]);
+}
+
 #[test]
 fn unchanged_text_that_now_reads_a_moved_cell_is_a_change() {
     let base: Grid = &[&["a", "1"], &["b", "2"], &["ref", "=B2|2"]];

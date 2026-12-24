@@ -280,59 +280,72 @@ fn computed_ranges(g: &Grid) -> Vec<Range> {
         .collect()
 }
 
-/// Folds formula edits that are the same change filled down a column:
-/// neighbouring cells in alignment order whose base, other, and adjusted
-/// formulas have the same position-free form.
-pub(super) fn fold_formula_edits(id: &str, mut edits: Vec<FormulaEdit>) -> Vec<Change> {
-    let mut out = Vec::new();
-    // Down columns first: (column pair, row order).
-    edits.sort_by_key(|e| (e.cb, e.co, e.k));
-    let mut runs: Vec<Vec<FormulaEdit>> = Vec::new();
-    for e in edits {
-        if let Some(run) = runs.last_mut()
-            && let Some(last) = run.last()
-            && (last.cb, last.co) == (e.cb, e.co)
-            && !e.moved
-            && !last.moved
-            && e.k == last.k + 1
-            // Folded ranges must cover exactly the changed cells on both sides.
-            && e.rb == last.rb + 1
-            && e.ro == last.ro + 1
-            && last.status == e.status
-            && last.shape == e.shape
-        {
-            run.push(e);
-            continue;
-        }
-        runs.push(vec![e]);
+/// One formula change filled over a block of cells: the edit in its first
+/// cell, and how many rows and columns the block has.
+struct Filled {
+    first: FormulaEdit,
+    rows: u32,
+    cols: u32,
+}
+
+impl Filled {
+    /// Whether `next` starts with the same change this many rows and columns
+    /// after this one's first cell, on both sides: only then does a block
+    /// over the two cover exactly the changed cells.
+    fn goes_on_in(&self, next: &Self, rows: u32, cols: u32) -> bool {
+        let (a, b) = (&self.first, &next.first);
+        !a.moved
+            && !b.moved
+            && b.k == a.k + rows as usize
+            && (b.rb, b.ro) == (a.rb + rows, a.ro + rows)
+            && (b.cb, b.co) == (a.cb + cols, a.co + cols)
+            && b.status == a.status
+            && b.shape == a.shape
     }
-    for run in runs {
-        let (first, last) = (&run[0], &run[run.len() - 1]);
-        // The run's first cell, or its cells as a block.
-        let span = |r1: u32, c1: u32, r2: u32, c2: u32| {
-            Place::block(Range {
-                first_row: r1.min(r2),
-                first_col: c1.min(c2),
-                last_row: r1.max(r2),
-                last_col: c1.max(c2),
-            })
+}
+
+/// Folds formula edits that are the same change filled down or across:
+/// neighbouring cells whose base, other, and adjusted formulas have the same
+/// position-free form. Down columns first, then columns whose edits are on
+/// the same rows join, so a fold is always a block.
+fn fold_formula_edits(id: &str, edits: Vec<FormulaEdit>) -> Vec<Change> {
+    let mut blocks: Vec<Filled> = edits.into_iter().map(|first| Filled { first, rows: 1, cols: 1 }).collect();
+    blocks.sort_by_key(|x| (x.first.cb, x.first.k));
+    blocks.dedup_by(|next, last| {
+        let joins = last.goes_on_in(next, last.rows, 0);
+        if joins {
+            last.rows += next.rows;
+        }
+        joins
+    });
+    blocks.sort_by_key(|x| (x.first.k, x.rows, x.first.cb));
+    blocks.dedup_by(|next, last| {
+        let joins = last.rows == next.rows && last.goes_on_in(next, 0, last.cols);
+        if joins {
+            last.cols += next.cols;
+        }
+        joins
+    });
+    let change = |Filled { first, rows, cols }: Filled| {
+        // The first cell, or all of them as a block.
+        let place = |row: u32, col: u32| {
+            Place::block(Range { first_row: row, first_col: col, last_row: row + rows - 1, last_col: col + cols - 1 })
         };
-        let base = span(first.rb, first.cb, last.rb, last.cb);
-        let other = span(first.ro, first.co, last.ro, last.co);
+        let (base, other) = (place(first.rb, first.cb), place(first.ro, first.co));
         let reference = |place: &Place| place.reference().unwrap_or_default();
-        out.push(Change {
+        Change {
             id: format!("{id}:formula:{}:{}", reference(&base), reference(&other)),
             kind: Kind::Formula,
             status: first.status,
-            base: Some(Location { place: base, formula: first.base.clone(), ..Location::default() }),
-            other: Some(Location { place: other, formula: first.other.clone(), ..Location::default() }),
+            base: Some(Location { place: base, formula: first.base, ..Location::default() }),
+            other: Some(Location { place: other, formula: first.other, ..Location::default() }),
             delta: None,
             computed: false,
-            expected: first.expected.clone(),
+            expected: first.expected,
             properties: Vec::new(),
-        });
-    }
-    out
+        }
+    };
+    blocks.into_iter().map(change).collect()
 }
 
 pub(super) fn cell_location((row, col): (u32, u32), v: &Value, style: u32, formats: &Formats) -> Location {

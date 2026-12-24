@@ -85,7 +85,7 @@ two serial numbers: date cells are then compared by `date`, and their
 | kind | meaning |
 |---|---|
 | `value` | a stored value changed on a cell present in both (`delta` for numbers, also numbers written as text) |
-| `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it |
+| `formula` | a formula was rewritten, added (`onlyOther`), or replaced by a typed value (`onlyBase`); `expected` is the base formula as Excel would have adjusted it; the same change filled down or across is one change with a range, whose formulas are its first cell's |
 | `format` | with `--formats`: number format, font, fill, borders, alignment, protection, or named style; `properties` lists each one; neighbouring cells with the same change fold into a range |
 | `row`, `column` | inserted (`onlyOther`), deleted (`onlyBase`), `moved`, or `changed` (hidden; with `--formats` also height/width and row/column style) |
 | `merge`, `comment`, `validation`, `conditionalFormat`, `hyperlink` | objects, carried through the alignment before comparing; a changed `validation` or `conditionalFormat` has `rule` or `ranges` in `properties`, and `expected` where Excel would have adjusted its formulas |
