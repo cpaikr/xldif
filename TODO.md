@@ -63,19 +63,12 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: the report
 
-41. The card's `예상 수식` row shows `(없음)` in the old column.
 42. **Nothing bounds what a report writes.** It lists every change, about 1 KB
     each, and writes a text again for each cell that has it: one text of
     30,000 characters in 2,000 cells (a file of 23 KB) gives 561 MB of HTML
     and takes 1.4 GB. Decided: as with adjusted formulas, texts are whole
     while there is room and then their start, and past a number of changes
     the list says how many it leaves out. The counts stay whole.
-46. **The card strikes out what did not change.** With a memo changed on an
-    amount, `표시` shows the amount struck out and then the same amount in
-    bold.
-49. **Two texts that read alike.** One that differs only in a trailing space, a
-    no-break space, the form of a line break, or composed against decomposed
-    Hangul shows in the card as the same word twice, struck out and bold.
 
 Ordinary large files are fine: two ledgers of 100,000 cells take 0.41 s and
 70 MB, two of 1,000,000 cells 4.2 s and 592 MB, and the time is linear.

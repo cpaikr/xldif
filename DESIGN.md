@@ -204,8 +204,17 @@ pptdif's detail card, beside the change: number tag, kind (입력값, 계산값,
 grey the group a repeated change covers), then the old value (17px, struck
 through) and the new one (22px, 600), with no arrow. Texts and formulas that
 share enough read as one line with the changes marked. Properties follow as
-a small table. The card of the current change is pinned until Esc; hovering
-another change shows that one meanwhile.
+a small table. Where its two sides are the same, a row says that once and
+plainly, over both columns: struck out and repeated in bold, it would read as
+a change. The card of the current change is pinned until Esc; hovering another
+change shows that one meanwhile.
+
+`예상 수식`, or `예상` for a rule, a table, or a name, is what Excel's own
+adjustment makes of the earlier side, so it stands over both columns too.
+Where the later side says just that, one sentence takes its place: Excel
+changed it because what it read was deleted. A line under two texts that look
+the same says what tells them apart (a space at the end, the form of a line
+break, 완성형 and 조합형).
 
 ### Number difference
 Under two plain numbers: 차이, signed, in the later cell's number format (a

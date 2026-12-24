@@ -32,15 +32,24 @@
   function near(tr) { return tr.classList.contains('x') || filters.some(function (f) { return (mask & f.bit) && tr.classList.contains('y' + f.bit); }); }
 
   var KIND = { value: '값', formula: '수식', format: '서식', row: '행', column: '열', merge: '병합', comment: '메모', validation: '데이터 유효성', conditionalFormat: '조건부 서식', hyperlink: '하이퍼링크', table: '표', sheet: '시트', name: '이름 정의', theme: '테마', externalLink: '외부 연결' };
-  // What changed of an object. Properties of a format keep their names, but
-  // for the style, which a table has too.
+  // What a change's property is called. That of a row or column's own format
+  // begins with `style.`.
   var PROP = {
-    ranges: '적용 범위', rule: '규칙', priority: '우선순위', protection: '시트 보호',
-    name: '이름', range: '범위', headerRow: '머리글 행', columns: '열', totalsRow: '요약 행', style: '스타일',
-    resolved: '해결됨', arrayRange: '배열 수식 범위', 'text.runs': '일부 글자 서식', 'fill.gradient': '그라데이션',
-    'alignment.readingOrder': '텍스트 방향', 'alignment.justifyLastLine': '마지막 줄 균등 분할'
+    ranges: '적용 범위', rule: '규칙', priority: '우선순위', text: '내용', author: '작성자', refersTo: '참조 대상', target: '연결한 파일',
+    visibility: '표시 상태', height: '높이', width: '너비', hidden: '숨김', resolved: '해결됨', arrayRange: '배열 수식 범위', 'text.runs': '일부 글자 서식', protection: '시트 보호',
+    name: '이름', range: '범위', headerRow: '머리글 행', columns: '열', totalsRow: '요약 행',
+    numberFormat: '표시 형식', style: '스타일', 'protection.locked': '잠금', 'protection.hidden': '수식 숨김',
+    'font.name': '글꼴', 'font.size': '글꼴 크기', 'font.bold': '굵게', 'font.italic': '기울임꼴', 'font.underline': '밑줄', 'font.strike': '취소선', 'font.vertAlign': '첨자', 'font.color': '글꼴 색',
+    'fill.pattern': '채우기 무늬', 'fill.fg': '채우기 색', 'fill.bg': '채우기 배경색', 'fill.gradient': '그라데이션',
+    'border.left': '왼쪽 테두리', 'border.right': '오른쪽 테두리', 'border.top': '위쪽 테두리', 'border.bottom': '아래쪽 테두리', 'border.diagonal': '대각선', 'border.diagonalUp': '상향 대각선', 'border.diagonalDown': '하향 대각선',
+    'alignment.horizontal': '가로 맞춤', 'alignment.vertical': '세로 맞춤', 'alignment.wrap': '자동 줄 바꿈', 'alignment.indent': '들여쓰기', 'alignment.rotation': '글자 방향', 'alignment.shrink': '셀에 맞춤', 'alignment.readingOrder': '텍스트 방향', 'alignment.justifyLastLine': '마지막 줄 균등 분할'
   };
-  function propOf(p) { return PROP[p.name] || p.name; }
+  function propOf(p) { return PROP[p.name.replace(/^style\./, '')] || p.name; }
+  // What a property says: the comparison's own words are put in Korean, and
+  // what the workbook's author wrote stays as it is.
+  var SAID = { yes: '예', no: '아니요', none: '없음', 'default': '기본값', visible: '보임', hidden: '숨김', veryhidden: '숨김(VBA로만 표시)' };
+  var WRITTEN = ['ranges', 'rule', 'text', 'author', 'refersTo', 'target', 'name', 'range', 'columns'];
+  function sayOf(p, text) { return WRITTEN.indexOf(p.name) < 0 && SAID.hasOwnProperty(text) ? SAID[text] : text; }
   var STATUS = { changed: '변경', onlyBase: '삭제', onlyOther: '추가', moved: '이동', same: '같음' };
   function kindOf(c) { return c.kind === 'value' ? (c.computed ? '계산값' : '입력값') : KIND[c.kind] || c.kind; }
   function statusOf(c) { return c.status === 'onlyBase' ? 'removed' : c.status === 'onlyOther' ? 'added' : c.status === 'moved' ? 'moved' : 'changed'; }
@@ -64,7 +73,16 @@
   function where(l) { if (!l) return ''; return l.range || l.cell || (l.row !== undefined ? l.row + '행' : '') || (l.column ? l.column + '열' : '') || ''; }
   // Where a change is on each side, once when the two agree or one side
   // has none.
-  function span(c) { var b = where(c.base), o = where(c.other); return !b || !o || b === o ? b || o : b + ' → ' + o; }
+  function span(c) { return apart(where(c.base), where(c.other)); }
+  function apart(b, o) { return !b || !o || b === o ? b || o : b + ' → ' + o; }
+  // What a change of the workbook is about: a name, or the number by which
+  // formulas name a linked file.
+  function subject(c) {
+    if (c.kind === 'name') return c.id.slice('name:'.length);
+    if (c.kind !== 'externalLink') return '';
+    var numbers = c.id.split(':').slice(1).map(function (n) { return n === '-' ? '' : '[' + n + ']'; });
+    return apart(numbers[0], numbers[1]);
+  }
   // A block's first row and column and its size, or null for one cell and
   // for an object's ranges, which are the object's own. Changes that repeat
   // over a block are folded into one, which names its first cell too.
@@ -102,6 +120,9 @@
   }
   var NONE = '(없음)';
   function blank(t) { return t === '' || t == null ? NONE : String(t); }
+  // What the later side of a rule or a name says: a changed rule has it as a
+  // property, beside the ranges it covers.
+  function saidNow(c) { var said = (c.properties || []).filter(function (p) { return p.name === 'rule'; })[0]; return said ? said.other : c.other && c.other.text; }
   function isFormula(c) { return !!((c.base && c.base.formula !== undefined) || (c.other && c.other.formula !== undefined)); }
 
   function el(tag, cls, text) {
@@ -157,30 +178,51 @@
       box.appendChild(grid);
     }
   }
+  // A named row of the table under a change, over both sides' columns.
+  function across(table, name, content) {
+    var tr = el('tr'), td = el('td');
+    tr.appendChild(el('th', null, name));
+    td.colSpan = 2;
+    td.appendChild(content);
+    tr.appendChild(td);
+    table.appendChild(tr);
+  }
+  function plainly(text, code) { return code ? el('code', null, text) : document.createTextNode(text); }
+  // The two sides of one thing. Where they agree it is said once, plainly:
+  // struck out and repeated in bold, an amount would read as one that changed.
   function prop(table, name, a, b, code) {
+    a = blank(a); b = blank(b);
+    if (a === b) return across(table, name, plainly(a, code));
     var tr = el('tr');
     tr.appendChild(el('th', null, name));
-    tr.appendChild(side('td', 'tip-old', blank(a), code, '이전 '));
-    tr.appendChild(side('td', 'tip-new', blank(b), code, '이후 '));
+    tr.appendChild(side('td', 'tip-old', a, code, '이전 '));
+    tr.appendChild(side('td', 'tip-new', b, code, '이후 '));
     table.appendChild(tr);
+  }
+  // What Excel's own adjustment makes of the base side. Neither side says
+  // it; where the later one does, the adjustment is all that happened there.
+  function expect(row, table, name, expected, now, code) {
+    if (expected !== now) return across(table, name, plainly((code ? '=' : '') + expected, code));
+    row.appendChild(el('p', 'tip-note', '참조하던 셀이 삭제되어 Excel이 자동으로 바꾼 것입니다.'));
   }
   // A change as `seenAt` gives it: its head (number, kind, status, the
   // cell, the group it is part of), then what changed. `s` is its sheet, or
   // -1 for a workbook change; `n` its number, where the card shows it.
   function describe(seen, s, box, n) {
-    var c = seen.c, i = seen.i, sheet = data.sheets[s] || {}, marks = sheet.marks || {}, dif = (sheet.dif || {})[i];
+    var c = seen.c, i = seen.i, sheet = data.sheets[s] || {}, marks = sheet.marks || {}, alike = sheet.alike || {}, dif = (sheet.dif || {})[i];
     var row = el('div', 'tip-diff tone ' + toneOf(c, s, i));
     var head = el('div', 'tip-head');
     if (n) head.appendChild(el('span', 'tag', n));
     head.appendChild(el('span', 'tip-kind', kindOf(c)));
     head.appendChild(el('span', 'tip-status', STATUS[c.status] || c.status));
-    var loc = s < 0 ? c.id : span(c);
+    var loc = s < 0 ? subject(c) : span(c);
     if (loc) head.appendChild(el('span', 'tip-at', loc));
     if (seen.group) head.appendChild(el('span', 'tip-group', '(' + seen.group + ')'));
     row.appendChild(head);
     var table = el('table', 'tip-props');
     if (c.kind === 'value' || c.kind === 'formula') {
       values(row, val(c.base), val(c.other), seen.marks, isFormula(c));
+      if (alike[i]) row.appendChild(el('p', 'tip-note', alike[i]));
       if (dif) {
         var line = el('div', 'tip-dif');
         var d = line.appendChild(el('span', null, '차이 '));
@@ -194,28 +236,21 @@
       // 1234.5 and 1235.4): the stored values say how they differ.
       var rb = raw(c.base), ro = raw(c.other);
       if ((rb || ro) && val(c.base) === val(c.other)) prop(table, '저장된 값', rb, ro);
-      if (c.expected) prop(table, '예상 수식', '', '=' + c.expected, true);
+      if (c.expected) expect(row, table, '예상 수식', c.expected, c.other && c.other.formula, true);
     }
     (c.properties || []).forEach(function (p, k) {
       var parts = marks[i + '.' + k];
-      if (parts) {
-        var tr = el('tr'), td = el('td');
-        tr.appendChild(el('th', null, propOf(p)));
-        td.colSpan = 2;
-        td.appendChild(merged(String(p.base), String(p.other), parts));
-        tr.appendChild(td);
-        table.appendChild(tr);
-      } else {
-        prop(table, propOf(p), p.base, p.other);
-      }
+      if (parts) across(table, propOf(p), merged(String(p.base), String(p.other), parts));
+      else prop(table, propOf(p), sayOf(p, p.base), sayOf(p, p.other));
+      if (alike[i + '.' + k]) across(table, '', plainly(alike[i + '.' + k]));
     });
-    if (c.expected && c.kind !== 'value' && c.kind !== 'formula') prop(table, '예상', '', c.expected);
+    if (c.expected && c.kind !== 'value' && c.kind !== 'formula') expect(row, table, '예상', c.expected, saidNow(c));
     if (s < 0 && !(c.properties || []).length) {
       var t = (c.other && (c.other.text || val(c.other))) || (c.base && (c.base.text || val(c.base)));
       if (t) prop(table, '내용', c.base ? val(c.base) || c.base.text : '', c.other ? val(c.other) || c.other.text : '');
     } else if (!(c.properties || []).length && c.kind !== 'value' && c.kind !== 'formula') {
       var text = (c.other && c.other.text) || (c.base && c.base.text);
-      if (text) { var tr2 = el('tr'); tr2.appendChild(el('th', null, '내용')); var td2 = el('td', null, text); td2.colSpan = 2; tr2.appendChild(td2); table.appendChild(tr2); }
+      if (text) across(table, '내용', plainly(text));
     }
     if (table.rows.length) row.appendChild(table);
     box.appendChild(row);
@@ -314,8 +349,8 @@
   // The list of changes with no place in a cell, under the grids, numbered
   // on from the grid's `first` stops. Returns its items in order.
   function line(c, i, s, n) {
-    var detail = s < 0 ? (c.properties || []).map(function (p) { return propOf(p) + ': ' + p.base + ' → ' + p.other; }).join('; ') || val(c.other) || val(c.base) : '';
-    return '<li class="tone ' + toneOf(c, s, i) + '" data-x="' + i + '"><span class="tag">' + n + '</span><b>' + esc(kindOf(c)) + '</b>' + esc(s < 0 ? c.id : span(c)) + '<span class="status">' + esc(STATUS[c.status] || c.status) + '</span>' + (detail ? '<span class="detail">' + esc(detail) + '</span>' : '') + '</li>';
+    var detail = s < 0 ? (c.properties || []).map(function (p) { return propOf(p) + ': ' + sayOf(p, p.base) + ' → ' + sayOf(p, p.other); }).join('; ') || val(c.other) || val(c.base) : '';
+    return '<li class="tone ' + toneOf(c, s, i) + '" data-x="' + i + '"><span class="tag">' + n + '</span><b>' + esc(kindOf(c)) + '</b>' + esc(s < 0 ? subject(c) : span(c)) + '<span class="status">' + esc(STATUS[c.status] || c.status) + '</span>' + (detail ? '<span class="detail">' + esc(detail) + '</span>' : '') + '</li>';
   }
   function offList(s, first) {
     var sec = sheets[s], ul = sec.querySelector('ul.off');

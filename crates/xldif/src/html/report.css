@@ -459,6 +459,8 @@ ul.off li.cur { outline: 2px solid var(--c); outline-offset: 2px; box-shadow: 0 
 /* The difference of two numbers, under them. */
 .tip-dif { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; color: var(--soft); }
 .tip-dif b { color: var(--ink); font-size: 14px; font-weight: 600; }
+/* What a reader cannot see from the two sides. */
+.tip-note { margin: 6px 0 0; color: var(--soft); }
 dl.tip-long { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 8px 0 0; }
 dl.tip-long dt { color: var(--soft); }
 dl.tip-long dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-weight: 400; }

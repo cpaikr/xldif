@@ -644,6 +644,10 @@ struct SheetData<'a> {
     /// formula, and by `index.property` for one of its properties.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     marks: BTreeMap<String, Marks>,
+    /// What tells two texts apart that read the same ([`alike`]), keyed as
+    /// `marks` is.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    alike: BTreeMap<String, &'static str>,
     /// The indices of the changes that are formatting, which the formats
     /// toggle hides.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -731,6 +735,7 @@ fn sheet_data<'a>(
         .map(|(&changes, sheets)| SheetData {
             changes,
             marks: BTreeMap::new(),
+            alike: BTreeMap::new(),
             fmt: changes.iter().enumerate().filter(|(_, c)| c.is_formatting()).map(|(i, _)| i).collect(),
             dif: sheets.map_or_else(BTreeMap::new, |sheets| {
                 changes.iter().enumerate().filter_map(|(i, c)| Some((i, number_dif(c, sheets, formats)?))).collect()
@@ -740,6 +745,9 @@ fn sheet_data<'a>(
         .collect();
     let mut marker = Marker::default();
     for Pair { sheet, key, base, other } in text_pairs(sheets) {
+        if let Some(why) = alike(&base, &other) {
+            data[sheet].alike.insert(key.clone(), why);
+        }
         if let Some(marks) = marker.marks(&base, &other) {
             data[sheet].marks.insert(key, marks);
         }
@@ -763,6 +771,84 @@ fn sheet_data<'a>(
         }
     }
     data
+}
+
+/// What tells two texts apart that read as the same word twice, or nothing
+/// where a reader can see it: Hangul stored as whole syllables or as their
+/// letters, spaces, line breaks, and characters without a shape.
+fn alike(base: &str, other: &str) -> Option<&'static str> {
+    type Way = fn(&str) -> String;
+    if base == other || seen(base) != seen(other) {
+        return None;
+    }
+    let ways: [(Way, &str); 7] = [
+        (|t| t.trim_end().to_owned(), "글자는 같고 끝의 공백이나 줄 바꿈만 다릅니다."),
+        (|t| t.trim_start().to_owned(), "글자는 같고 앞의 공백이나 줄 바꿈만 다릅니다."),
+        (one_break, "글자는 같고 줄 바꿈의 저장 방식만 다릅니다."),
+        (plain_spaces, "글자는 같고 공백의 종류만 다릅니다(보통 공백과 줄 바꿈 없는 공백 등)."),
+        (composed, "글자는 같고 한글의 저장 방식(완성형과 조합형)만 다릅니다."),
+        (without_shapeless, "글자는 같고 보이지 않는 문자만 다릅니다."),
+        (one_space, "글자는 같고 공백의 수만 다릅니다."),
+    ];
+    let one = ways.into_iter().find(|(way, _)| way(base) == way(other)).map(|(_, why)| why);
+    Some(one.unwrap_or("글자는 같고 공백이나 보이지 않는 문자만 다릅니다."))
+}
+
+/// A text as it reads: runs of spaces as one, with their line breaks, and none
+/// at its ends.
+fn seen(text: &str) -> String {
+    let text = composed(&plain_spaces(&one_break(&without_shapeless(text))));
+    let lines: Vec<String> =
+        text.trim().lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    lines.join("\n")
+}
+
+/// Every form of a line break as one.
+fn one_break(text: &str) -> String {
+    text.replace("\r\n", "\n").replace(['\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'], "\n")
+}
+
+/// Plain spaces in a row as one.
+fn one_space(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c != ' ' || !out.ends_with(' ') {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Every kind of space as the plain one.
+fn plain_spaces(text: &str) -> String {
+    text.chars().map(|c| if c.is_whitespace() && c != '\n' && c != '\r' { ' ' } else { c }).collect()
+}
+
+/// Without the characters that take no room: joiners, direction marks, a soft
+/// hyphen, a byte order mark.
+fn without_shapeless(text: &str) -> String {
+    text.replace(['\u{ad}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{2060}', '\u{feff}'], "")
+}
+
+/// Hangul syllables put together from their letters, as Unicode composes them:
+/// a file that came from a Mac may hold them apart.
+fn composed(text: &str) -> String {
+    let place = |c: char, first: char, count: u32| u32::from(c).checked_sub(u32::from(first)).filter(|i| *i < count);
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let last = out.chars().next_back();
+        let joined = last.and_then(|last| {
+            // A consonant and a vowel, or such a syllable and a final consonant.
+            let open = place(last, '\u{1100}', 19).zip(place(c, '\u{1161}', 21)).map(|(l, v)| (l * 21 + v) * 28);
+            let closed = place(last, '가', 11_172).filter(|s| s % 28 == 0).zip(place(c, '\u{11a8}', 27));
+            char::from_u32(u32::from('가') + open.or_else(|| closed.map(|(s, t)| s + t + 1))?)
+        });
+        if joined.is_some() {
+            out.pop();
+        }
+        out.push(joined.unwrap_or(c));
+    }
+    out
 }
 
 /// One side of a value or formula change as the card shows it,
@@ -825,8 +911,8 @@ const SCRIPT: &str = include_str!("html/report.js");
 /// else: whatever a browser made of a workbook's text, it could neither run
 /// nor load anything. A test checks them, and prints the new ones after an
 /// edit.
-const STYLE_HASH: &str = "MSYvW8/l4uDJIMbRRZD84UyfmSUdNYc4KJopM4t+IY8=";
-const SCRIPT_HASH: &str = "ZCkyHY47Br7eaWHdArQ79KWrFfVcBKnrOIhEYDIl3s8=";
+const STYLE_HASH: &str = "wsnlprri7eOEJb0EIjUg1lt2a2oh6w0gPGLpJhXI+0k=";
+const SCRIPT_HASH: &str = "02oWmXvmg+kaOuoCZ+h76Nme3eFedqE6FLd9L49rr0Q=";
 
 /// A plain number change's difference as the report writes it.
 #[derive(Debug, PartialEq, serde::Serialize)]
@@ -1433,13 +1519,14 @@ mod tests {
     use sha2::Digest as _;
 
     use super::{
-        COL_WIDTH, Lines, MAX_COL_WIDTH, SCRIPT, SCRIPT_HASH, STYLE, STYLE_HASH, SheetData, Slot, heading_number,
-        notice, number_width, percent, reading_order, sheet_data, sheet_number, slots, text_pairs, warning_list,
+        COL_WIDTH, Lines, MAX_COL_WIDTH, SCRIPT, SCRIPT_HASH, STYLE, STYLE_HASH, SheetData, Slot, alike, composed,
+        heading_number, notice, number_width, percent, reading_order, sheet_data, sheet_number, slots, text_pairs,
+        warning_list,
     };
     use crate::diff::{Axis, Change, Kind, Location, Place, Property, Status};
     use crate::model::{Sheet, Warning};
     use crate::numfmt::Formats;
-    use crate::styles::Styles;
+    use crate::styles::{CellFormat, Styles};
 
     /// A change of `kind` with these properties and no place.
     fn change(kind: Kind, properties: Vec<Property>) -> Change {
@@ -1575,6 +1662,51 @@ mod tests {
         assert!(number_width("₩1,204,500") > number_width("$1,204,500"));
     }
 
+    #[test]
+    fn texts_that_read_alike_say_what_differs() {
+        let nfd = "\u{1112}\u{1161}\u{11ab}\u{1100}\u{116e}\u{11a8}";
+        for (base, other, why) in [
+            ("합계", "합계 ", Some("끝의 공백")),
+            ("합계", "합계\n", Some("끝의 공백")),
+            (" 합계", "합계", Some("앞의 공백")),
+            ("가\r\n나", "가\n나", Some("줄 바꿈의 저장 방식")),
+            ("매출 원가", "매출\u{a0}원가", Some("공백의 종류")),
+            ("한국", nfd, Some("한글의 저장 방식")),
+            ("합계", "합\u{200b}계", Some("보이지 않는 문자")),
+            ("매출 원가", "매출  원가", Some("공백의 수")),
+            // Two of these at once.
+            ("매출 원가", "매출\u{a0}원가 ", Some("공백이나 보이지 않는 문자")),
+            // What a reader can see says itself.
+            ("매출 원가", "매출원가", None),
+            ("가\n나", "가 나", None),
+            ("합계", "합계", None),
+            ("합계", "총계", None),
+            ("", "합계", None),
+        ] {
+            for said in [alike(base, other), alike(other, base)] {
+                assert_eq!(said.is_some(), why.is_some(), "{base:?} {other:?}: {said:?}");
+                assert!(why.is_none_or(|why| said.unwrap().contains(why)), "{base:?} {other:?}: {said:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hangul_is_put_together_as_unicode_composes_it() {
+        // Open and closed syllables, one whose final consonant follows it, and
+        // letters that make no syllable.
+        for (apart, whole) in [
+            ("\u{1100}\u{1161}", "가"),
+            ("\u{1112}\u{1175}\u{11c2}", "힣"),
+            ("가\u{11a8}", "각"),
+            ("각\u{11a8}", "각\u{11a8}"),
+            ("\u{1161}\u{1100}", "\u{1161}\u{1100}"),
+            ("ㄱㅏ", "ㄱㅏ"),
+            ("a\u{1161}", "a\u{1161}"),
+        ] {
+            assert_eq!(composed(apart), whole, "{apart:?}");
+        }
+    }
+
     /// Standard base64, as a policy writes a hash.
     fn base64(bytes: &[u8]) -> String {
         const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1621,31 +1753,34 @@ mod tests {
     }
 
     #[test]
-    fn what_changed_of_an_object_or_a_formula_reads_in_korean() {
-        for named in [
-            "ranges: '적용 범위'",
-            "rule: '규칙'",
-            "priority: '우선순위'",
-            "protection: '시트 보호'",
-            "resolved: '해결됨'",
-            "arrayRange: '배열 수식 범위'",
-            "table: '표'",
-            "name: '이름'",
-            "range: '범위'",
-            "headerRow: '머리글 행'",
-            "columns: '열'",
-            "totalsRow: '요약 행'",
-            "style: '스타일'",
-            "'text.runs': '일부 글자 서식'",
-            "'fill.gradient': '그라데이션'",
-            "'alignment.readingOrder': '텍스트 방향'",
-            "'alignment.justifyLastLine': '마지막 줄 균등 분할'",
-        ] {
-            assert!(SCRIPT.contains(named), "{named}");
+    fn every_property_has_a_korean_name() {
+        let of_objects = [
+            "ranges",
+            "rule",
+            "priority",
+            "text",
+            "author",
+            "refersTo",
+            "target",
+            "visibility",
+            "height",
+            "width",
+            "hidden",
+            "resolved",
+            "arrayRange",
+            "text.runs",
+            "protection",
+            "name",
+            "range",
+            "headerRow",
+            "columns",
+            "totalsRow",
+        ];
+        let of_formats = CellFormat::default().properties();
+        for name in of_objects.into_iter().chain(of_formats.iter().map(|(name, _)| *name)) {
+            let named = if name.contains('.') { format!(" '{name}': '") } else { format!(" {name}: '") };
+            assert!(SCRIPT.contains(&named), "report.js has no name for {name}");
         }
-        // The card, its marked words, and the list all say it.
-        assert_eq!(SCRIPT.matches("propOf(p)").count(), 4);
-        assert_eq!(SCRIPT.matches("p.name").count(), 2);
     }
 
     #[test]
