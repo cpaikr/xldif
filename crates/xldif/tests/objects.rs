@@ -324,8 +324,8 @@ fn a_size_written_another_way_is_no_change() {
     };
     let sizes = |base: &xldif::model::Workbook, other: &xldif::model::Workbook| -> Vec<String> {
         let c = compare("a", base, "b", other, CompareOptions::default());
-        let shown = |c: &Change| c.properties.iter().map(|p| format!("{} {}→{}", p.name, p.base, p.other)).collect();
-        c.sheets[0].changes.iter().map(shown).collect()
+        let properties = c.sheets[0].changes.iter().flat_map(|c| &c.properties);
+        properties.map(|p| format!("{} {}→{}", p.name, p.base, p.other)).collect()
     };
     let base = book(r#" width="10.03125""#, r#" ht="15""#);
     assert_eq!(sizes(&base, &book(r#" width="10.031249999""#, r#" ht="15.0""#)), [""; 0]);

@@ -219,7 +219,7 @@ pub(super) fn sheet_changes(
                         let array = f.and_then(filled).map(array_tokens);
                         let forms = [tokens, array.as_deref()]
                             .map(|t| t.map(|t| formula::relative_form(t, r, c)).unwrap_or_default());
-                        fnv(&forms.each_ref().map(|form| form.as_bytes()))
+                        fnv(&forms.each_ref().map(String::as_bytes))
                     };
                     let [from, to] = [&base, &other].map(|f| f.as_deref().map(formula::tokenize));
                     edits.push(FormulaEdit {

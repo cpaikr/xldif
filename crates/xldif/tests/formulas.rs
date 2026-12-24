@@ -1086,9 +1086,8 @@ fn formula_changes(base: &xldif::model::Workbook, other: &xldif::model::Workbook
             format!("{} {}", l.range().or(l.cell()).unwrap(), l.formula.as_deref().unwrap_or("-"))
         };
         let expected = c.expected.as_ref().map(|e| format!(", expected {e}")).unwrap_or_default();
-        let properties: String =
-            c.properties.iter().map(|p| format!(", {} {} => {}", p.name, p.base, p.other)).collect();
-        format!("{} => {}{expected}{properties}", side(&c.base), side(&c.other))
+        let properties = c.properties.iter().map(|p| format!(", {} {} => {}", p.name, p.base, p.other));
+        format!("{} => {}{expected}{}", side(&c.base), side(&c.other), properties.collect::<Vec<_>>().concat())
     };
     formulas(&c).iter().map(one).collect()
 }
