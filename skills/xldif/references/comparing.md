@@ -135,6 +135,9 @@ when Excel only wrote them another way:
   a table that grew by the rows typed below it has the same range. A row typed
   below a table that did not take it in is outside its totals and its column
   formulas; compare the row with the table's range in `inspect` if that matters.
+  A table that leaves out its last row where that was typed over is listed, for
+  its totals leave it out too. `A1:C5 (gone)` means that none of the cells it
+  had are left, and it covers others now.
 - The formulas that use a renamed table are not listed. Those that use a
   renamed column (`Sales[Amount]`) are, though Excel adjusted them.
 - A rule or a table's column that lost a reference because its row, column, or

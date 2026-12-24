@@ -15,6 +15,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
+use crate::cellref::Range;
 use crate::formula::{self, AxisMap, Point, Reference, SheetMap, Span, Target, Token};
 use crate::links::Naming;
 
@@ -90,6 +91,16 @@ fn elsewhere((lo, hi): Span, to: &AxisMap, back: &AxisMap) -> Vec<Span> {
     places.sort_unstable_by_key(|&(a, b)| (Some((a, b)) != excel, Reverse(b - a), a));
     places.dedup();
     places
+}
+
+/// Whether one of two spans, of the base and of the other side, leaves out a line
+/// at one end that the other one has in every form of it.
+fn leaves_out([base, other]: [Span; 2], to: &AxisMap, back: &AxisMap) -> bool {
+    let [forms, forms_back] = [elsewhere(base, to, back), elsewhere(other, back, to)];
+    let short = |forms: &[Span], (lo, hi): Span| {
+        !forms.is_empty() && (forms.iter().all(|form| form.0 < lo) || forms.iter().all(|form| hi < form.1))
+    };
+    !forms.contains(&other) && !forms_back.contains(&base) && (short(&forms, other) || short(&forms_back, base))
 }
 
 /// Where a row that has no counterpart was typed over: as far from the nearest
@@ -229,6 +240,22 @@ impl<'a> Carry<'a> {
         };
         self.this.elsewhere(&cell, None).filter_map(place).find(|&cell| there(cell))
     }
+
+    /// What an untouched range of this sheet would be in the other workbook,
+    /// when the one that is there leaves out a row or a column that it would
+    /// have at that end, or the other way round.
+    pub fn cut_short(&self, base: Range, other: Range) -> Option<Range> {
+        let Ways { to, back } = self.this;
+        let rows = [base, other].map(|r| (r.first_row, r.last_row));
+        let cols = [base, other].map(|r| (r.first_col, r.last_col));
+        if !leaves_out(rows, &to.rows, &back.rows) && !leaves_out(cols, &to.cols, &back.cols) {
+            return None;
+        }
+        let first = |span: Span, to: &AxisMap, back: &AxisMap| elsewhere(span, to, back).first().copied();
+        let (first_row, last_row) = first(rows[0], &to.rows, &back.rows)?;
+        let (first_col, last_col) = first(cols[0], &to.cols, &back.cols)?;
+        Some(Range { first_row, first_col, last_row, last_col })
+    }
 }
 
 #[cfg(test)]
@@ -237,13 +264,12 @@ mod tests {
 
     use dif_core::align::longest_increasing;
 
-    use super::{AxisMap, Span, elsewhere};
+    use super::{AxisMap, Span, elsewhere, leaves_out};
 
-    /// Where the lines `span` of `base` may be in `other`. A character is a
-    /// line: the same letter is the same line, a capital one moved, a dot is
-    /// blank, and any other letter was deleted or inserted. The likeliest
-    /// comes first.
-    fn places(base: &str, other: &str, span: Span) -> Vec<Span> {
+    /// The way from `base` to `other` and back. A character is a line: the same
+    /// letter is the same line, a capital one moved, a dot is blank, and any
+    /// other letter was deleted or inserted.
+    fn ways(base: &str, other: &str) -> [AxisMap; 2] {
         let at = |lines: &str, c: char| lines.chars().position(|x| x == c).map(|n| n as u32 + 1);
         let alone = |lines: &str, there: &str| -> Vec<u32> {
             (1..).zip(lines.chars()).filter(|&(_, c)| c != '.' && at(there, c).is_none()).map(|(n, _)| n).collect()
@@ -257,7 +283,34 @@ mod tests {
             let numbers = |lines: Vec<(char, (u32, u32))>| lines.into_iter().map(|l| l.1).collect();
             AxisMap::new(numbers(pairs), numbers(moves), alone(from, to), alone(to, from), 100)
         };
-        elsewhere(span, &axis(base, other), &axis(other, base))
+        [axis(base, other), axis(other, base)]
+    }
+
+    /// Where the lines `span` of `base` may be in `other` ([`ways`]). The
+    /// likeliest comes first.
+    fn places(base: &str, other: &str, span: Span) -> Vec<Span> {
+        let [to, back] = ways(base, other);
+        elsewhere(span, &to, &back)
+    }
+
+    #[test]
+    fn a_range_that_leaves_out_a_line_typed_over_is_cut_short() {
+        let cut = |base: &str, was: Span, other: &str, is: Span| {
+            let [to, back] = ways(base, other);
+            let there = leaves_out([was, is], &to, &back);
+            assert_eq!(leaves_out([is, was], &back, &to), there, "{base} {was:?} {other} {is:?}");
+            there
+        };
+        assert!(cut("habxt", (2, 4), "habyt", (2, 3)));
+        assert!(cut("hxabt", (2, 4), "hyabt", (3, 4)));
+        assert!(!cut("habxt", (2, 4), "habyt", (2, 4)));
+        // The line was deleted, or one was typed below the range.
+        assert!(!cut("habxt", (2, 4), "habt", (2, 3)));
+        assert!(!cut("hab.t", (2, 3), "habyt", (2, 4)));
+        // One of the two is where the other would be, though not the reverse.
+        assert!(!cut("a..", (2, 2), ".m", (1, 1)));
+        // Nothing is left of the range.
+        assert!(!cut("habOtu", (2, 3), "hxtuwO", (5, 5)));
     }
 
     #[test]

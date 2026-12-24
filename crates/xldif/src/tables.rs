@@ -241,11 +241,17 @@ pub(crate) fn changes(
             (Covers::Nothing, Covers::Nothing) => was.range == now.range,
             _ => on == on_now,
         };
-        let range = (!same_cells).then(|| {
-            // Where the cells it had are now.
-            let should = if let Covers::Cells(cells) = on { common.written(cells) } else { None };
-            Property::new("range", ranges_name(&should.unwrap_or_else(|| vec![was.range])), now.range.name())
-        });
+        // Where the cells it had are now, if they are there.
+        let had = || match on {
+            Covers::Cells(cells) => {
+                common.written(cells).map_or_else(|| was.range.name(), |ranges| ranges_name(&ranges))
+            }
+            _ => format!("{} (gone)", was.range.name()),
+        };
+        // A row at its end that was typed over is a listed one, which says
+        // nothing of whether the table still has it.
+        let should = carry.cut_short(was.range, now.range).map(|r| r.name()).or_else(|| (!same_cells).then(had));
+        let range = should.map(|should| Property::new("range", should, now.range.name()));
         let columns = changed_columns(was, now, carry, common);
         let said = columns.as_ref().map(|[columns, columns_now, _]| {
             let (columns, columns_now) = apart(columns, columns_now, MAX_SHOWN);

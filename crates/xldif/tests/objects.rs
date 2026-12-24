@@ -2159,6 +2159,72 @@ fn a_table_follows_the_rows_and_columns() {
     assert_eq!(table_changes(&base, &other), ["onlyBase A1:C5→-"]);
 }
 
+/// A row typed over at a table's end is still its row. When the table leaves it
+/// out, its totals do too, which the row doesn't say.
+#[test]
+fn a_table_that_leaves_out_a_line_it_had_is_listed() {
+    let book = |lines: &[&str], range: &str| {
+        tabled(lines, &[table_part("Sales", range, &["Item", "Qty", "Amount"], "", STRIPED)], "")
+    };
+    let with = |end: &[&str]| -> Vec<&'static str> {
+        let end = end.iter().map(|&line| *["till", "bank", "stock"].iter().find(|&&known| known == line).unwrap());
+        TABLE_LINES[..4].iter().copied().chain(end).chain(TABLE_LINES[5..].iter().copied()).collect()
+    };
+    let base = book(&TABLE_LINES, "A1:C5");
+    for (end, range, there, back) in [
+        (&["till"][..], "A1:C5", "", ""),
+        (&["till"], "A1:C4", "A1:C5 → A1:C4", "A1:C4 → A1:C5"),
+        // The row was deleted.
+        (&[], "A1:C4", "", ""),
+        // Either of two may be the one typed over it.
+        (&["till", "bank"], "A1:C6", "", ""),
+        (&["till", "bank"], "A1:C5", "", ""),
+        (&["till", "bank"], "A1:C4", "A1:C6 → A1:C4", "A1:C4 → A1:C5"),
+    ] {
+        let other = book(&with(end), range);
+        for (from, to, said) in [(&base, &other, there), (&other, &base, back)] {
+            let found = table_changes(from, to);
+            assert_eq!(found.len(), usize::from(!said.is_empty()), "{end:?} {range} {found:?}");
+            assert!(found.iter().all(|text| text.ends_with(&format!(" range: {said}"))), "{end:?} {range} {found:?}");
+        }
+    }
+    // The same for its last column, in whose place two others are now.
+    let columns = |last: &[(&str, u32)], range: &str| {
+        let text = |at: String, text: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{text}</t></is></c>"#);
+        let row = |r: u32| {
+            let named = |(col, (name, n)): (char, &(&str, u32))| match r {
+                1 => text(format!("{col}1"), name),
+                _ => format!(r#"<c r="{col}{r}"><v>{}</v></c>"#, r * n),
+            };
+            let figures: String = ('B'..).zip([("Qty", 17)].iter().chain(last)).map(named).collect();
+            format!(r#"<row r="{r}">{}{figures}</row>"#, text(format!("A{r}"), &format!("line {r}")))
+        };
+        let part = table_part("Sales", range, &["line 1", "Qty"], "", STRIPED);
+        let book = xldif_fixtures::raw::RawBook::new().sheet("Data", &(1..9).map(row).collect::<String>());
+        let book = book.sheet_rel("table", "../tables/table1.xml").part("xl/tables/table1.xml", part.as_bytes());
+        read_bytes(book.build()).unwrap()
+    };
+    let base = columns(&[("Amount", 1_000)], "A1:C8");
+    let two = [("Weight", 77), ("Price", 9)];
+    assert_eq!(table_changes(&base, &columns(&two, "A1:C8")), [""; 0]);
+    let other = columns(&two, "A1:B8");
+    assert_eq!(table_changes(&base, &other), ["changed A1:C8→A1:B8 range: A1:C8 → A1:B8"]);
+    assert_eq!(table_changes(&other, &base), ["changed A1:B8→A1:C8 range: A1:B8 → A1:C8"]);
+    // None of its rows is left, and one of its name covers the next ones.
+    let base = book(&["Item", "cash", "stock", "Name", "land", "plant"], "A1:C3");
+    let other = book(&["Name", "land", "plant"], "A1:C3");
+    assert_eq!(table_changes(&base, &other), ["changed A1:C3→A1:C3 range: A1:C3 (gone) → A1:C3"]);
+    assert_eq!(table_changes(&other, &base), ["changed A1:C3→A1:C3 range: A4:C6 → A1:C3"]);
+    // On blank rows that only its side has.
+    let base = book(&["one", "", "", "two", "three"], "A2:C3");
+    let other = book(&["one", "two", "", "", "three"], "A3:C4");
+    assert_eq!(table_changes(&base, &other), ["changed A2:C3→A3:C4 range: A2:C3 (gone) → A3:C4"]);
+    // On blank rows only.
+    let [small, large] = ["A5:C7", "A5:C8"].map(|range| book(&["note"], range));
+    assert_eq!(table_changes(&small, &large), ["changed A5:C7→A5:C8 range: A5:C7 → A5:C8"]);
+    assert_eq!(table_changes(&large, &small), ["changed A5:C8→A5:C7 range: A5:C8 → A5:C7"]);
+}
+
 /// A column's formula that was left as it was reads another table's cells, and
 /// one that lost a reference to a deleted row was not edited.
 #[test]
