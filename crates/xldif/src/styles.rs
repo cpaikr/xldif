@@ -882,6 +882,19 @@ mod tests {
         assert_eq!(parse(&custom, 1000).unwrap().format(1).style, "합계");
     }
 
+    /// Excel stores a built-in style under the name its own language gives it,
+    /// and a built-in number format by its id alone. One without a name here
+    /// would differ between two languages, or show as a number.
+    #[test]
+    fn every_built_in_style_and_number_format_has_a_name() {
+        let styles: Vec<String> = (0..=53).filter_map(|id| super::builtin_style_name(id, None)).collect();
+        let different: std::collections::BTreeSet<_> = styles.iter().collect();
+        assert_eq!((styles.len(), different.len()), (54, 54), "{styles:?}");
+        // The others have another code in each locale.
+        let unnamed = (0..=49).filter(|&id| super::builtin_number_format(id).starts_with("builtin:"));
+        assert_eq!(unnamed.collect::<Vec<_>>(), (5..=8).chain(23..=44).collect::<Vec<_>>());
+    }
+
     /// Going through a table for each format that names an entry of it takes
     /// minutes here.
     #[test]

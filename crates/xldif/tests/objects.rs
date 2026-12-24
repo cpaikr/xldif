@@ -317,6 +317,11 @@ fn row_and_column_styles_and_sizes_are_compared_and_counted() {
     assert!(rows.iter().any(|x| x.properties.iter().any(|p| p.name == "style.fill.fg")), "{rows:?}");
     assert!(rows.iter().any(|x| x.properties.iter().any(|p| p.name == "height")), "{rows:?}");
     assert_eq!((c.summary.rows_changed, c.summary.columns_changed), (rows.len(), cols.len()));
+    let places = |changes: &[&Change]| -> Vec<(Option<u32>, Option<String>)> {
+        changes.iter().filter_map(|c| c.other.as_ref()).map(|at| (at.row(), at.column())).collect()
+    };
+    assert_eq!(places(&rows), [(Some(6), None), (Some(9), None)]);
+    assert_eq!(places(&cols), [(None, Some("D".to_owned()))]);
 }
 
 #[test]
@@ -1156,8 +1161,11 @@ fn what_was_done_to_the_rule_of_a_column_typed_into_is_listed() {
 #[test]
 fn a_note_is_listed_on_an_inserted_or_a_deleted_row() {
     let more = sheet(&inserted(), "", &[("A6", "why this is here"), ("A7", "checked")]);
-    let found = both_ways(&sheet(&LINES, "", &[("A6", "checked")]), &more);
-    assert_eq!(found, [["comment OnlyOther A6"], ["comment OnlyBase A6"]]);
+    let base = sheet(&LINES, "", &[("A6", "checked")]);
+    assert_eq!(both_ways(&base, &more), [["comment OnlyOther A6"], ["comment OnlyBase A6"]]);
+    let c = compare("a", &base, "b", &more, CompareOptions::default());
+    let said = of_kind(&c, Kind::Comment)[0].other.as_ref().and_then(|there| there.text.as_deref());
+    assert_eq!(said, Some("why this is here"));
     // One that is typed over keeps its note, and of two next to each other
     // each keeps its own.
     let lines = |a, b| ["heading", "cash", a, b, "land", "plant"];
@@ -2017,6 +2025,24 @@ fn a_cell_has_one_format_change_and_like_ones_fold() {
     let ids: Vec<&str> = diff.sheets[0].changes.iter().map(|c| c.id.as_str()).collect();
     assert_eq!(ids, ["s0:format:A1:A2:A1:A2", "s0:format:A3:A3", "s0:format:A4:A4"]);
     assert!(diff.sheets[0].changes.iter().all(|c| c.kind == Kind::Format && c.properties.len() == 1));
+
+    // A block of cells made bold, beside one that was made italic.
+    let book = |later: bool| {
+        let mut wb = Workbook::new();
+        let ws = wb.add_worksheet();
+        for (row, col) in (0..4u32).flat_map(|row| (0..4u16).map(move |col| (row, col))) {
+            let format = match (row, col) {
+                (1..=2, 1..=2) if later => Format::new().set_bold(),
+                (1..=2, 3) if later => Format::new().set_italic(),
+                _ => Format::new(),
+            };
+            ws.write_number_with_format(row, col, f64::from(row * 10 + u32::from(col) + 7), &format).unwrap();
+        }
+        read_bytes(wb.save_to_buffer().unwrap()).unwrap()
+    };
+    let diff = compare("a", &book(false), "b", &book(true), CompareOptions::default());
+    let ids: Vec<&str> = diff.sheets[0].changes.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(ids, ["s0:format:B2:C3:B2:C3", "s0:format:D2:D3:D2:D3"]);
 }
 
 /// One text in a cell with black letters and in one with red ones: a red word
