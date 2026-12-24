@@ -78,13 +78,17 @@ fn a_rewrite_after_an_insertion_shows_the_expected_formula() {
 }
 
 #[test]
-fn a_formula_replaced_by_a_value_is_reported() {
+fn a_formula_put_in_place_of_a_value_or_replaced_by_one_is_reported() {
     let other: Grid = &[BS[0], BS[1], BS[2], &["Total", "300"], BS[4]];
     let c = run(&[("BS", BS)], &[("BS", other)]);
     let f = formulas(&c);
     assert_eq!((f.len(), f[0].status), (1, Status::OnlyBase));
     // The value is unchanged, so only the formula is listed.
     assert_eq!(c.summary.value, 0);
+    let back = run(&[("BS", other)], &[("BS", BS)]);
+    let f = formulas(&back);
+    assert_eq!((f.len(), f[0].status, back.summary.value), (1, Status::OnlyOther, 0));
+    assert_eq!(f[0].other.as_ref().unwrap().formula.as_deref(), Some("SUM(B2:B3)"));
 }
 
 #[test]
@@ -221,6 +225,44 @@ fn a_total_left_unchanged_over_an_inserted_row_is_a_change() {
     let f = formulas(&c);
     assert_eq!(f.len(), 1, "{f:?}");
     assert_eq!(f[0].expected.as_deref(), Some("SUM(B2:B4)"));
+}
+
+/// Excel doesn't extend a total for a row put right above or below its lines,
+/// and takes a line that moved away out of it. Nobody touched the formula then.
+#[test]
+fn a_total_without_a_line_put_beside_it_or_moved_out_of_it_is_not_a_change() {
+    let sections = |current: &[[&'static str; 2]], long: &[[&'static str; 2]], totals: [&str; 2]| {
+        let line = |line: &[&str; 2]| line.map(str::to_owned).to_vec();
+        let mut lines = vec![vec!["Current".to_owned()]];
+        lines.extend(current.iter().map(line));
+        lines.push(line(&["Total current", totals[0]]));
+        lines.push(vec!["Long term".to_owned()]);
+        lines.extend(long.iter().map(line));
+        lines.push(line(&["Total long term", totals[1]]));
+        lines
+    };
+    let [cash, stock, loan, bank] = [["Cash", "10"], ["Stock", "20"], ["Loan", "30"], ["Bank", "40"]];
+    let [bonds, lease, land] = [["Bonds", "50"], ["Lease", "60"], ["Land", "70"]];
+    let new = ["New", "7"];
+    let (current, long) = ([cash, stock, loan, bank], [bonds, lease, land]);
+    let base = sections(&current, &long, ["=SUM(B2:B5)|100", "=SUM(B8:B10)|180"]);
+    let found = |other: &[Vec<String>]| {
+        let (b, o) = (as_grid(&base), as_grid(other));
+        let (b, o): (Vec<&[&str]>, Vec<&[&str]>) =
+            (b.iter().map(Vec::as_slice).collect(), o.iter().map(Vec::as_slice).collect());
+        let c = run(&[("S", &b)], &[("S", &o)]);
+        assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+        let computed = c.sheets[0].changes.iter().filter(|c| c.computed).map(|c| c.delta.unwrap()).collect::<Vec<_>>();
+        (c.summary.rows_only_other, c.summary.rows_moved, computed)
+    };
+    // Above the first line of a total, and below its last.
+    let above = sections(&[new, cash, stock, loan, bank], &long, ["=SUM(B3:B6)|100", "=SUM(B9:B11)|180"]);
+    assert_eq!(found(&above), (1, 0, vec![]));
+    let below = sections(&[cash, stock, loan, bank, new], &long, ["=SUM(B2:B5)|100", "=SUM(B9:B11)|180"]);
+    assert_eq!(found(&below), (1, 0, vec![]));
+    // From one section to the other: both totals changed.
+    let moved = sections(&[cash, stock, bank], &[bonds, loan, lease, land], ["=SUM(B2:B4)|70", "=SUM(B7:B10)|210"]);
+    assert_eq!(found(&moved), (0, 1, vec![-30.0, 30.0]));
 }
 
 #[test]

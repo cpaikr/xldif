@@ -19,6 +19,7 @@ struct Variant {
     widen_validation_list: bool,
     retarget_link: bool,
     hide_row: bool,
+    hide_column: bool,
     widen_column: bool,
     hide_sheet: bool,
     move_name: bool,
@@ -55,6 +56,9 @@ fn book(v: Variant) -> Vec<u8> {
         .unwrap();
     if v.hide_row {
         ws.set_row_hidden(3 + o).unwrap();
+    }
+    if v.hide_column {
+        ws.set_column_hidden(1).unwrap();
     }
     ws.set_column_width(0, if v.widen_column { 30 } else { 20 }).unwrap();
     let rule = if v.change_conditional {
@@ -122,12 +126,14 @@ fn a_listing_without_formatting_drops_it_from_the_counts_and_sheets() {
     assert_eq!((plain.summary.format, plain.summary.columns_changed, plain.summary.sheets_changed), (0, 0, 0));
     assert!(c.list(&Filter::default()).formats_compared);
 
-    // Hiding a row hides content, so it stays a change; so does the rest.
-    let hidden = run(Variant::default(), Variant { hide_row: true, edit_note: true, ..formatting });
+    // Hiding a row or a column hides content, so it stays a change; so does
+    // the rest.
+    let hidden = run(Variant::default(), Variant { hide_row: true, hide_column: true, edit_note: true, ..formatting });
     let plain = hidden.list(&Filter { without_formatting: true, ..Filter::default() });
     let kinds: Vec<Kind> = plain.sheets[0].changes.iter().map(|x| x.kind).collect();
-    assert_eq!(kinds, [Kind::Row, Kind::Comment], "{:?}", plain.sheets[0].changes);
-    assert_eq!((plain.summary.rows_changed, plain.summary.objects), (1, 1));
+    assert_eq!(kinds, [Kind::Column, Kind::Row, Kind::Comment], "{:?}", plain.sheets[0].changes);
+    let s = &plain.summary;
+    assert_eq!((s.rows_changed, s.columns_changed, s.objects), (1, 1, 1));
 }
 
 #[test]
@@ -2370,6 +2376,63 @@ fn tables_that_all_share_their_cells_are_not_looked_at_by_twos() {
     };
     assert_eq!(changes(20), (20, 20));
     assert_eq!(changes(260), (520, 0));
+}
+
+#[test]
+fn a_formula_that_names_a_renamed_column_is_listed() {
+    // What a column was called before is not looked for, so xldif cannot tell
+    // that Excel adjusted the formula.
+    let book = |amount: &str| {
+        let table = table_part("Sales", "A1:C5", &["Item", "Qty", amount], "", STRIPED);
+        tabled(&TABLE_LINES, &[table], &format!("SUM(Sales[{amount}])"))
+    };
+    let c = compare("a", &book("Amount"), "b", &book("Total"), CompareOptions::default());
+    assert_eq!((c.summary.formula, c.summary.formulas_adjusted), (1, 0));
+    assert_eq!(table_changes(&book("Amount"), &book("Total")).len(), 1);
+}
+
+#[test]
+fn rows_of_formulas_into_a_renamed_table_pair() {
+    // Rows without labels, each a formula into the table, and a row inserted.
+    // If the table's new name made each formula another one, the figure alone
+    // would be too little to pair a row.
+    let book = |name: &str, inserted: bool| {
+        let row = |(r, k): (u32, u32)| {
+            let formula = format!("SUM({name}[Amount])*{k}+{k}");
+            format!(r#"<row r="{r}"><c r="A{r}"><f>{formula}</f><v>{}</v></c></row>"#, k * 10)
+        };
+        let mut lines: Vec<u32> = (1..=12).collect();
+        if inserted {
+            lines.insert(4, 99);
+        }
+        let rows: String = (1..).zip(lines).map(row).collect();
+        let table = table_part(name, "A1:C5", &["Item", "Qty", "Amount"], "", STRIPED);
+        let book = xldif_fixtures::raw::RawBook::new().sheet("Data", &labelled(&TABLE_LINES));
+        let book = book.sheet_rel("table", "../tables/table1.xml").part("xl/tables/table1.xml", table.as_bytes());
+        read_bytes(book.sheet("Pull", &rows).build()).unwrap()
+    };
+    let c = compare("a", &book("Sales", false), "b", &book("Costs", true), CompareOptions::default());
+    assert_eq!((c.summary.rows_only_base, c.summary.rows_only_other), (0, 1), "{:?}", c.summary);
+    assert_eq!((c.summary.formula, c.summary.formulas_adjusted, c.summary.value), (0, 12, 0));
+}
+
+#[test]
+fn a_table_that_moved_to_another_sheet_is_one_removed_and_one_added() {
+    let book = |on: usize| {
+        let table = table_part("Sales", "A1:C5", &["Item", "Qty", "Amount"], "", STRIPED);
+        let sheets = ["First", "Second"].into_iter().enumerate();
+        let book = sheets.fold(xldif_fixtures::raw::RawBook::new(), |book, (n, name)| {
+            let book = book.sheet(name, &labelled(&TABLE_LINES));
+            if n == on { book.sheet_rel("table", "../tables/table1.xml") } else { book }
+        });
+        let sum = r#"<row r="1"><c r="A1"><f>SUM(Sales[Amount])</f><v>1</v></c></row>"#;
+        read_bytes(book.part("xl/tables/table1.xml", table.as_bytes()).sheet("Sums", sum).build()).unwrap()
+    };
+    let c = compare("a", &book(0), "b", &book(1), CompareOptions::default());
+    let found: Vec<_> = of_kind(&c, Kind::Table).iter().map(|c| (c.id.as_str(), c.status)).collect();
+    assert_eq!(found, [("s0:table:A1:C5:-", Status::OnlyBase), ("s1:table:-:A1:C5", Status::OnlyOther)]);
+    // The formula names a table that is still there.
+    assert_eq!((c.summary.formula, c.summary.objects), (0, 2));
 }
 
 #[test]
