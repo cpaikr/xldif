@@ -131,7 +131,7 @@ pub struct Fill {
     pub pattern: String,
     pub fg: Color,
     /// The color behind the pattern; none for a cell's solid fill, which
-    /// shows only `fg`.
+    /// shows only `fg`. A cell's fill without a pattern has neither.
     pub bg: Color,
     /// A gradient's angle, or the place it starts from, and its colors by
     /// where they are; empty for another fill.
@@ -735,11 +735,16 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
                 "fill" if section == "fills" => {
                     budget.take()?;
                     let mut fill = read_fill(&mut p, Fill::default())?;
-                    // Excel writes a background that such a fill hides, and
-                    // other programs none. A rule's style has its color there
-                    // instead (`read_dxf`).
-                    if fill.pattern == "solid" {
-                        fill.bg = Color::None;
+                    // Excel writes a background that a solid fill hides, and
+                    // other programs none. Without a pattern no color shows.
+                    // A rule's style has its color in the background, and sets
+                    // the pattern and each color apart (`read_dxf`): what one
+                    // rule leaves unsaid another on the cell can say
+                    // ([MS-XLS] 2.5.95, `flsNinch` and `icvBNinch`).
+                    match fill.pattern.as_str() {
+                        "" => fill = Fill::default(),
+                        "solid" => fill.bg = Color::None,
+                        _ => {}
                     }
                     styles.fills.push(fill);
                 }
@@ -800,7 +805,7 @@ pub fn parse_styles(xml: &str, part: &str, budget: &mut Budget) -> Result<Styles
 
 #[cfg(test)]
 mod tests {
-    use super::{Color, Styles};
+    use super::{Color, Fill, Styles};
     use crate::Error;
     use crate::limits::{Budget, Limits};
 
@@ -1002,6 +1007,12 @@ mod tests {
         // Another pattern shows both, and a rule's solid fill the other one.
         assert_ne!(pattern("gray125", excel).0, pattern("gray125", other).0);
         assert_eq!(pattern("solid", other).1, "fill.pattern solid, fill.fg rgb:FFFFFF00, fill.bg rgb:FF00FF00");
+        // No pattern shows none. In a rule's style it is said, and so are the
+        // colors.
+        let none = pattern("none", other);
+        assert_eq!(none.0, Fill::default());
+        assert_eq!(fills(&format!("<patternFill>{other}</patternFill>")).0, Fill::default());
+        assert_eq!(none.1, "fill.pattern none, fill.fg rgb:FFFFFF00, fill.bg rgb:FF00FF00");
     }
 
     #[test]
