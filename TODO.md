@@ -7,9 +7,22 @@ milestones; this file holds what is left. Remove an item when it lands.
 
 - **A renamed table column.** Excel rewrites every formula that names the
   column (`Sales[Amount]`), and each is listed as a formula change.
-- **Row labels from date cells.** A row's label is its leftmost text. A row
-  keyed by a date (a transaction list) has no label. Date-formatted column
-  headers already read as ISO dates.
+- **Row labels from date cells.** A row's label is its leftmost text, so a row
+  that holds a date and figures has none. Where every figure of such a table
+  changed (a schedule by month, a list of rates), all its rows read as deleted
+  and inserted. Tried on 2026-12-24 and left out, because the real workbooks at
+  hand don't show that it helps: almost none of their rows holds a date and no
+  text. What the trial showed:
+  - A date as the label wherever it stands left of the text pairs worse. Of 150
+    pairs of real workbooks it changed 3, which together had 12 more rows on each
+    side without a counterpart.
+  - A date only for a row without text changed none of 179 pairs. In 880 invented
+    ledgers it left 84 rows without their counterpart instead of 6,856, nearly all
+    of them where every figure had changed, but paired 320 rows wrongly instead
+    of 94: two rows of one day are alike by their label alone.
+  - A date that also occurs once among those rows left 1,036 without their
+    counterpart and paired 91 wrongly. This is the one to take up when a real
+    workbook asks for it.
 
 ## Audit, 2026-12-24
 
