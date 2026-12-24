@@ -156,6 +156,9 @@ pub struct Sheet {
     pub conditional_formats: Vec<RangeRule>,
     pub hyperlinks: Vec<RangeRule>,
     pub tables: Vec<Table>,
+    /// The cells of each pivot table, which hold what Excel calculated. Nothing
+    /// else of a pivot table is read.
+    pub pivots: Vec<crate::cellref::Range>,
     /// The pieces of each text cell that has some with a font of their own,
     /// by row and column.
     pub text_runs: HashMap<(u32, u32), Arc<[TextRun]>>,

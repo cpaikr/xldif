@@ -17,7 +17,7 @@ use std::sync::Arc;
 use dif_core::package::{Format, Package, Relationships};
 use dif_core::xml::{Element, Event, Parser};
 
-use crate::cellref::{MAX_COL, MAX_ROW, cell_name, parse_cell};
+use crate::cellref::{MAX_COL, MAX_ROW, Range, cell_name, parse_cell};
 use crate::limits::{Budget, Limits, MAX_NAME, short};
 use crate::model::{
     BookFormat, CalcMode, Calculation, Cell, Comment, DefinedName, Formula, FormulaKind, LineProps, RangeRule, Row,
@@ -285,6 +285,7 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
             conditional_formats: Vec::new(),
             hyperlinks: Vec::new(),
             tables: Vec::new(),
+            pivots: Vec::new(),
             text_runs: HashMap::new(),
         };
         let text = match rel {
@@ -314,6 +315,11 @@ fn read_package<R: Read + Seek>(pkg: &mut Package<R>, limits: &Limits) -> Result
                         sheet.tables.push(table);
                     } else {
                         notes.kind(DUPLICATE_ENTRY, "tables");
+                    }
+                }
+                for part in parts(&sheet_rels, "pivotTable") {
+                    if let Some(text) = part_text(pkg, part, "pivot tables", &mut notes)? {
+                        sheet.pivots.extend(pivot_cells(&text, part)?);
                     }
                 }
             }
@@ -369,6 +375,22 @@ fn part_text<R: Read + Seek>(
         notes.kind(PART_MISSING, what);
     }
     Ok(text)
+}
+
+/// The cells a pivot table fills: its `<location>`, which stands before
+/// everything else. Seen in two that Excel saved. The filters above a pivot
+/// table, which someone picks, are not in it ([MS-XLS] 2.2.5.4.10.1).
+fn pivot_cells(text: &str, part: &str) -> Result<Option<Range>, Error> {
+    let mut p = Parser::new(text, part);
+    p.root(&["pivotTableDefinition"])?;
+    loop {
+        match p.next()? {
+            Event::Start(e) if e.name == "location" => return Ok(e.attr("ref").and_then(Range::parse)),
+            Event::Start(_) => p.skip_element()?,
+            Event::Eof => return Ok(None),
+            _ => {}
+        }
+    }
 }
 
 /// The part of `kind` among `rels`, read by `parse`, or what a workbook
@@ -771,7 +793,7 @@ fn parse_sheet(
                 }
                 "mergeCell" => {
                     budget.take()?;
-                    if let Some(range) = e.attr("ref").and_then(crate::cellref::Range::parse) {
+                    if let Some(range) = e.attr("ref").and_then(Range::parse) {
                         sheet.merges.push(range);
                     }
                 }
@@ -784,7 +806,7 @@ fn parse_sheet(
                     let address = rel.flatten().map(|rel| {
                         &*addresses.entry(rel.id.as_str()).or_insert_with(|| crate::sheet_objects::address(&rel.target))
                     });
-                    if let Some(range) = e.attr("ref").and_then(crate::cellref::Range::parse) {
+                    if let Some(range) = e.attr("ref").and_then(Range::parse) {
                         let rule = crate::sheet_objects::hyperlink(&e, address, budget)?;
                         let ranges = [range].into();
                         let (formulas, priority, joins) = (Vec::new(), None, false);

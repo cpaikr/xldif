@@ -4,7 +4,8 @@
 
 In the summary, `value` counts every value change; `valueInput` is the
 part between constants (what a person typed) and `valueComputed` the part on
-cells a formula fills, mostly recalculation after an edit elsewhere. Those
+cells a formula or a pivot table fills, mostly recalculation after an edit
+elsewhere. Those
 are counted but listed only with `--computed` (`computedListed` says which;
 `omitted` counts them as `valueComputed`), so the listing shows the edits
 themselves. Add `--computed` when the question is about a figure a formula
@@ -228,6 +229,11 @@ when Excel only wrote them another way:
   connections, workbook protection, links to something other than a
   workbook, macros, and more). "No changes" does not cover it; say what was
   left out.
+- Of a pivot table xldif compares the cells it fills, and nothing else: not its
+  source, fields, or calculated items. Its figures and labels count as
+  `valueComputed`, since a refresh writes them. The filter above it is a cell
+  someone chose, and counts as typed. Where a refresh made it longer or
+  shorter, the cells it filled before or fills now count as computed too.
 - Some things are left out without a warning, since every workbook has them:
   tab colours, frozen panes, other view settings (hidden zeros, shown
   formulas, zoom), outline groups, page setup, print settings, and ignored

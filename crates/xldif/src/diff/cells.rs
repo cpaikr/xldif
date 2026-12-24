@@ -9,7 +9,7 @@ use super::axis::Aligned;
 use super::grid::{Grid, numeric_text, value_bytes};
 use super::{Change, CompareOptions, Kind, Location, Place, Property, Status};
 use crate::carry::Carry;
-use crate::cellref::{Range, cell_name, col_name};
+use crate::cellref::{MAX_COL, Range, cell_name, col_name};
 use crate::formula::{self, Token};
 use crate::limits::{MAX_SHOWN, cut};
 use crate::model::{Formula, FormulaKind, Value, Workbook};
@@ -195,15 +195,9 @@ pub(super) fn sheet_changes(
     let to_base: HashMap<u32, u32> = col_al.pairs.iter().chain(&col_al.moves).map(|&(b, o)| (o, b)).collect();
     let mut edits: Vec<FormulaEdit> = Vec::new();
     let mut adjusted = 0;
-    // Value changes a formula produced rather than a person typed: a cell
-    // with a formula on either side, or one inside an array formula's or
-    // data table's range, whose cells other than the anchor carry no
-    // formula of their own.
-    let mut computed = 0;
-    let (spilled_b, spilled_o) = (computed_ranges(gb), computed_ranges(go));
-    let is_computed = |cell: Option<&crate::model::Cell>, spilled: &[Range], r: u32, c: u32| {
-        cell.is_some_and(|c| c.formula.is_some()) || spilled.iter().any(|x| x.contains(r, c))
-    };
+    let mut values = Vec::new();
+    // The cells of each value change, on each side.
+    let mut places = [Vec::new(), Vec::new()];
     // Moved rows get indexes far past the ordered pairs, so folding never
     // treats the last paired row and the first moved row as neighbours.
     let ordered = row_al.pairs.iter().enumerate();
@@ -279,8 +273,6 @@ pub(super) fn sheet_changes(
             if same {
                 continue;
             }
-            let is_result = is_computed(cell_b, &spilled_b, rb, cb) || is_computed(cell_o, &spilled_o, ro, co);
-            computed += usize::from(is_result);
             let status = match (value_bytes(vb, 0.0), value_bytes(vo, 0.0)) {
                 (None, _) => Status::OnlyOther,
                 (_, None) => Status::OnlyBase,
@@ -292,35 +284,86 @@ pub(super) fn sheet_changes(
                 (Value::Text(x), Value::Text(y)) => numeric_text(x).zip(numeric_text(y)).map(|(x, y)| y - x),
                 _ => None,
             };
-            changes.push(Change {
+            places[0].push((rb, cb));
+            places[1].push((ro, co));
+            values.push(Change {
                 id: format!("{id}:value:{}:{}", cell_name(rb, cb), cell_name(ro, co)),
                 kind: Kind::Value,
                 status,
                 base: Some(cell_location((rb, cb), vb, cell_b.map_or(0, |c| c.style), &formats.0)),
                 other: Some(cell_location((ro, co), vo, cell_o.map_or(0, |c| c.style), &formats.1)),
                 delta,
-                computed: is_result,
+                computed: fb.is_some() || fo.is_some(),
                 expected: None,
                 properties: Vec::new(),
             });
         }
     }
+    // Besides a cell with a formula on either side, Excel fills those of an
+    // array formula, a data table, or a pivot table.
+    for (grid, places) in [gb, go].into_iter().zip(&places) {
+        let filled = covered(&computed_ranges(grid), places);
+        values.iter_mut().zip(filled).for_each(|(change, filled)| change.computed |= filled);
+    }
+    let computed = values.iter().filter(|change| change.computed).count();
+    changes.extend(values);
     changes.extend(fold_formula_edits(id, edits));
     changes.sort_by_key(order_key);
     (changes, adjusted, computed)
 }
 
-/// The ranges of a sheet's array formulas and data tables: cells whose
-/// values those formulas produce. A single-cell range is left out: its one
-/// cell carries the formula itself.
+/// The ranges of a sheet's array formulas, data tables, and pivot tables, whose
+/// cells hold what Excel calculated and not a formula of their own. A
+/// single-cell array is left out: its one cell carries the formula itself.
 fn computed_ranges(g: &Grid) -> Vec<Range> {
-    g.sheet
+    let arrays = g
+        .sheet
         .cells()
         .filter_map(|(_, c)| c.formula.as_ref())
         .filter(|f| matches!(f.kind, FormulaKind::Array | FormulaKind::DataTable))
         .filter_map(|f| f.range.as_deref().and_then(Range::parse))
-        .filter(|r| (r.first_row, r.first_col) != (r.last_row, r.last_col))
-        .collect()
+        .filter(|r| (r.first_row, r.first_col) != (r.last_row, r.last_col));
+    arrays.chain(g.sheet.pivots.iter().copied()).collect()
+}
+
+/// Which of the cells, each a row and a column, are in one of the ranges. Goes
+/// down the sheet once, so that many cells and many ranges cost no more than
+/// sorting them.
+fn covered(ranges: &[Range], cells: &[(u32, u32)]) -> Vec<bool> {
+    let mut out = vec![false; cells.len()];
+    if ranges.is_empty() {
+        return out;
+    }
+    // On each row the ranges that end above it go before those that start.
+    let ends = ranges.iter().map(|r| (r.last_row + 1, -1, r));
+    let mut edges: Vec<(u32, i32, &Range)> = ranges.iter().map(|r| (r.first_row, 1, r)).chain(ends).collect();
+    edges.sort_unstable_by_key(|&(row, step, _)| (row, step));
+    let mut edges = edges.into_iter().peekable();
+    let mut order: Vec<usize> = (0..cells.len()).collect();
+    order.sort_unstable_by_key(|&i| cells[i]);
+    // How many more ranges start than end at each column, on the row looked at,
+    // as a Fenwick tree: its sum up to a column is how many ranges cover it.
+    let mut open = vec![0i32; MAX_COL as usize + 2];
+    for i in order {
+        let (row, col) = cells[i];
+        while let Some((_, step, r)) = edges.next_if(|edge| edge.0 <= row) {
+            for (col, step) in [(r.first_col, step), (r.last_col + 1, -step)] {
+                let mut at = col as usize;
+                while at < open.len() {
+                    open[at] += step;
+                    at += at & at.wrapping_neg();
+                }
+            }
+        }
+        let mut at = col as usize;
+        let mut covering = 0;
+        while at > 0 {
+            covering += open[at];
+            at &= at - 1;
+        }
+        out[i] = covering > 0;
+    }
+    out
 }
 
 /// One formula change filled over a block of cells: the edit in its first
@@ -457,5 +500,39 @@ pub(super) fn order_key(c: &Change) -> (u8, u32, u32, u8) {
     )
 }
 
-// ---------------------------------------------------------------------------
-// listing
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cells_in_a_range_are_those_that_looking_at_each_range_finds() {
+        let mut seed = 7u32;
+        let mut below = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            1 + (seed >> 16) % n
+        };
+        for count in [0, 1, 2, 5, 12] {
+            for _ in 0..200 {
+                let range = |(row, col, rows, cols)| Range {
+                    first_row: row,
+                    first_col: col,
+                    last_row: row + rows - 1,
+                    last_col: col + cols - 1,
+                };
+                let ranges: Vec<Range> =
+                    (0..count).map(|_| range((below(12), below(12), below(4), below(4)))).collect();
+                let cells: Vec<(u32, u32)> = (0..20).map(|_| (below(16), below(16))).collect();
+                let each = |&(row, col): &(u32, u32)| ranges.iter().any(|r| r.contains(row, col));
+                assert_eq!(
+                    covered(&ranges, &cells),
+                    cells.iter().map(each).collect::<Vec<_>>(),
+                    "{ranges:?} {cells:?}"
+                );
+            }
+        }
+        // The last cell of a sheet, and a range that covers all of it.
+        let corner = (crate::cellref::MAX_ROW, MAX_COL);
+        let all = Range { first_row: 1, first_col: 1, last_row: corner.0, last_col: corner.1 };
+        assert_eq!(covered(&[all, Range::cell(1, 1)], &[corner, (1, 1), (1, 2)]), [true; 3]);
+    }
+}

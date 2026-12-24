@@ -384,9 +384,10 @@ pub struct Change {
     /// `other - base`, for two numbers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delta: Option<f64>,
-    /// For a value change: a formula fills the cell on either side (its
-    /// own formula, or an array formula's or data table's range), so the
-    /// value is mostly recalculation after an edit elsewhere. Counted in
+    /// For a value change: a formula or a pivot table fills the cell on
+    /// either side (its own formula, or the range of an array formula, a
+    /// data table, or a pivot table), so the value is mostly recalculation
+    /// after an edit elsewhere. Counted in
     /// `Summary::value_computed`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub computed: bool,
@@ -507,9 +508,9 @@ pub struct Summary {
     /// Value changes between two constants: what a person typed, changed,
     /// or cleared. Part of `value`.
     pub value_input: usize,
-    /// Value changes on a cell a formula fills on either side (its own
-    /// formula, or an array formula's or data table's range): mostly
-    /// recalculation after an edit elsewhere. Part of `value`.
+    /// Value changes on a cell that a formula or a pivot table fills on
+    /// either side ([`Change::computed`]): mostly recalculation after an edit
+    /// elsewhere. Part of `value`.
     pub value_computed: usize,
     /// Formula changes, counting a folded block once.
     pub formula: usize,

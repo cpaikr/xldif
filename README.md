@@ -37,16 +37,16 @@ next.
   the one Excel would have kept (`expected`). So does a formula that lost
   what it read with a deleted row, column, or sheet (`#REF!`). A reference to another
   workbook (`[1]Prices!A1`) is compared by the file its number names.
-  Formatting (cell formats, row heights, column widths, and row and column
-  styles) is compared only with `--formats` or `--kind format`; hidden rows
-  and columns are always compared. Value changes on cells a formula fills
-  are counted (`valueComputed`) but listed only with `--computed`, so the
-  listing opens on the edits themselves. `--format html -o FILE`
+  Formatting (cell formats, row heights, column widths, and the styles of
+  rows, columns, and tables) is compared only with `--formats` or
+  `--kind format`; hidden rows and columns are always compared. Value changes
+  on cells a formula or a pivot table fills are counted (`valueComputed`) but
+  listed only with `--computed`, so the listing opens on the edits themselves. `--format html -o FILE`
   writes the side-by-side report instead (it never replaces a compared
   workbook, and replaces another file only with `--force`). The report
   looks and works like pptdif's, with Korean labels. It has one filter per
   kind of cell change: 입력값 (`V`) and 수식 (`X`) on at first, 계산값
-  (`C`, value changes on cells a formula fills) off, so it opens on the
+  (`C`, value changes on cells a formula or a pivot table fills) off, so it opens on the
   edits themselves, and 서식 (`F`) on only with `--formats`. A comparison
   with none of the kinds it starts on opens on the kinds it has, and a
   filter for a kind it lacks is greyed out. A change between two plain

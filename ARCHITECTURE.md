@@ -251,6 +251,10 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
   Excel calculates circular references without reporting them, and when it
   stores values rounded to what they show. All but the last are said only of a
   workbook with formulas: typed numbers are rounded too.
+- **Who wrote a figure.** A value change counts as computed when the cell on
+  either side holds a formula or is one that Excel fills: in the range of an
+  array formula or a data table, or in a pivot table's `location`, the only
+  thing read of a pivot table. The rest was typed.
 - **Say what is not read.** Content the model has no place for (charts and
   other drawings, pictures in cells and linked data types, chart sheets,
   pivot tables, slicers, timelines, sparklines, scenarios, embedded
@@ -308,8 +312,8 @@ Contract version 1 (`metadata.contract`), the same shape as `dsd`:
   whatever `--formats` says, so it can name a sheet whose only changes are
   formatting where `--summary` without `--formats` would not.
   A sheet's `counts` and `objectCounts` count every change by kind,
-  whatever a listing leaves out, with value changes on cells a formula
-  fills apart as `valueComputed`. `omitted` uses the same keys, whichever
+  whatever a listing leaves out, with value changes on cells a formula or a
+  pivot table fills apart as `valueComputed`. `omitted` uses the same keys, whichever
   filter or the limit left a change out, so for every sheet and key the
   changes listed (a computed value carries `computed: true`) plus those
   omitted are the count. `--limit` (default 100) is shared across

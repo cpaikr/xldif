@@ -584,7 +584,10 @@ fn compare_text(l: &Listing, warnings: &[Warning]) -> String {
     // --sheet, --kind, and --limit left out.
     let computed = l.computed_unlisted;
     if computed > 0 {
-        let _ = writeln!(out, "{computed} value change(s) on cells a formula fills not listed (add --computed)");
+        let _ = writeln!(
+            out,
+            "{computed} value change(s) on cells a formula or a pivot table fills not listed (add --computed)"
+        );
     }
     for sheet in &l.sheets {
         let heading =

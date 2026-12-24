@@ -20,10 +20,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: wrong or missing results
 
-50. **A refreshed pivot table's figures count as typed** (`valueInput`, 입력값
-    in the report), since its cells are plain values. Decided: a value change
-    inside a pivot table's `location` is computed, as one inside an array
-    formula's range is.
 56. **A remark put on another line reads as a moved line** when more than half
     of either line changed too, or no figure on it occurs once among the lines
     that changed. The lines around it could tell.
@@ -73,7 +69,6 @@ Checked and fine too: 2,000 renamed sheets, 16,000 attributes on one element,
 
 ### Found by reading only
 
-- `is_computed` scans every array range for each changed cell.
 - `series.rs::group` compares each file with every series.
 - If xldif is killed while Excel converts a workbook, the copy stays in
   `%TEMP%\xldif-<pid>-<n>`. A later run could remove folders whose process is

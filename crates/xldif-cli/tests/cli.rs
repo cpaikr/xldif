@@ -1053,7 +1053,10 @@ fn compare_lists_calculated_values_only_with_computed() {
         (Some(1), Some(1))
     );
     let text = xldif(["compare", s(&base), s(&other), "--format", "text"]).stdout;
-    assert!(text.contains("2 value change(s) on cells a formula fills not listed (add --computed)"), "{text}");
+    assert!(
+        text.contains("2 value change(s) on cells a formula or a pivot table fills not listed (add --computed)"),
+        "{text}"
+    );
     assert!(!text.contains("[T]") && !text.contains("more change(s) left out"), "{text}");
     // A sheet asked for by name stays. `omitted` keys computed values as
     // `counts` does whatever left them out, --kind included, but the text
@@ -1066,7 +1069,8 @@ fn compare_lists_calculated_values_only_with_computed() {
     assert!(!text.contains("add --computed") && text.contains("3 more change(s) left out"), "{text}");
     let text = xldif(["compare", s(&base), s(&other), "--sheet", "T", "--format", "text"]).stdout;
     assert!(
-        text.lines().any(|l| l == "1 value change(s) on cells a formula fills not listed (add --computed)"),
+        text.lines()
+            .any(|l| l == "1 value change(s) on cells a formula or a pivot table fills not listed (add --computed)"),
         "{text}"
     );
     assert!(text.contains("2 more change(s) left out"), "{text}");

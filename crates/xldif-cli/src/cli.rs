@@ -155,13 +155,14 @@ Reading the result:
   formulas that differ only by that adjustment are counted in
   summary.formulasAdjusted and not listed. summary.valueInput counts value
   changes between constants (typed by a person) and summary.valueComputed
-  those on cells a formula fills, each marked computed: true; value is both. A reference to another workbook
+  those on cells a formula or a pivot table fills, each marked computed: true;
+  value is both. A reference to another workbook
   ([1]Prices!A1) is compared by the file its number names, not by the number;
   an externalLink change (id externalLink:<base number>:<other number>) names
   a file linked on one side only, or the two files one number names.
   alignment.rows/cols are runs [base start, other start, length].
   formatsCompared says whether formatting was compared (--formats, or
-  --kind format). Value changes on cells a formula fills are listed only
+  --kind format). Value changes on cells a formula or a pivot table fills are listed only
   with --computed: one edit can recalculate thousands of cells and push the
   edits themselves past --limit. They are still counted in
   summary.valueComputed and in omitted as valueComputed, and computedListed
@@ -186,8 +187,8 @@ Reading the result:
         /// --kind format.
         #[arg(long)]
         formats: bool,
-        /// Also list value changes on cells a formula fills (computed: true),
-        /// such as results recalculated after an edit.
+        /// Also list value changes on cells a formula or a pivot table fills
+        /// (computed: true), such as results recalculated after an edit.
         #[arg(long)]
         computed: bool,
         /// The most changes to list, shared across sheets and kinds; 0

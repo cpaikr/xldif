@@ -863,6 +863,54 @@ fn the_report_holds_what_the_details_show_for_each_side() {
     assert!(!base.contains("=SUM(B1:B2)") && !other.split("</table>").next().unwrap().contains("=B1+B2"));
 }
 
+/// The cells of an array formula and of a pivot table hold no formula.
+#[test]
+fn what_excel_fills_counts_as_computed() {
+    let main = xldif_fixtures::raw::MAIN_NS;
+    // Two columns, the first with an array formula in it, and a filter in A1
+    // above the pivot table.
+    let book = |figures: [u32; 3], pivot: Option<&str>, array: bool| {
+        let label = |at: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{at}</t></is></c>"#);
+        let array = if array { r#"<f t="array" ref="E3:E4">A3:A4</f>"# } else { "" };
+        let [filter, total, typed] = figures;
+        let rows = format!(
+            r#"<row r="1">{}<c r="B1"><v>{filter}</v></c></row><row r="3">{}<c r="B3"><v>{total}</v></c><c r="E3">{array}<v>1</v></c></row><row r="4">{}<c r="B4"><v>{total}</v></c><c r="E4"><v>{total}</v></c></row><row r="9">{}<c r="B9"><v>{typed}</v></c></row>"#,
+            label("A1"),
+            label("A3"),
+            label("A4"),
+            label("A9")
+        );
+        let mut book = xldif_fixtures::raw::RawBook::new().sheet("S", &rows);
+        if let Some(range) = pivot {
+            let part = format!(
+                r#"<pivotTableDefinition xmlns="{main}" name="Pivot"><location ref="{range}" firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/><pivotFields/></pivotTableDefinition>"#
+            );
+            book = book.sheet_rel("pivotTable", "../pivotTables/pivotTable1.xml");
+            book = book.part("xl/pivotTables/pivotTable1.xml", part.as_bytes());
+        }
+        read_bytes(book.build()).unwrap()
+    };
+    let typed = |base: &xldif::model::Workbook, other: &xldif::model::Workbook| {
+        let c = compare("a", base, "b", other, CompareOptions::default());
+        let typed = c.sheets[0].changes.iter().filter(|c| c.kind == Kind::Value && !c.computed);
+        let typed: Vec<_> = typed.map(|c| c.other.as_ref().unwrap().cell().unwrap()).collect();
+        assert_eq!((typed.len(), c.summary.value), (c.summary.value_input, 5));
+        typed
+    };
+    let pivot = Some("A3:B7");
+    let base = book([1, 10, 100], pivot, true);
+    assert_eq!(typed(&base, &book([2, 20, 200], pivot, true)), ["B1", "B9"]);
+    // Pasted as values on one of the two sides.
+    let pasted = book([2, 20, 200], None, false);
+    assert_eq!(typed(&base, &pasted), ["B1", "B9"]);
+    assert_eq!(typed(&pasted, &base), ["B1", "B9"]);
+    let pasted_before = book([1, 10, 100], None, false);
+    assert_eq!(typed(&pasted_before, &pasted), ["B1", "B3", "B4", "E4", "B9"]);
+    // Only what the pivot table shows is compared.
+    let named = &base.warnings[..];
+    assert!(matches!(named, [w] if w.code == "not_compared" && w.message.ends_with(": pivot tables (1)")), "{named:?}");
+}
+
 #[test]
 fn the_report_shows_inputs_and_formulas_and_hides_calculated_values_until_asked() {
     // Cash is typed; Total and the other sheet's copy of it only recalculate.
