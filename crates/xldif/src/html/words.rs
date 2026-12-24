@@ -7,7 +7,7 @@
 
 use std::borrow::Cow;
 
-use crate::diff::{Change, Kind, Property};
+use crate::diff::{Change, Kind};
 
 /// What a kind of change is called, by the key `Counts` has it under.
 pub const KINDS: &[(&str, &str)] = &[
@@ -128,7 +128,30 @@ const WORDS: &[(&str, &str)] = &[
     ("mediumDashDotDot", "중간 이점쇄선"),
     ("slantDashDot", "기울어진 일점쇄선"),
     ("solid", "단색"),
+    ("darkGray", "75% 회색"),
+    ("mediumGray", "50% 회색"),
+    ("lightGray", "25% 회색"),
+    ("gray125", "12.5% 회색"),
+    ("gray0625", "6.25% 회색"),
+    ("darkHorizontal", "가로 줄무늬"),
+    ("darkVertical", "세로 줄무늬"),
+    ("darkDown", "역방향 대각선 줄무늬"),
+    ("darkUp", "대각선 줄무늬"),
+    ("darkGrid", "대각선 교차 무늬"),
+    ("darkTrellis", "굵은 대각선 교차 무늬"),
+    ("lightHorizontal", "가는 가로 줄무늬"),
+    ("lightVertical", "가는 세로 줄무늬"),
+    ("lightDown", "가는 역방향 대각선 줄무늬"),
+    ("lightUp", "가는 대각선 줄무늬"),
+    ("lightGrid", "가는 가로 교차 무늬"),
+    ("lightTrellis", "가는 대각선 교차 무늬"),
+    ("gradient:linear", "선형 그라데이션"),
+    ("gradient:path", "사각형 그라데이션"),
 ];
+
+/// Where a gradient starts or which way it goes.
+const GRADIENT: &[(&str, &str)] =
+    &[("degree", "각도"), ("left", "왼쪽"), ("right", "오른쪽"), ("top", "위쪽"), ("bottom", "아래쪽")];
 
 /// What a protected sheet still allows.
 const ALLOWED: &[(&str, &str)] = &[
@@ -226,7 +249,7 @@ pub fn find(table: &[(&str, &'static str)], word: &str) -> Option<&'static str> 
 }
 
 /// A change with what it says in Korean. Two texts that differ never come to
-/// read the same: if they did, the change stays as it is.
+/// read the same: if they did, they stay as they are.
 pub fn reworded(change: &Change) -> Cow<'_, Change> {
     let kind = change.kind;
     if change.properties.is_empty() && change.expected.is_none() && matches!(kind, Kind::Value | Kind::Formula) {
@@ -234,8 +257,9 @@ pub fn reworded(change: &Change) -> Cow<'_, Change> {
     }
     let mut new = change.clone();
     for p in &mut new.properties {
-        for text in [&mut p.base, &mut p.other] {
-            *text = said(kind, &p.name, text).into();
+        let [base, other] = [&p.base, &p.other].map(|text| said(kind, &p.name, text));
+        if (base == other) == (p.base == p.other) {
+            (p.base, p.other) = (base.into(), other.into());
         }
     }
     // An object's own text, and what it should say, read as the property that
@@ -248,13 +272,12 @@ pub fn reworded(change: &Change) -> Cow<'_, Change> {
     for loc in [&mut new.base, &mut new.other].into_iter().flatten() {
         loc.text = loc.text.take().map(|text| said(kind, property, &text));
     }
-    new.expected = new.expected.take().map(|text| said(kind, property, &text));
-    // Which of its texts are the same.
-    let alike = |c: &Change| -> Vec<bool> {
-        let of = |p: &Property| [*p.base == *p.other, c.expected.as_deref() == Some(&*p.other)];
-        c.properties.iter().flat_map(of).collect()
-    };
-    if alike(change) == alike(&new) { Cow::Owned(new) } else { Cow::Borrowed(change) }
+    let is = |c: &Change, text: &str| c.properties.iter().any(|p| *p.other == *text);
+    new.expected = change.expected.as_ref().map(|text| {
+        let said = said(kind, property, text);
+        if is(&new, &said) == is(change, text) { said } else { text.clone() }
+    });
+    Cow::Owned(new)
 }
 
 /// What a property says, in Korean.
@@ -269,10 +292,19 @@ fn said(kind: Kind, property: &str, text: &str) -> String {
         (_, "protection") => protection(&text),
         (_, "text.runs") => runs(&text),
         (_, "rule" | "text" | "author" | "refersTo" | "target" | "name" | "ranges") => return text.into_owned(),
-        (_, "numberFormat" | "font.name" | "style") => None,
+        _ if is_name(property) => None,
+        // What a format without one has.
+        (_, "alignment.horizontal") if text == "none" => Some("일반".to_owned()),
+        (_, "alignment.vertical") if text == "none" => Some("아래쪽".to_owned()),
+        (_, "fill.gradient") => gradient(&text),
         _ => value(&text),
     };
     korean.or_else(|| (text == "none").then(|| "없음".to_owned())).unwrap_or_else(|| text.into_owned())
+}
+
+/// Whether a format's property is a name or a code, in which no word is ours.
+fn is_name(property: &str) -> bool {
+    matches!(property, "numberFormat" | "font.name" | "style")
 }
 
 /// Says in Korean that a long text was cut (`limits::cut`, `limits::apart`).
@@ -300,8 +332,23 @@ fn protection(text: &str) -> Option<String> {
 fn value(text: &str) -> Option<String> {
     find(WORDS, text).map(str::to_owned).or_else(|| color(text)).or_else(|| {
         let (line, of) = text.split_once(' ')?;
-        Some(format!("{} {}", find(WORDS, line)?, value(of)?))
+        let line = find(WORDS, line)?;
+        // Excel draws a line that has no color, as openpyxl writes them.
+        Some(if of == "none" { line.to_owned() } else { format!("{line} {}", value(of)?) })
     })
+}
+
+/// `degree 90: 0 rgb:FFFFFFFF, 1 theme:4`: where it goes, and its colors.
+fn gradient(text: &str) -> Option<String> {
+    let (place, stops) = text.split_once(": ").map_or((None, text), |(place, stops)| (Some(place), stops));
+    let each = |text: &str, say: fn(&str, &str) -> Option<String>| -> Option<String> {
+        let said: Option<Vec<_>> =
+            text.split(", ").map(|part| part.split_once(' ').and_then(|(a, b)| say(a, b))).collect();
+        Some(said?.join(", "))
+    };
+    let stops = each(stops, |at, color| Some(format!("{at} {}", value(color)?)))?;
+    let Some(place) = place else { return Some(stops) };
+    Some(format!("{}: {stops}", each(place, |name, at| Some(format!("{} {at}", find(GRADIENT, name)?)))?))
 }
 
 /// `rgb:FFFFC7CE`, `theme:4 tint 0.4`, or `indexed:64`.
@@ -350,8 +397,8 @@ fn format(text: &str) -> Option<String> {
             after[..end].to_owned()
         };
         said.push(match word.as_str() {
-            "yes" => name.to_owned(),
-            "no" => format!("{name} 아님"),
+            "yes" if !is_name(property) => name.to_owned(),
+            "no" if !is_name(property) => format!("{name} 아님"),
             _ => format!("{name} {}", self::said(Kind::Format, property, &word)),
         });
         if rest.0.is_empty() {
@@ -473,13 +520,15 @@ fn rule(kind: Kind, text: &str) -> Option<String> {
         // A rule that says nothing but its formulas begins with this.
         let _ = words.take("; ");
         if words.take("formula=").is_some() {
-            rest.formulas = words.0.split("; formula=").collect::<Vec<_>>().into_iter();
+            rest.formulas = formulas(words.0).into_iter();
             break;
         }
         if words.take("style=").is_some() {
-            let mut quoted = false;
+            // A quote inside the quotes has a backslash before it.
+            let (mut quoted, mut escaped) = (false, false);
             let end = words.0.find(|c| {
-                quoted ^= c == '"';
+                quoted ^= c == '"' && !escaped;
+                escaped = c == '\\' && !escaped;
                 c == ';' && !quoted
             });
             let (style, after) = words.0.split_at(end.unwrap_or(words.0.len()));
@@ -510,6 +559,25 @@ fn rule(kind: Kind, text: &str) -> Option<String> {
     Some(lines.join("\n"))
 }
 
+/// A rule's formulas, one after another. A list's item may hold what parts them,
+/// in its quotes. In a rule that Excel saved, every quote is closed.
+fn formulas(text: &str) -> Vec<&str> {
+    const NEXT: &str = "; formula=";
+    let (mut all, mut from, mut quote) = (Vec::new(), 0, None);
+    for (at, c) in text.char_indices() {
+        if quote == Some(c) {
+            quote = None;
+        } else if quote.is_none() && matches!(c, '"' | '\'') {
+            quote = Some(c);
+        } else if quote.is_none() && text[at..].starts_with(NEXT) {
+            all.push(&text[from..at]);
+            from = at + NEXT.len();
+        }
+    }
+    all.push(&text[from..]);
+    if quote.is_some() { text.split(NEXT).collect() } else { all }
+}
+
 /// An attribute that is no part of the condition. One without a name here is
 /// said as it is stored.
 fn flag(piece: &Piece<'_>) -> String {
@@ -537,7 +605,7 @@ fn validation(rest: &mut Rest<'_>) -> Option<String> {
         }
         Some("custom") => return Some(format!("수식 ={}", rest.formulas.next()?)),
         Some("whole") => "정수",
-        Some("decimal") => "소수",
+        Some("decimal") => "소수점",
         Some("date") => "날짜",
         Some("time") => "시간",
         Some("textLength") => "텍스트 길이",
@@ -700,9 +768,13 @@ mod tests {
             ),
             (Validation, "type=list; formula=코드!$A$2:$A$9", "목록 =코드!$A$2:$A$9"),
             (Validation, "type=whole; formula=1; formula=B$2*2", "정수 1 ~ B$2*2"),
-            (Validation, "operator=notBetween; type=decimal; formula=0; formula=1", "소수 0 ~ 1 제외"),
+            (Validation, "operator=notBetween; type=decimal; formula=0; formula=1", "소수점 0 ~ 1 제외"),
             (Validation, "operator=lessThanOrEqual; type=textLength; formula=20", "텍스트 길이 <= 20"),
             (Validation, "type=custom; formula=ISNUMBER(A1)", "수식 =ISNUMBER(A1)"),
+            // An item, and a sheet's name, may hold what parts two formulas.
+            (Validation, r#"type=list; formula="a; formula=b,c""#, r#"목록 "a; formula=b,c""#),
+            (Validation, r#"type=whole; formula='4"; formula=1'!A1; formula=9"#, r#"정수 '4"; formula=1'!A1 ~ 9"#),
+            (Validation, r#"type=whole; formula="1; formula=2"#, r#"정수 "1 ~ 2"#),
             (Validation, "prompt=\"금액을\\n\\\"원\\\"으로\"", "모든 값\n설명 메시지 \"금액을\n\"원\"으로\""),
             (
                 Validation,
@@ -723,6 +795,22 @@ mod tests {
                 ConditionalFormat,
                 "operator=containsText; text=미수; type=containsText; formula=NOT(ISERROR(SEARCH(\"미수\",A1)))",
                 "다음 텍스트 포함 \"미수\"\n수식 =NOT(ISERROR(SEARCH(\"미수\",A1)))",
+            ),
+            // A font and a number format may be called anything.
+            (
+                ConditionalFormat,
+                "style=numberFormat yes, font.name no, font.bold no, border.top thin none; type=duplicateValues",
+                "중복 값\n서식 표시 형식 yes, 글꼴 no, 굵게 아님, 위쪽 테두리 가는 선",
+            ),
+            (
+                ConditionalFormat,
+                r##"style=numberFormat "#,##0\"; \"0"; type=duplicateValues"##,
+                "중복 값\n서식 표시 형식 #,##0\"; \"0",
+            ),
+            (
+                ConditionalFormat,
+                "style=fill.pattern gradient:linear, fill.gradient \"degree 45: 0 auto, 1 rgb:FF00FF00\"; type=uniqueValues",
+                "고유 값\n서식 채우기 무늬 선형 그라데이션, 그라데이션 각도 45: 0 자동, 1 #00FF00",
             ),
             (ConditionalFormat, "bottom=1; percent=1; rank=10; type=top10", "하위 10%"),
             (ConditionalFormat, "aboveAverage=0; stdDev=1; type=aboveAverage", "평균 미만 (표준 편차 1)"),
@@ -765,6 +853,15 @@ mod tests {
             (Kind::Format, "fill.fg", "rgb:00FFFF00", "#FFFF00"),
             (Kind::Format, "border.top", "thin indexed:64", "가는 선 색 번호 64"),
             (Kind::Format, "border.top", "double auto", "이중 실선 자동"),
+            (Kind::Format, "border.left", "thin none", "가는 선"),
+            (Kind::Format, "border.left", "none", "없음"),
+            (Kind::Format, "alignment.vertical", "none", "아래쪽"),
+            (Kind::Row, "style.alignment.horizontal", "none", "일반"),
+            (Kind::Format, "fill.pattern", "gray125", "12.5% 회색"),
+            (Kind::Format, "fill.pattern", "gradient:path", "사각형 그라데이션"),
+            (Kind::Format, "fill.gradient", "0 rgb:FFFFFFFF, 1 theme:4 tint 0.4", "0 #FFFFFF, 1 테마 색 4 (밝기 0.4)"),
+            (Kind::Format, "fill.gradient", "left 0.5, top 0.5: 0 auto, 1 none", "왼쪽 0.5, 위쪽 0.5: 0 자동, 1 없음"),
+            (Kind::Format, "fill.gradient", "none", "없음"),
             (Kind::Format, "numberFormat", "none", "없음"),
             // A cell style may be called anything.
             (Kind::Format, "style", "center", "center"),
@@ -804,23 +901,35 @@ mod tests {
 
     #[test]
     fn two_texts_that_differ_never_read_the_same() {
+        let change = Change {
+            id: String::new(),
+            kind: Kind::ConditionalFormat,
+            status: Status::Changed,
+            base: None,
+            other: None,
+            delta: None,
+            computed: false,
+            expected: None,
+            properties: Vec::new(),
+        };
         let shown = |base: &str, other: &str| {
-            let change = Change {
-                id: String::new(),
-                kind: Kind::Format,
-                status: Status::Changed,
-                base: None,
-                other: None,
-                delta: None,
-                computed: false,
-                expected: None,
-                properties: vec![Property::new("font.color", base, other)],
-            };
-            let said = reworded(&change).into_owned();
+            // The other property is said in Korean whatever this one says.
+            let properties = vec![Property::new("font.color", base, other), Property::new("font.bold", "yes", "no")];
+            let said = reworded(&Change { kind: Kind::Format, properties, ..change.clone() }).into_owned();
+            assert_eq!((&*said.properties[1].base, &*said.properties[1].other), ("예", "아니요"));
             [said.properties[0].base.to_string(), said.properties[0].other.to_string()]
         };
         assert_eq!(shown("rgb:FFFF0000", "rgb:00FFC7CE"), ["#FF0000", "#FFC7CE"]);
         assert_eq!(shown("rgb:FFFF0000", "rgb:00FF0000"), ["rgb:FFFF0000", "rgb:00FF0000"]);
+
+        // Nor what a rule should say and what it says.
+        let rule = |color: &str| format!("style=font.color {color}; type=duplicateValues");
+        let expected = |was: &str, now: &str, should: &str| {
+            let (expected, properties) = (Some(rule(should)), vec![Property::new("rule", rule(was), rule(now))]);
+            reworded(&Change { expected, properties, ..change.clone() }).into_owned().expected.unwrap()
+        };
+        assert_eq!(expected("theme:1", "theme:2", "theme:3"), "중복 값\n서식 글꼴 색 테마 색 3");
+        assert_eq!(expected("theme:1", "rgb:FFFF0000", "rgb:00FF0000"), rule("rgb:00FF0000"));
     }
 
     #[test]
