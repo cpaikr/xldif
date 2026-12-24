@@ -95,7 +95,7 @@ two serial numbers: date cells are then compared by `date`, and their
 
 `summary.formulasAdjusted` counts formulas whose text differs only because
 Excel adjusted them for inserted, deleted, or moved rows; they are not
-listed and are not changes.
+listed and are not changes. One whose reference became `#REF!` is.
 
 ## Explain what matters
 
@@ -107,6 +107,10 @@ listed and are not changes.
   explain it as "Excel would have adjusted this to …, but it still reads …".
   The same goes for a validation, a conditional format, or a defined name
   with the same text on both sides.
+- A formula or defined name whose `expected` is what the other workbook has
+  (`B2+B3` became `B2+#REF!`) was not edited: the row, column, or sheet it
+  read was deleted, and Excel wrote `#REF!`. Report it as broken by that
+  deletion, and name the deleted row, column, or sheet.
 - A formula names another workbook by number (`[1]Prices!A1`), and the
   number is only a position in that workbook's list of links: xldif
   compares the files, so a renumbered link is not a change. A link

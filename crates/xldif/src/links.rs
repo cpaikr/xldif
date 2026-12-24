@@ -116,14 +116,16 @@ pub fn changes(base: &[String], other: &[String]) -> Vec<Change> {
 pub struct Naming {
     /// By base position: the text between the brackets on the other side.
     links: Vec<String>,
-    /// Each renamed sheet's new name, by its old one in lower case.
-    sheets: HashMap<String, String>,
+    /// Each renamed sheet's new name, and `None` for a removed one, by its
+    /// old name in lower case.
+    sheets: HashMap<String, Option<String>>,
     room: Room,
 }
 
 impl Naming {
-    /// `renamed` holds each renamed sheet's old and new name.
-    pub fn new(base: &[String], other: &[String], renamed: impl IntoIterator<Item = (String, String)>) -> Self {
+    /// `sheets` holds each renamed sheet's old and new name, and each removed
+    /// one's with `None`.
+    pub fn new(base: &[String], other: &[String], sheets: impl IntoIterator<Item = (String, Option<String>)>) -> Self {
         let paired = pair(base, other);
         let repointed = repointed(base, other, &paired);
         let links = paired
@@ -146,7 +148,7 @@ impl Naming {
                 (None, name) => name.into_owned(),
             })
             .collect();
-        let sheets = renamed.into_iter().map(|(old, new)| (old.to_lowercase(), new)).collect();
+        let sheets = sheets.into_iter().map(|(old, new)| (old.to_lowercase(), new)).collect();
         Self { links, sheets, room: Room::new(ADJUSTED_ROOM) }
     }
 
@@ -185,6 +187,12 @@ impl Naming {
         Some(format!("[{name}]{rest}"))
     }
 
+    /// Whether a base sheet of this name has no counterpart. No sheet of the
+    /// other workbook is called that, or the two would be one pair.
+    pub fn removed(&self, sheet: &str) -> bool {
+        self.sheets.get(&sheet.to_lowercase()).is_some_and(Option::is_none)
+    }
+
     /// `Calc` under its new name, or a span with either end renamed
     /// (`Calc:End`); `None` when neither was, or for a sheet of another
     /// workbook, which only shares the name.
@@ -192,7 +200,7 @@ impl Naming {
         if self.sheets.is_empty() || sheet.starts_with('[') {
             return None;
         }
-        let new = |name: &str| self.sheets.get(&name.to_lowercase());
+        let new = |name: &str| self.sheets.get(&name.to_lowercase())?.as_ref();
         match sheet.split_once(':') {
             None => new(sheet).cloned(),
             Some((first, last)) => {
@@ -229,7 +237,7 @@ mod tests {
     }
 
     fn naming(base: &[&str], other: &[&str], renamed: &[(&str, &str)]) -> Naming {
-        let renamed = renamed.iter().map(|(old, new)| ((*old).to_owned(), (*new).to_owned()));
+        let renamed = renamed.iter().map(|(old, new)| ((*old).to_owned(), Some((*new).to_owned())));
         Naming::new(&links(base), &links(other), renamed)
     }
 

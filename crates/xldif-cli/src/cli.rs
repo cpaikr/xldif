@@ -146,7 +146,9 @@ Reading the result:
   and other locations, and a numeric delta. A
   formula change shows both formulas and `expected`: the base formula as
   Excel would have adjusted it for inserted and deleted rows and columns
-  (also on a changed validation, conditional format, or name).
+  (also on a changed validation, conditional format, or name). When that is
+  what the other formula says, Excel made the change: what the formula read
+  was deleted, and a reference became #REF!.
   The same change filled down a column folds into one change with a range;
   formulas that differ only by that adjustment are counted in
   summary.formulasAdjusted and not listed. summary.valueInput counts value

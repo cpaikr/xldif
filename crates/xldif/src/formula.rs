@@ -95,6 +95,31 @@ pub struct Reference {
     pub target: Target,
 }
 
+impl Reference {
+    /// Whether what it read was deleted, the cells or their whole sheet.
+    fn is_lost(&self) -> bool {
+        self.target == Target::Gone || self.sheet.as_deref() == Some(DELETED_SHEET)
+    }
+
+    /// The forms a reference has once its sheet was deleted: `#REF!A1`, as
+    /// Excel writes it, or `#REF!` alone.
+    pub fn without_sheet(&self) -> [Self; 2] {
+        [
+            Self { sheet: Some(DELETED_SHEET.to_owned()), target: self.target.clone() },
+            Self { sheet: None, target: Target::Gone },
+        ]
+    }
+}
+
+/// Whether a formula lost a reference on its way from `read` to `carried`,
+/// which has the same references in the same places.
+pub fn loses(read: &[Token], carried: &[Token]) -> bool {
+    let references = |tokens: &'_ [Token]| -> Vec<bool> {
+        tokens.iter().filter_map(|t| if let Token::Ref(r) = t { Some(r.is_lost()) } else { None }).collect()
+    };
+    references(read).iter().zip(references(carried)).any(|(was, is)| is && !was)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Cells {
@@ -912,7 +937,7 @@ mod tests {
         let map = |rows| SheetMap { rows, cols: AxisMap::identity(100) };
         let ways = Ways { to: map(rows((1, 2), vec![1])), back: map(rows((2, 1), Vec::new())) };
         let sheets = std::collections::HashMap::from([("a".to_owned(), ways)]);
-        let naming = Naming::new(&["x".into()], &["y".into(), "x".into()], [("A".into(), "1".into())]);
+        let naming = Naming::new(&["x".into()], &["y".into(), "x".into()], [("A".into(), Some("1".into()))]);
         for text in &texts {
             let tokens = tokenize(text);
             let _ = super::relative_form(&tokens, 1, 1);

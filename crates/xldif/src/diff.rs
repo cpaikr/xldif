@@ -387,7 +387,9 @@ pub struct Change {
     pub computed: bool,
     /// For a formula change: the base formula as Excel would have adjusted
     /// it for the inserted and deleted rows and columns, when that differs
-    /// from the base text. The other side's formula differs from this too.
+    /// from the base text. The other side's formula differs from this, or
+    /// says the same when all that happened to it is that what it read was
+    /// deleted (`#REF!`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected: Option<String>,
     /// For a format, layout, or object change: what differs.
@@ -569,8 +571,14 @@ pub fn compare(
     let moved = moved_sheets(&pairs);
     let formats = (Formats::new(&base.styles, base.date1904), Formats::new(&other.styles, other.date1904));
     let date_offsets = (base.date1904 != other.date1904).then(|| (date_offset(base), date_offset(other)));
-    let renames = pairs.iter().filter(|p| p.2).map(|p| (base.sheets[p.0].name.clone(), other.sheets[p.1].name.clone()));
-    let naming = Naming::new(&base.external_links, &other.external_links, renames);
+    // Where each base sheet's name went: to another, or nowhere. One that
+    // kept its name, but for case, reads as it is.
+    let mut names: Vec<Option<Option<String>>> = vec![Some(None); base.sheets.len()];
+    for &(bi, oi, renamed) in &pairs {
+        names[bi] = renamed.then(|| Some(other.sheets[oi].name.clone()));
+    }
+    let names = base.sheets.iter().zip(names).filter_map(|(sheet, new)| Some((sheet.name.clone(), new?)));
+    let naming = Naming::new(&base.external_links, &other.external_links, names);
     // Align every sheet pair first: formulas refer across sheets, so each
     // sheet's comparison needs every other sheet's row and column maps.
     let aligned: Vec<(usize, usize, bool, Grid, Grid, Aligned)> = pairs
@@ -708,13 +716,16 @@ fn workbook_objects(
             Some((k, o)) => {
                 matched.insert(k);
                 let (stored, to) = (formula::tokenize(&n.refers_to), formula::tokenize(&o.refers_to));
-                let moved = carry.follow(&naming.read(&stored), &to);
-                if !formula::same(&moved, &to) {
+                let read = naming.read(&stored);
+                let moved = carry.follow(&read, &to);
+                let adjusted = formula::same(&moved, &to);
+                if !adjusted || formula::loses(&read, &moved) {
+                    let expected = || if adjusted { o.refers_to.clone() } else { naming.written(&moved) };
                     out.push(Change {
                         id: id(base, n),
                         base: loc(n),
                         other: loc(o),
-                        expected: (!formula::same(&moved, &stored)).then(|| naming.written(&moved)),
+                        expected: (!formula::same(&moved, &stored)).then(expected),
                         properties: vec![Property::new("refersTo", n.refers_to.as_str(), o.refers_to.as_str())],
                         ..blank()
                     });

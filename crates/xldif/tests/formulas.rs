@@ -153,14 +153,40 @@ fn unlabelled_formula_rows_align_after_an_insertion() {
 }
 
 #[test]
-fn ref_errors_from_deleted_rows_are_adjustments() {
-    let base: Grid = &[&["A", "1"], &["B", "2"], &["C", "3", "=B3*2|6"], &["D", "4", "=B3+1|4"]];
-    // Row 3 (C) deleted: Excel turns references to it into #REF!.
-    let other: Grid = &[&["A", "1"], &["B", "2"], &["D", "4", "=#REF!+1|0"]];
+fn a_reference_lost_with_a_deleted_row_is_a_change() {
+    // Row 3 (C) deleted: Excel turns references to it into #REF!. Nobody
+    // typed that, and what Excel would have made of the formula says so.
+    let base: Grid = &[
+        &["A", "1"],
+        &["B", "2", "=#REF!*2|0"],
+        &["C", "3"],
+        &["D", "4", "=B2+B3+B2|7"],
+        &["E", "5", "=SUM(B3:C3)|3"],
+        &["F", "6", "=B4|4"],
+        &["G", "7", "=SUM(B2:B3)|5"],
+    ];
+    let other: Grid = &[
+        &["A", "1"],
+        &["B", "2", "=#REF!*2|0"],
+        &["D", "4", "=B2+#REF!+B2|0"],
+        &["E", "5", "=SUM( #REF! )|0"],
+        &["F", "6", "=B3|4"],
+        &["G", "7", "=SUM(B2:B2)|2"],
+    ];
     let notes: Grid = &[&["x", "=BS!B3|3"]];
     let notes_after: Grid = &[&["x", "=BS!#REF!|0"]];
     let c = run(&[("BS", base), ("Notes", notes)], &[("BS", other), ("Notes", notes_after)]);
-    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    let f = formulas(&c);
+    let found: Vec<_> = f.iter().map(|c| (c.id.as_str(), c.expected.as_deref())).collect();
+    let lost = [
+        ("s0:formula:C4:C3", Some("B2+#REF!+B2")),
+        ("s0:formula:C5:C4", Some("SUM( #REF! )")),
+        ("s1:formula:B1:B1", Some("BS!#REF!")),
+    ];
+    assert_eq!(found, lost);
+    assert!(f.iter().all(|c| c.expected == c.other.as_ref().unwrap().formula));
+    // One that was lost before, one that moved, and a range with a row left
+    // are none.
     assert_eq!(c.summary.formulas_adjusted, 2);
 }
 
@@ -745,6 +771,50 @@ fn a_reference_to_a_deleted_sheet_names_no_cell_here() {
     let c = run(&[("S", base)], &[("S", other)]);
     assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
     assert_eq!(c.summary.formulas_adjusted, 2);
+}
+
+#[test]
+fn a_reference_lost_with_a_deleted_sheet_is_a_change_excel_made() {
+    let first: Grid = &[&["Cover", "11"]];
+    let formulas_on = |formulas: &[&str], sheet: Option<Grid>| {
+        let rows: Vec<Vec<String>> =
+            formulas.iter().enumerate().map(|(i, f)| vec![format!("line {i}"), (*f).to_owned()]).collect();
+        let rows = as_grid(&rows);
+        let rows: Vec<&[&str]> = rows.iter().map(Vec::as_slice).collect();
+        let sheets: Vec<(&str, Grid)> =
+            [("First", first)].into_iter().chain(sheet.map(|s| ("Calc", s))).chain([("Notes", &rows[..])]).collect();
+        read_bytes(grid_book(&sheets)).unwrap()
+    };
+    // Excel writes `#REF!B2`, and other tools `#REF!`. One that was lost
+    // before and one that was left as it was are no changes, and one that
+    // was pointed elsewhere is what a person did.
+    let base = ["=Calc!B2|3", "=SUM(Calc!B2:B3)+First!B1|18", "=Calc!#REF!|0", "=Calc!B4|5", "=Calc!B2*2|6"];
+    let other = ["=#REF!B2|0", "=SUM(#REF!)+First!B1|0", "=#REF!#REF!|0", "=Calc!B4|5", "=First!B1*2|22"];
+    let c = compare_books(&formulas_on(&base, Some(CALC)), &formulas_on(&other, None));
+    let found: Vec<_> = formulas(&c).iter().map(|c| (c.id.clone(), c.expected.clone())).collect();
+    let own = |n: u32, expected: Option<&str>| (format!("s2:formula:B{n}:B{n}"), expected.map(str::to_owned));
+    assert_eq!(found, [own(1, Some("#REF!B2")), own(2, Some("SUM(#REF!)+First!B1")), own(5, None)]);
+    assert_eq!(c.summary.formulas_adjusted, 1);
+}
+
+#[test]
+fn a_defined_name_that_lost_its_cells_is_a_change() {
+    let row = |r: u32, label: &str| {
+        format!(r#"<row r="{r}"><c r="A{r}" t="inlineStr"><is><t>{label}</t></is></c><c r="B{r}"><v>{r}</v></c></row>"#)
+    };
+    let sheet = |labels: &[&str]| -> String { (1..).zip(labels).map(|(r, l)| row(r, l)).collect() };
+    let (all, less) = (sheet(&["Red", "Green", "Blue"]), sheet(&["Red", "Blue"]));
+    let pages = sheet(&["Cover", "Index"]);
+    let changed = |base: &str, other: &str, sheets: &[(&str, &str)]| {
+        let c = compare_books(&named_book(&[("Codes", &all), ("Pages", &pages)], base), &named_book(sheets, other));
+        c.objects.iter().map(|c| c.expected.clone()).collect::<Vec<_>>()
+    };
+    let deleted_row = [("Codes", &less[..]), ("Pages", &pages)];
+    assert_eq!(changed("Codes!$A$2", "Codes!#REF!", &deleted_row), [Some("Codes!#REF!".to_owned())]);
+    assert!(changed("Codes!$A$1:$A$3", "Codes!$A$1:$A$2", &deleted_row).is_empty());
+    let deleted_sheet = [("Pages", &pages[..])];
+    assert_eq!(changed("Codes!$A$2", "#REF!$A$2", &deleted_sheet), [Some("#REF!$A$2".to_owned())]);
+    assert!(changed("Codes!#REF!", "#REF!#REF!", &deleted_sheet).is_empty());
 }
 
 #[test]

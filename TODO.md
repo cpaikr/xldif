@@ -71,12 +71,10 @@ Numbers are never reused; a missing one has landed.
 29. **An object on a row that moved** follows it when all its rows moved as
     one block. When only some of them did, its ranges are judged as if they
     had been deleted. Goes with 32, which numbers the rows both workbooks have.
-30. **A reference lost to a deletion says nothing.** `B2+B3+B2` that became
-    `#REF!+B2+#REF!` because row 3 was deleted counts as adjusted, and its
-    new `#REF!` value as computed, so neither the default listing nor the
-    report's default view shows it. Decided: a formula, name, or rule that
-    loses a reference this way is a change, with `expected` equal to what the
-    other workbook has. (For a deleted sheet it is listed already.)
+30. **A rule that lost a reference to a deletion says nothing.** A formula
+    or a name that did is listed, with `expected` equal to what the other
+    workbook has. The same for a rule. (For a deleted sheet it is listed
+    already, without `expected`.)
 31. **One edit filled over 12 columns and 3 rows is 12 changes**: formula
     changes fold down columns only, though `diff.rs` says down or across.
     Fold into rectangles.

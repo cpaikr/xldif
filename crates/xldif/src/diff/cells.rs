@@ -28,11 +28,13 @@ pub(super) fn same_value(a: &Value, b: &Value, tolerance: f64) -> bool {
 /// What one paired cell's formulas amount to.
 pub(super) enum FormulaDiff {
     Same,
-    /// Different text, but only by Excel's adjustment for the alignment.
+    /// Different text, but only by Excel's adjustment for the alignment,
+    /// and every reference still reads something.
     Adjusted,
     Changed {
         /// The base formula adjusted, for display when it differs from
-        /// the base text.
+        /// the base text; the other text when the adjustment is all there
+        /// is and a reference was lost in it.
         expected: Option<String>,
         /// The adjusted base formula as it reads in the other cell,
         /// position-free; part of what folding compares.
@@ -60,7 +62,10 @@ pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: C
             let read = carry.naming.read(&stored);
             // The adjusted base formula is what the other side should read.
             let moved = carry.follow(&read, &to);
-            if formula::same(&moved, &to) {
+            let adjusted = formula::same(&moved, &to);
+            // A reference that the adjustment lost is a change nobody typed,
+            // but the formula is broken by it.
+            if adjusted && !formula::loses(&read, &moved) {
                 // Another number for a link is no change to the text a person
                 // sees; another name for a sheet is one Excel made.
                 if formula::same(&carry.naming.relink(&stored), &to) {
@@ -69,7 +74,8 @@ pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: C
                     FormulaDiff::Adjusted
                 }
             } else {
-                let expected = (!formula::same(&moved, &stored)).then(|| carry.naming.written(&moved));
+                let expected = || if adjusted { fo.text.clone() } else { carry.naming.written(&moved) };
+                let expected = (!formula::same(&moved, &stored)).then(expected);
                 FormulaDiff::Changed { expected, moved: Some(moved), base: text(Some(fb)), other: text(Some(fo)) }
             }
         }

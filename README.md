@@ -34,7 +34,8 @@ next.
   Formulas are compared after Excel's own
   adjustment for inserted and deleted rows, so `=D30` becoming `=D31` under
   an inserted row is not a change, while a rewrite shows both formulas and
-  the one Excel would have kept (`expected`). A reference to another
+  the one Excel would have kept (`expected`). So does a formula that lost
+  what it read with a deleted row, column, or sheet (`#REF!`). A reference to another
   workbook (`[1]Prices!A1`) is compared by the file its number names.
   Formatting (cell formats, row heights, column widths, and row and column
   styles) is compared only with `--formats` or `--kind format`; hidden rows

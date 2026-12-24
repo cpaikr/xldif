@@ -136,11 +136,24 @@ impl<'a> Carry<'a> {
     }
 
     /// What a base formula should be in the other workbook, where the
-    /// formula in its place is `to`.
+    /// formula in its place is `to`. A reference to a sheet that was removed
+    /// is lost there, or as it was written.
     pub fn follow(&self, read: &[Token], to: &[Token]) -> Vec<Token> {
         let there: Vec<&Token> = to.iter().filter(|t| matches!(t, Token::Ref(_))).collect();
-        let same = |a: &Token, b: &Token| formula::same(std::slice::from_ref(a), std::slice::from_ref(b));
-        self.carried(read, |place, form| there.get(place).is_some_and(|t| same(form, t)))
+        let is_there = |place: usize, form: &Token| {
+            there.get(place).is_some_and(|t| formula::same(std::slice::from_ref(form), std::slice::from_ref(*t)))
+        };
+        let mut carried = self.carried(read, is_there);
+        let references = carried.iter_mut().filter(|t| matches!(t, Token::Ref(_)));
+        for (place, token) in references.enumerate() {
+            if let Token::Ref(r) = token
+                && r.sheet.as_deref().is_some_and(|sheet| self.naming.removed(sheet))
+                && let Some(lost) = r.without_sheet().map(Token::Ref).into_iter().find(|form| is_there(place, form))
+            {
+                *token = lost;
+            }
+        }
+        carried
     }
 
     /// What a base formula should be in the other workbook when it is not
