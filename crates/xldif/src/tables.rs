@@ -150,6 +150,11 @@ impl Table {
     }
 }
 
+/// The most pairs of tables of both sides that share a cell which are looked at.
+/// Excel lets no two tables of a sheet share one, so that only a damaged or
+/// hostile file has as many.
+const MAX_SHARED: usize = 1 << 16;
+
 /// The names, in lower case, of the tables that only one of the two workbooks
 /// has: those that were added, removed, or renamed.
 pub(crate) fn lone_names(base: &Workbook, other: &Workbook) -> HashSet<String> {
@@ -163,7 +168,8 @@ pub(crate) fn lone_names(base: &Workbook, other: &Workbook) -> HashSet<String> {
 /// The tables of a sheet pair that are one table, by their places on each side:
 /// those of one name, and then of those whose name is `lone` the ones on the
 /// same cells. A table that was made larger or smaller as it was renamed has at
-/// least half the cells of the smaller of the two still.
+/// least half the cells of the smaller of the two still. When there are too many
+/// to look at, none was renamed.
 pub(crate) fn paired(sheets: [&Sheet; 2], (rows, cols): (&Axis, &Axis), lone: &HashSet<String>) -> Vec<(usize, usize)> {
     let [base, other] = sheets.map(|sheet| &sheet.tables[..]);
     let by_name: HashMap<String, usize> = other.iter().zip(0..).map(|(t, j)| (t.name.to_lowercase(), j)).collect();
@@ -192,7 +198,10 @@ pub(crate) fn paired(sheets: [&Sheet; 2], (rows, cols): (&Axis, &Axis), lone: &H
     }
     // How many cells two tables share, and the first of them.
     let mut shared: HashMap<(usize, usize), (u64, (u32, u32))> = HashMap::new();
-    overlapping(pieces.iter().map(|piece| piece.2).enumerate().collect(), |a, b| {
+    let looked_at_all = overlapping(pieces.iter().map(|piece| piece.2).enumerate().collect(), |a, b| {
+        if shared.len() > MAX_SHARED {
+            return;
+        }
         let ((BASE, i, r), (OTHER, j, s)) = (pieces[a], pieces[b]) else { return };
         let first = (r.first_row.max(s.first_row), r.first_col.max(s.first_col));
         let last = (r.last_row.min(s.last_row), r.last_col.min(s.last_col));
@@ -200,6 +209,9 @@ pub(crate) fn paired(sheets: [&Sheet; 2], (rows, cols): (&Axis, &Axis), lone: &H
         let found = shared.entry((i, j)).or_insert((0, first));
         *found = (found.0 + size(&both), found.1.min(first));
     });
+    if !looked_at_all || shared.len() > MAX_SHARED {
+        return pairs;
+    }
     shared.retain(|(i, j), (cells, _)| *cells * 2 >= sizes[BASE][i].min(sizes[OTHER][j]));
     // Those with the most in common first. Tables don't overlap, so no two
     // pairs share the same first cell.

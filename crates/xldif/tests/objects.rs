@@ -2321,6 +2321,22 @@ fn formulas_read_a_renamed_table_under_its_new_name() {
     assert_eq!(summary(&other), (0, 1, 2));
 }
 
+/// Excel lets no two tables share a cell. A file with many that do would take
+/// memory for each two of them.
+#[test]
+fn tables_that_all_share_their_cells_are_not_looked_at_by_twos() {
+    let changes = |count: usize| {
+        let book = |name: &str| {
+            let names = (0..count).map(|n| table_part(&format!("{name}{n}"), "A1:C5", &["Item"], "", ""));
+            tabled(&TABLE_LINES, &names.collect::<Vec<_>>(), "")
+        };
+        let found = table_changes(&book("Sales"), &book("Costs"));
+        (found.len(), found.iter().filter(|text| text.contains("name: ")).count())
+    };
+    assert_eq!(changes(20), (20, 20));
+    assert_eq!(changes(260), (520, 0));
+}
+
 #[test]
 fn tables_are_read_from_parts_that_say_less() {
     let read = |table: &str| {
