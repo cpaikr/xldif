@@ -582,6 +582,16 @@ fn a_threshold_follows_the_cell_it_reads() {
     }
     assert_eq!(changes(&bar("B2:B8", "$C$5"), &bar("B3:B9", "$C$6")), [""; 0]);
     assert_eq!(changes(&bar("B2:B8", "$C$5"), &bar("B3:B9", "$C$7")).len(), 1);
+    // On a sheet that was renamed.
+    let named = |name: &str, value: &str| {
+        let (main, rows) = (xldif_fixtures::raw::MAIN_NS, labelled(&LINES));
+        let rules = bar("B2:B8", value);
+        let entry = format!(r#"<worksheet xmlns="{main}"><sheetData>{rows}</sheetData>{rules}</worksheet>"#);
+        let book = xldif_fixtures::raw::RawBook::new().sheet_part("Entry", &entry);
+        read_bytes(book.sheet(name, &labelled(LISTS.1)).build()).unwrap()
+    };
+    let renamed = both_ways(&named("Lists", "Lists!$B$2"), &named("Codes", "Codes!$B$2"));
+    assert_eq!(renamed, [[""; 0]; 2]);
     // Which threshold reads the cell is said, and a number is one.
     let number = changes(&on("B2:B8", &scale("num", "$C$5")), &on("B3:B9", &scale("num", "5.5")));
     assert_eq!(number.len(), 1);
@@ -2314,11 +2324,36 @@ fn formulas_read_a_renamed_table_under_its_new_name() {
     // A table elsewhere on the sheet is another one.
     let other = tabled(&TABLE_LINES, &[table("Costs", "A7:C8")], "SUM(Costs[Amount])");
     assert_eq!(table_changes(&base, &other), ["onlyBase A1:C5→-", "onlyOther -→A7:C8"]);
+    // So is one on fewer than half its cells.
+    let other = tabled(&TABLE_LINES, &[table("Costs", "A4:C8")], "SUM(Costs[Amount])");
+    assert_eq!(table_changes(&base, &other), ["onlyBase A1:C5→-", "onlyOther -→A4:C8"]);
+    let other = tabled(&TABLE_LINES, &[table("Costs", "A3:C7")], "SUM(Costs[Amount])");
+    assert_eq!(table_changes(&base, &other), ["changed A1:C5→A3:C7 name: Sales → Costs range: A1:C5 → A3:C7"]);
     // Of two on cells it had, the one with more of them. What is no table's
     // name is left as it is.
-    let both = [table("Rest", "A4:C5"), table("Costs", "A1:C3")];
+    let both = [table("Rest", "A1:C2"), table("Costs", "A3:C5")];
     let other = tabled(&TABLE_LINES, &both, "SUM(Costs[Amount])");
     assert_eq!(summary(&other), (0, 1, 2));
+}
+
+/// Rows that say nothing but which table they add up are told apart by its name.
+#[test]
+fn rows_that_read_renamed_tables_stay_paired() {
+    let book = |year: &str, first: u32| {
+        let mut book = xldif_fixtures::raw::RawBook::new().sheet("Data", &labelled(&TABLE_LINES));
+        let mut sums = String::new();
+        for (n, (month, range)) in (1..).zip([("Jan", "A1:C2"), ("Feb", "A3:C4"), ("Mar", "A7:C8")]) {
+            let part = table_part(&format!("{month}{year}"), range, &["Item", "Qty", "Amount"], "", STRIPED);
+            let path = format!("tables/table{n}.xml");
+            book = book.sheet_rel("table", &format!("../{path}")).part(&format!("xl/{path}"), part.as_bytes());
+            let value = first + n;
+            let cell = format!(r#"<c r="A{n}"><f>SUM({month}{year}[Amount])</f><v>{value}</v></c>"#);
+            sums.extend([format!(r#"<row r="{n}">"#), cell, "</row>".into()]);
+        }
+        read_bytes(book.sheet("Sums", &sums).build()).unwrap()
+    };
+    let s = compare("a", &book("", 0), "b", &book("24", 10), CompareOptions::default()).summary;
+    assert_eq!((s.rows_only_base, s.rows_only_other, s.formula, s.formulas_adjusted, s.objects), (0, 0, 0, 3, 3));
 }
 
 /// Excel lets no two tables share a cell. A file with many that do would take
