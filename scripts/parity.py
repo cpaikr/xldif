@@ -48,11 +48,27 @@ def xldif(exe: str, *args: str) -> dict:
     return env["result"]
 
 
+def table_formula(table: DataTableFormula) -> str:
+    """A data table as Excel shows it. openpyxl has its attributes as the file
+    writes them."""
+
+    def on(flag) -> bool:
+        return flag in (True, "1", "true")
+
+    first = "#REF!" if on(table.del1) else table.r1 or ""
+    second = "#REF!" if on(table.del2) else table.r2 or ""
+    if on(table.dt2D):
+        return f"=TABLE({first},{second})"
+    return f"=TABLE({first},)" if on(table.dtr) else f"=TABLE(,{first})"
+
+
 def theirs_formula(value, data_type: str) -> str | None:
     """The formula text openpyxl read, by its cell type: a text cell that
     merely starts with "=" is not a formula."""
-    if data_type != "f" or isinstance(value, DataTableFormula):
+    if data_type != "f":
         return None
+    if isinstance(value, DataTableFormula):
+        return table_formula(value)
     if isinstance(value, ArrayFormula):
         return value.text
     return value
@@ -123,9 +139,7 @@ def check_book(exe: str, path: str, label: str, show: bool, tally: Counter) -> N
                 report(tally, show, label, name, coord, "cell only in openpyxl", None, raw)
                 continue
             expected_formula = theirs_formula(raw, raw_type)
-            if mine.get("formulaKind") == "dataTable":
-                tally["skipped: data table formula"] += 1
-            elif expected_formula is not None or "formula" in mine:
+            if expected_formula is not None or "formula" in mine:
                 got = "=" + mine["formula"] if "formula" in mine else None
                 if got != expected_formula:
                     report(tally, show, label, name, coord, "formula differs", got, expected_formula)

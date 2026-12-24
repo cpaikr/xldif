@@ -83,7 +83,8 @@ pub enum FormulaKind {
     Shared,
     /// An array formula; only the anchor cell carries it.
     Array,
-    /// A what-if data table.
+    /// A what-if data table: `text` is `TABLE(row input, column input)`, as
+    /// Excel shows it.
     DataTable,
 }
 
@@ -94,7 +95,7 @@ pub struct Formula {
     pub text: String,
     /// The `si` index linking a shared formula's cells.
     pub shared_index: Option<u32>,
-    /// The range an anchor covers (shared or array).
+    /// The range an anchor covers (shared, array, or data table).
     pub range: Option<String>,
 }
 

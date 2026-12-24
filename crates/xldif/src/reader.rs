@@ -737,7 +737,8 @@ fn parse_cell_children(p: &mut Parser<'_>) -> Result<RawCell, Error> {
                     };
                     let shared_index = e.attr("si").and_then(|v| v.parse().ok());
                     let range = e.attr("ref").map(str::to_owned);
-                    let text = p.text_until_end(&[])?;
+                    let stored = p.text_until_end(&[])?;
+                    let text = if kind == FormulaKind::DataTable { table_formula(&e) } else { stored };
                     raw.formula = Some(Formula { kind, text, shared_index, range });
                 }
                 _ => p.skip_element()?,
@@ -747,6 +748,27 @@ fn parse_cell_children(p: &mut Parser<'_>) -> Result<RawCell, Error> {
             Event::Eof => return Err(Error::new(ErrorCode::InvalidXml, "a cell is not closed")),
         }
     }
+}
+
+/// The formula of a data table as Excel shows it, `TABLE(row input, column
+/// input)`. The file has only the input cells: `r1` and `r2` of a table with
+/// two (`dt2D`), and otherwise `r1`, a row input when `dtr` says so. A deleted
+/// one is flagged (`del1`, `del2`). That Excel saves these attributes was
+/// observed; which of the inputs is the row's is from ECMA-376 (Part 1,
+/// 18.3.1.40), unverified.
+fn table_formula(e: &Element) -> String {
+    let input = |cell: &str, deleted: &str| {
+        if truthy(e.attr(deleted)) { "#REF!" } else { e.attr(cell).unwrap_or_default() }
+    };
+    let first = input("r1", "del1");
+    let [row, column] = if truthy(e.attr("dt2D")) {
+        [first, input("r2", "del2")]
+    } else if truthy(e.attr("dtr")) {
+        [first, ""]
+    } else {
+        ["", first]
+    };
+    format!("TABLE({row},{column})")
 }
 
 /// Types a cell's stored value by its `t` attribute. `Err` carries raw text

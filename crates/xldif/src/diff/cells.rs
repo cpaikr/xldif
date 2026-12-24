@@ -46,7 +46,7 @@ pub(super) enum FormulaDiff {
 
 pub(super) fn diff_formulas(fb: Option<&Formula>, fo: Option<&Formula>, carry: Carry<'_>) -> FormulaDiff {
     fn usable(f: Option<&Formula>) -> Option<&Formula> {
-        f.filter(|f| f.kind != FormulaKind::DataTable && !f.text.is_empty())
+        f.filter(|f| !f.text.is_empty())
     }
     let text = |f: Option<&Formula>| f.map(|f| f.text.clone());
     match (usable(fb), usable(fo)) {

@@ -36,8 +36,9 @@ pub fn basic() -> Result<Workbook, XlsxError> {
     Ok(book)
 }
 
-/// Values of every type, Excel-style shared and array formulas, rich text
-/// with phonetic runs, escapes, and a hidden sheet, assembled from raw XML.
+/// Values of every type, Excel-style shared and array formulas, data tables,
+/// rich text with phonetic runs, escapes, and a hidden sheet, assembled from
+/// raw XML.
 pub fn edge_cases() -> Vec<u8> {
     raw::RawBook::new()
         .shared_strings(
@@ -57,7 +58,11 @@ pub fn edge_cases() -> Vec<u8> {
                <row r="3"><c r="A3"><v>3</v></c><c r="B3"><f t="shared" si="0"/><v>6</v></c></row>
                <row r="5"><c r="A5"><f>SUM(A1:A3)</f><v>6</v></c></row>
                <row r="7"><c r="A7"><f t="array" ref="A7:A8">A1:A2*10</f><v>10</v></c></row>
-               <row r="8"><c r="A8"><v>20</v></c></row>"#,
+               <row r="8"><c r="A8"><v>20</v></c></row>
+               <row r="10"><c r="B10"><f t="dataTable" ref="B10:C11" dt2D="1" dtr="1" r1="A1" r2="A2"/><v>1</v></c><c r="C10"><v>2</v></c></row>
+               <row r="11"><c r="B11"><v>3</v></c><c r="C11"><v>4</v></c></row>
+               <row r="13"><c r="B13"><f t="dataTable" ref="B13:B13" dt2D="0" dtr="1" r1="A1"/><v>5</v></c><c r="D13"><f t="dataTable" ref="D13:D13" dt2D="0" dtr="0" r1="A3"/><v>6</v></c></row>
+               <row r="15"><c r="B15"><f t="dataTable" ref="B15:B15" dt2D="1" dtr="1" r1="A1" r2="A2" del2="1"/><v>7</v></c></row>"#,
         )
         .build()
 }

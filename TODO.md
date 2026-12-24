@@ -30,13 +30,6 @@ Numbers are never reused; a missing one has landed.
 
 ### Reproduced: wrong or missing results
 
-5. **Data tables.** Changing the input cell (`r1`) reports nothing, and a
-   formula replaced by a data table reads as a formula removed. `r1`, `r2`,
-   `dt2D`, `dtr`, `del1`, and `del2` are not read. Decided: read the text as
-   Excel shows it, `TABLE(row input, column input)`: `TABLE(r1,r2)` with
-   `dt2D`, `TABLE(r1,)` with `dtr`, `TABLE(,r1)` otherwise, and `#REF!` for a
-   deleted input. (Excel saves `<f t="dataTable" ref r1 [r2] dt2D dtr [ca]/>`;
-   which input is the row's is from ECMA-376, not seen.)
 6. **Written-out defaults differ from absent ones:** `horizontal="general"`,
    `vertical="bottom"`, and a row height of `15` against `15.0`.
    (Excel itself writes `horizontal="general"`, `vertical="bottom"`,

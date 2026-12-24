@@ -277,6 +277,22 @@ fn a_workbook_the_model_holds_entirely_has_no_such_warning() {
     }
 }
 
+#[test]
+fn a_data_table_reads_as_excel_shows_it() {
+    let formula = |attributes: &str| {
+        let cell = format!(r#"<row r="5"><c r="C5"><f t="dataTable" ref="C5:D9" {attributes}/><v>1</v></c></row>"#);
+        let book = read_bytes(RawBook::new().sheet("S", &cell).build()).unwrap();
+        xldif::views::cells(&book, &book.sheets[0], None, None).cells[0].formula.clone().unwrap()
+    };
+    assert_eq!(formula(r#"dt2D="1" dtr="1" r1="B1" r2="B2""#), "TABLE(B1,B2)");
+    assert_eq!(formula(r#"dt2D="0" dtr="1" r1="B1""#), "TABLE(B1,)");
+    assert_eq!(formula(r#"dt2D="0" dtr="0" r1="B1" ca="1""#), "TABLE(,B1)");
+    assert_eq!(formula(r#"r1="B1""#), "TABLE(,B1)");
+    assert_eq!(formula(r#"dt2D="1" dtr="1" r1="B1" r2="B2" del1="1""#), "TABLE(#REF!,B2)");
+    assert_eq!(formula(r#"dt2D="1" dtr="1" r1="B1" del2="1""#), "TABLE(B1,#REF!)");
+    assert_eq!(formula(r#"r1="B1" del1="1""#), "TABLE(,#REF!)");
+}
+
 /// A writer other than Excel can name a currency built-in by id alone.
 /// Display then uses the code Korean Excel supplies, while the format
 /// property keeps the id, which is all the file says.

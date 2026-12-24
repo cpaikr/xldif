@@ -1063,3 +1063,56 @@ fn rows_of_formulas_into_a_renamed_sheet_pair() {
     assert_eq!((c.summary.rows_only_base, c.summary.rows_only_other), (0, 0), "{:?}", c.summary);
     assert_eq!((c.summary.value, c.summary.formula, c.summary.formulas_adjusted), (24, 0, 24));
 }
+
+/// A sheet of these rows, each the XML of its cells but for the row number,
+/// which stands where they have `{r}`.
+fn rows(cells: &[&str]) -> xldif::model::Workbook {
+    let row = |(r, cells): (usize, &&str)| format!(r#"<row r="{r}">{}</row>"#, cells.replace("{r}", &r.to_string()));
+    let rows: String = (1..).zip(cells).map(row).collect();
+    read_bytes(xldif_fixtures::raw::RawBook::new().sheet("S", &rows).build()).unwrap()
+}
+
+fn text(at: &str, text: &str) -> String {
+    format!(r#"<c r="{at}{{r}}" t="inlineStr"><is><t>{text}</t></is></c>"#)
+}
+
+/// `base => other` of each formula change, with what was expected and the
+/// properties.
+fn formula_changes(base: &xldif::model::Workbook, other: &xldif::model::Workbook) -> Vec<String> {
+    let c = compare("a", base, "b", other, CompareOptions::default());
+    let one = |c: &&Change| {
+        let side = |l: &Option<xldif::diff::Location>| {
+            let l = l.as_ref().unwrap();
+            format!("{} {}", l.range().or(l.cell()).unwrap(), l.formula.as_deref().unwrap_or("-"))
+        };
+        let expected = c.expected.as_ref().map(|e| format!(", expected {e}")).unwrap_or_default();
+        let properties: String =
+            c.properties.iter().map(|p| format!(", {} {} => {}", p.name, p.base, p.other)).collect();
+        format!("{} => {}{expected}{properties}", side(&c.base), side(&c.other))
+    };
+    formulas(&c).iter().map(one).collect()
+}
+
+#[test]
+fn a_data_tables_input_is_part_of_its_formula() {
+    let book = |table: &str, above: &[&str]| {
+        let [rate, term, head] = ["rate", "term", "result"].map(|label| text("A", label));
+        let inputs = [rate + r#"<c r="B{r}"><v>7</v></c>"#, term + r#"<c r="B{r}"><v>12</v></c>"#];
+        let table = [head + r#"<c r="B{r}"><v>1</v></c><c r="C{r}">"# + table + "<v>5</v></c>"];
+        let lines: Vec<&str> = above.iter().copied().chain(inputs.iter().chain(&table).map(String::as_str)).collect();
+        rows(&lines)
+    };
+    let table = |attributes: &str| format!(r#"<f t="dataTable" ref="C3:C3" {attributes}/>"#);
+    let base = book(&table(r#"dt2D="1" dtr="1" r1="B1" r2="B2""#), &[]);
+    let changes = |other: &str| formula_changes(&base, &book(other, &[]));
+    assert_eq!(changes(&table(r#"dt2D="1" dtr="1" r1="B2" r2="B1""#)), ["C3 TABLE(B1,B2) => C3 TABLE(B2,B1)"]);
+    assert_eq!(changes(&table(r#"dt2D="0" dtr="1" r1="B1""#)), ["C3 TABLE(B1,B2) => C3 TABLE(B1,)"]);
+    assert_eq!(changes("<f>B1*B2</f>"), ["C3 TABLE(B1,B2) => C3 B1*B2"]);
+    // Its inputs move with the rows above them, and one that was deleted is
+    // lost.
+    let added = text("A", "added");
+    let moved = book(r#"<f t="dataTable" ref="C4:C4" dt2D="1" dtr="1" r1="B2" r2="B3"/>"#, &[&added]);
+    assert_eq!(formula_changes(&base, &moved), [""; 0]);
+    let lost = changes(&table(r#"dt2D="1" dtr="1" r1="B1" r2="B2" del2="1""#));
+    assert_eq!(lost, ["C3 TABLE(B1,B2) => C3 TABLE(B1,#REF!)"]);
+}
