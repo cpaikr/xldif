@@ -1586,6 +1586,23 @@ fn a_data_bar_is_both_its_halves() {
     let pair = two(["{A}", "{B}"], ["{A}", "{B}"]);
     assert_eq!(objects(&pair, &two(["{A}", "{B}"], ["{B}", "{A}"])), [""; 0]);
     assert_eq!(objects(&pair, &two(["{B}", "{A}"], ["{A}", "{B}"])).len(), 2);
+    // An id may be written in letters of either case, and on a line of its own.
+    assert_eq!(objects(&pair, &two(["\n{a}\n", "{b}"], ["{A}", "{B}"])), [""; 0]);
+    assert_eq!(objects(&pair, &two(["{b}", "{a}"], ["{A}", "{B}"])).len(), 2);
+    // Two rules with one id have a half each.
+    let (plain, solid) = (half(r#" id="{A}""#, ""), half(r#" id="{A}""#, r#" gradient="0""#));
+    let shared =
+        |halves: [&str; 2]| book(&[("B2:B5", "{A}"), ("C2:C5", "{A}")], &[("B2:B5", halves[0]), ("C2:C5", halves[1])]);
+    assert_eq!(objects(&pair, &shared([&plain, &solid])), [""; 0]);
+    assert_eq!(objects(&pair, &shared([&solid, &plain])).len(), 2);
+
+    // The formula of the second half says when the bar is shown.
+    let shown = |when: &str| {
+        let half = half(r#" id="{A}""#, "").replace("</x14:cfRule>", &format!("<xm:f>{when}</xm:f></x14:cfRule>"));
+        book(&[("B2:B5", "{A}")], &[("B2:B5", &half)])
+    };
+    assert_eq!(shown("B2&gt;1").sheets[0].conditional_formats[0].formulas, ["B2>1"]);
+    assert_eq!(objects(&shown("B2&gt;1"), &shown("B2&gt;2")).len(), 1);
 
     // One with no id, or whose rule is not there, says nothing.
     let alone = book(&[("B2:B5", "{A}")], &[]);
@@ -1593,6 +1610,10 @@ fn a_data_bar_is_both_its_halves() {
         assert_eq!(objects(&alone, &book(&[("B2:B5", "{A}")], &[("B2:B5", &half(id, ""))])), [""; 0]);
     }
     assert_eq!(objects(&alone, &one).len(), 1);
+    // Nor does it keep the halves after it from their rules.
+    let beside =
+        book(&[("B2:B5", "{A}")], &[("C2:C5", &half(r#" id="{0}""#, "")), ("B2:B5", &half(r#" id="{A}""#, ""))]);
+    assert_eq!(objects(&one, &beside), [""; 0]);
     // With a priority it is a rule of its own, whatever its id.
     let own = book(&[("B2:B5", "{A}")], &[("C2:C5", &half(r#" priority="2" id="{A}""#, ""))]);
     assert_eq!(objects(&alone, &own), ["conditionalFormat OnlyOther C2:C5"]);

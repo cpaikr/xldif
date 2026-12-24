@@ -249,10 +249,16 @@ pub fn data_validation(e: &Element, p: &mut Parser<'_>) -> Result<RangeRule, Err
 #[derive(Default)]
 pub struct ConditionalFormats {
     rules: Vec<RangeRule>,
-    /// The rules with a second half, by their places, and the id both have.
-    halved: Vec<(usize, String)>,
-    /// What the second halves say, and their formulas, by their ids.
-    halves: HashMap<String, (String, Vec<String>)>,
+    /// The rules that name a second half: its id, and the rule's place.
+    halved: Vec<(String, usize)>,
+    /// The second halves: the id, what each says, and its formulas.
+    halves: Vec<(String, String, Vec<String>)>,
+}
+
+/// The id of a rule's halves, the same however a program writes it. It is a
+/// GUID, so its letters may be of either case.
+fn half_id(id: &str) -> String {
+    id.trim().to_ascii_uppercase()
 }
 
 impl ConditionalFormats {
@@ -318,7 +324,7 @@ impl ConditionalFormats {
         };
         // The id of the rule's other half. Excel gives the two another one each
         // time it saves.
-        let mut id = c.attr("id").unwrap_or_default().to_owned();
+        let mut id = half_id(c.attr("id").unwrap_or_default());
         // Formulas apart from the other children (color scales, data bars, icon
         // sets).
         let mut formulas = Vec::new();
@@ -328,7 +334,7 @@ impl ConditionalFormats {
                 Event::Start(child) => match child.name.as_str() {
                     "formula" | "f" => formulas.push(p.text_until_end(&[])?),
                     "dxf" => style = Some(read_dxf(p)?.into()),
-                    "extLst" => id = p.text_of("id", &[])?,
+                    "extLst" => id = half_id(&p.text_of("id", &[])?),
                     _ => {
                         rest.push_str("; ");
                         describe(&mut rest, &child, p)?;
@@ -343,15 +349,13 @@ impl ConditionalFormats {
         // nothing by itself ([MS-XLSX] 2.6.27).
         if extension && c.attr("priority").is_none() {
             if !id.is_empty() {
-                let half = self.halves.entry(id).or_default();
-                half.0.extend(attributes(c, &["type", "id"]).iter().flat_map(|a| ["; ", a.as_str()]));
-                half.0.push_str(&rest);
-                half.1.append(&mut formulas);
+                let says: String = attributes(c, &["type", "id"]).iter().flat_map(|a| ["; ", a.as_str()]).collect();
+                self.halves.push((id, says + &rest, formulas));
             }
             return Ok(());
         }
         if !id.is_empty() && !extension {
-            self.halved.push((self.rules.len(), id));
+            self.halved.push((id, self.rules.len()));
         }
         let mut attrs = attributes(c, &["priority", "dxfId", "id"]);
         attrs.extend(style.is_some().then(|| "style=".to_owned()));
@@ -368,10 +372,15 @@ impl ConditionalFormats {
     }
 
     /// The rules, with both halves of each. A half whose rule is not there is
-    /// left out, as Excel does.
+    /// left out, as Excel does. Of rules that share an id, each has one half, in
+    /// the order of the file.
     pub fn finish(mut self) -> Vec<RangeRule> {
-        for (place, id) in self.halved {
-            let Some((says, formulas)) = self.halves.remove(&id) else { continue };
+        self.halved.sort();
+        self.halves.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut halves = self.halves.into_iter().peekable();
+        for (id, place) in self.halved {
+            while halves.next_if(|half| half.0 < id).is_some() {}
+            let Some((_, says, formulas)) = halves.next_if(|half| half.0 == id) else { continue };
             let RangeRule { rule: Text([.., rest]), formulas: own, .. } = &mut self.rules[place];
             *rest = format!("{rest}{says}").into();
             own.extend(formulas);

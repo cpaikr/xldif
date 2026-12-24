@@ -121,7 +121,8 @@ when Excel only wrote them another way:
 - A rule says the same whether Excel keeps it among the sheet's older rules or
   with its newer ones, where it puts a drop-down that takes its entries from
   another sheet. A data bar has two halves, and its text two `dataBar{…}`: the
-  first is what Excel 2007 shows, the second what newer versions do.
+  first has the colour, for every version of Excel; the second has the
+  thresholds, lengths, border, and axis that versions after 2007 use.
 - A drop-down whose items hold commas shows them quoted, and each quote twice:
   `"""1,000"",2"` offers `1,000` and `2`.
 - A comment is always listed, on inserted and deleted rows too.
