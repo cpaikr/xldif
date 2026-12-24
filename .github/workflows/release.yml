@@ -1,7 +1,8 @@
 name: Release
 
-# Publishing is deliberate: a maintainer pushes a `v*` tag whose version
-# matches Cargo.toml. Ordinary work never pushes tags.
+# Publishing is deliberate: a maintainer pushes a `v<major>.<minor>.<patch>`
+# tag for a commit on main whose version matches Cargo.toml. Ordinary work
+# never pushes tags.
 on:
   push:
     tags: ['v*']
@@ -24,35 +25,75 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: 1.89.0
       TARGET: x86_64-pc-windows-msvc
+      XLDIF_NO_UPDATE_CHECK: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0 # main's history, for the next step
+      - name: The tag is a stable release of main
+        shell: bash
+        # GitHub serves the newest published release to every update check,
+        # and xldif accepts only plain versions there: a prerelease would
+        # break them all.
+        run: |
+          number='(0|[1-9][0-9]*)'
+          if ! [[ $GITHUB_REF_NAME =~ ^v$number\.$number\.$number$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not v<major>.<minor>.<patch>"; exit 1
+          fi
+          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Cargo.toml says $version, not $GITHUB_REF_NAME"; exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main"; exit 1
+          fi
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: '3.13'
       - name: Set up Rust 1.89
         shell: bash
         run: rustup toolchain install 1.89.0 --profile minimal --target "$TARGET"
-      - name: Tag matches the workspace version
-        shell: bash
-        run: |
-          version=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
-          test "v$version" = "$GITHUB_REF_NAME"
       - name: Build
         shell: bash
-        run: cargo build --release --locked --target "$TARGET" -p xldif-cli
-        # Marks the executable as a release archive build, the only kind
-        # `xldif upgrade` replaces (crates/xldif-cli/src/upgrade.rs);
-        # source builds update through cargo.
+        # The C runtime is linked in, so xldif.exe runs on a Windows without
+        # the Visual C++ redistributable. XLDIF_ARCHIVE_TARGET marks it as a
+        # release archive's, the only kind `xldif upgrade` replaces
+        # (crates/dif-cli/src/upgrade.rs); a source build updates through
+        # cargo.
         env:
           XLDIF_ARCHIVE_TARGET: ${{ env.TARGET }}
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked --target "$TARGET" -p xldif-cli
       - name: Smoke test
         shell: bash
-        run: ./target/$TARGET/release/xldif.exe --version
+        # The version users will see, the mark `xldif upgrade` needs (without
+        # it, this release could never upgrade itself), and a report on two
+        # workbooks Excel saved.
+        run: |
+          exe=./target/$TARGET/release/xldif.exe
+          test "$("$exe" --version)" = "xldif ${GITHUB_REF_NAME#v}"
+          "$exe" version | grep -q '"installation":"release_archive"'
+          report=$RUNNER_TEMP/report.html
+          "$exe" compare fixtures/excel/excel-saved.xlsx fixtures/excel/excel-strict.xlsx --format html -o "$report"
+          grep -q '^<!doctype html>' "$report"
+          # An import names its DLL in plain ASCII.
+          if grep -aoiE '(vcruntime|msvcp)[0-9a-z_]*\.dll' "$exe"; then
+            echo "::error::xldif.exe needs the Visual C++ redistributable"; exit 1
+          fi
       - name: Package
         shell: bash
+        # Released versions upgrade to this archive by the rules they shipped
+        # with, and 0.2.0 to 0.4.1 accept exactly these files (PLAN.md,
+        # "Upgrade"). A test reads `files` and holds it to that. So the notices
+        # of what xldif.exe links go into the archive's LICENSE.md.
         run: |
+          files=(xldif.exe README.md LICENSE.md)
           name=xldif-${GITHUB_REF_NAME}-${TARGET}
           mkdir "$name"
           cp "target/$TARGET/release/xldif.exe" README.md LICENSE.md "$name"/
+          python scripts/notices.py "$name/LICENSE.md"
+          diff <(printf '%s\n' "${files[@]}" | sort) <(ls "$name" | sort)
           7z a "$name.zip" "$name" >/dev/null
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -73,10 +114,10 @@ jobs:
       - name: Write the release manifest
         shell: bash
         # xldif's update check and `xldif upgrade` read this through GitHub's
-        # latest-release link (crates/xldif-cli/src/release_check.rs owns its
-        # shape): the version, its tag, the source revision, and one entry
-        # per archive, named by its Rust target triple, with the SHA-256
-        # `xldif upgrade` verifies before it installs the archive.
+        # latest-release link (crates/dif-cli/src/release.rs owns its shape):
+        # the version, its tag, the source revision, and one entry per archive,
+        # named by its Rust target triple, with the SHA-256 `xldif upgrade`
+        # verifies before it installs the archive.
         run: |
           for archive in xldif-*.zip; do
             target=${archive#"xldif-$GITHUB_REF_NAME-"}
@@ -91,9 +132,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        # A draft first, published once every asset is attached, so the
-        # latest release never lacks its manifest or an archive it lists.
+        # Given assets, gh creates a draft, uploads them, and then publishes
+        # that same draft, so the latest release never lacks its manifest or an
+        # archive it lists. A failure deletes the draft. A re-run makes its
+        # own, and fails if the tag's release is already published.
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --generate-notes \
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes \
             xldif-*.zip release-manifest.json
-          gh release edit "$GITHUB_REF_NAME" --draft=false

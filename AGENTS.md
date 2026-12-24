@@ -47,18 +47,22 @@
 
 ## Release
 
-- `.github/workflows/release.yml` builds and publishes archives when a `v*`
-  tag matching the workspace version in `Cargo.toml` is pushed. The
-  workspace version is the version authority. The workflow runs only for
-  tags pushed by `sjunepark` (the maintainer); change the `if:` on its
-  `verify` and `build` jobs to add others. Never push tags or create
-  releases as part of ordinary implementation work.
+- `.github/workflows/release.yml` builds and publishes the archive when a
+  tag `v<x>.<y>.<z>` is pushed for a commit of `main` whose workspace version
+  in `Cargo.toml` it names. The workspace version is the version authority.
+  The workflow runs only for tags pushed by `sjunepark` (the maintainer);
+  change the `if:` on its `verify` and `build` jobs to add others. Never push
+  tags or create releases as part of ordinary implementation work.
 - To release: set the version in `Cargo.toml`, run `cargo update
   --workspace` so `Cargo.lock` carries it (the workflow builds with
   `--locked`), commit both, then push the `v*` tag for that commit.
 - The workflow publishes only after `ci.yml` passes on the tagged commit on
   every CI platform. If they fail, nothing is published. Rerun a runner
   failure; otherwise fix the cause and release a new version.
+- The archive holds exactly `xldif.exe`, `README.md`, and `LICENSE.md`,
+  because v0.2.0 to v0.4.1 upgrade to nothing else. So `scripts/notices.py`
+  appends the notices of everything the executable links to the packaged
+  `LICENSE.md`.
 
 ## Validation
 
