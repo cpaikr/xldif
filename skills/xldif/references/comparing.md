@@ -94,8 +94,8 @@ two serial numbers: date cells are then compared by `date`, and their
 | `externalLink` | workbook-level, under `objects`: a file another workbook is linked to on one side only (`onlyBase`, `onlyOther`), or a link that names another file on each side (`changed`, with both targets) |
 
 `summary.formulasAdjusted` counts formulas whose text differs only because
-Excel adjusted them for inserted or deleted rows; they are not listed and
-are not changes.
+Excel adjusted them for inserted, deleted, or moved rows; they are not
+listed and are not changes.
 
 ## Explain what matters
 

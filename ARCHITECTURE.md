@@ -48,8 +48,10 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
     is compared;
   - [carry.rs](crates/xldif/src/carry.rs): what a base formula, rule, name,
     or range should be in the other workbook: as Excel would have adjusted
-    it, or as written where the other workbook still has it so and nothing it
-    reads went elsewhere (a row typed over aligns as deleted and inserted);
+    it, or in another form that is no change where the other workbook has
+    that one. A row typed over aligns as one deleted and one inserted, so a
+    reference to it may be as far from the rows around it as it was, and a
+    range whose rows were sorted may be where it was among the others;
   - [styles.rs](crates/xldif/src/styles.rs): cell formats from `styles.xml`,
     resolved into comparable properties with symbolic colors;
   - [numfmt.rs](crates/xldif/src/numfmt.rs): number format codes rendered

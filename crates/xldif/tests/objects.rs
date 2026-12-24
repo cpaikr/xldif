@@ -682,6 +682,16 @@ fn a_rule_that_was_not_touched_is_no_change_where_a_row_was_typed_over() {
             let c = compare("a", &base, "b", &other, CompareOptions::default());
             assert!(of_kind(&c, kind).is_empty(), "{:?}", of_kind(&c, kind));
         }
+        // A rule on that row alone, which moved down a row with it.
+        let other = ruled(kind, &with_a_row_above(&typed_over("land")), &[("B5:C5", "B5&gt;$C$5")], LISTS);
+        let c = compare(
+            "a",
+            &ruled(kind, &LINES, &[("B4:C4", "B4&gt;$C$4")], LISTS),
+            "b",
+            &other,
+            CompareOptions::default(),
+        );
+        assert!(of_kind(&c, kind).is_empty(), "{:?}", of_kind(&c, kind));
         // The first or the last row of its own ranges, and all of them, on
         // which its formula reads the row above too.
         let rules: &[(&str, &str)] = &[("B2:B10", "B2&gt;0"), ("C4:C6", "C4&gt;C3"), ("B5", "$C$5&gt;0")];

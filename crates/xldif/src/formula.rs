@@ -2,7 +2,7 @@
 //!
 //! A formula is split into references and everything else. References are
 //! what move: [`shift`] offsets their relative parts (expanding a shared
-//! formula to the cells after its anchor), and [`remap`] carries them
+//! formula to the cells after its anchor), and [`SheetMap::adjust`] carries them
 //! through a row and column alignment, the way Excel adjusts a formula when
 //! rows or columns are inserted or deleted. Two formulas are the same when
 //! their tokens agree, ignoring spacing and the case of names.
@@ -63,6 +63,27 @@ impl Point {
             Self::Row { .. } => None,
         }
     }
+
+    /// The point in another row and column, where it has one.
+    fn at(self, at_row: Option<u32>, at_col: Option<u32>) -> Self {
+        match self {
+            Self::Cell { row, col, row_abs, col_abs } => {
+                Self::Cell { row: at_row.unwrap_or(row), col: at_col.unwrap_or(col), row_abs, col_abs }
+            }
+            Self::Row { row, abs } => Self::Row { row: at_row.unwrap_or(row), abs },
+            Self::Col { col, abs } => Self::Col { col: at_col.unwrap_or(col), abs },
+        }
+    }
+}
+
+/// The first and last of the rows, or of the columns, that cells span.
+pub type Span = (u32, u32);
+
+/// The rows and the columns that a reference's cells span, by the points it
+/// is written with; `None` for the one it leaves out (`B:C`, `3:5`).
+pub fn spans(start: &Point, end: Option<&Point>) -> [Option<Span>; 2] {
+    let end = end.unwrap_or(start);
+    [Point::row, Point::col].map(|part| part(start).zip(part(end)).map(|(a, b)| (a.min(b), a.max(b))))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +108,14 @@ pub enum Target {
     Name(String),
     /// `#REF!`: the cells were deleted or shifted off the grid.
     Gone,
+}
+
+impl Target {
+    /// A reference written with these points, over other rows and columns.
+    pub fn over(start: &Point, end: Option<&Point>, [rows, cols]: [Option<Span>; 2]) -> Self {
+        let first = start.at(rows.map(|s| s.0), cols.map(|s| s.0));
+        Self::Cells { start: first, end: end.map(|end| end.at(rows.map(|s| s.1), cols.map(|s| s.1))) }
+    }
 }
 
 impl From<Range> for Target {
@@ -599,6 +628,24 @@ impl AxisMap {
         Self { max, ..Self::default() }
     }
 
+    /// Where a range's rows or columns are after the alignment: a deleted
+    /// end moves inward to the nearest surviving one, as Excel shrinks a
+    /// range when rows at its edge are deleted, a range whose rows moved
+    /// together goes with them, and every row is still every row. `None` when
+    /// nothing is left. A single row is a range of one.
+    pub fn adjust(&self, (lo, hi): Span) -> Option<Span> {
+        if self.is_whole((lo, hi)) {
+            return Some((lo, hi));
+        }
+        let (first, last) = self.left(lo, hi)?;
+        Some((self.map(first)?, self.map(last)?))
+    }
+
+    /// Whether these are all the rows or columns of the sheet.
+    pub fn is_whole(&self, span: Span) -> bool {
+        span == (1, self.max)
+    }
+
     /// Where `n` went when its own row or column was paired or moved; `None`
     /// for numbers the alignment only interpolates or deleted.
     pub fn exact(&self, n: u32) -> Option<u32> {
@@ -639,6 +686,34 @@ impl AxisMap {
         });
         let x = if same_blanks { Self::nth_free(&self.other_taken, o1, index) } else { o1.checked_add(1 + index) };
         x.filter(|&x| x < end)
+    }
+
+    /// The lines with a counterpart that `n` lies between, each with where it
+    /// went: the ordered pairs before and after it, where the sheet's edges
+    /// count as such, and the lines that moved, where one is nearer.
+    pub fn neighbours(&self, n: u32) -> [Option<(u32, u32)>; 4] {
+        let around = |sorted: &[(u32, u32)]| {
+            let before = sorted.partition_point(|p| p.0 < n);
+            let after = before + usize::from(sorted.get(before).is_some_and(|p| p.0 == n));
+            (before.checked_sub(1).map(|k| sorted[k]), sorted.get(after).copied())
+        };
+        let ((before, after), (moved_before, moved_after)) = (around(&self.pairs), around(&self.moves));
+        let edge = self.max.saturating_add(1);
+        let (before, after) = (before.unwrap_or((0, 0)), after.unwrap_or((edge, edge)));
+        [Some(before), Some(after), moved_before.filter(|m| m.0 > before.0), moved_after.filter(|m| m.0 < after.0)]
+    }
+
+    /// Whether any of `lines` is more than a blank one.
+    pub fn holds_any(&self, lines: std::ops::Range<u32>) -> bool {
+        lines.start < lines.end
+            && (self.ordered(lines.clone()).is_some()
+                || Self::between(&self.base_taken, lines.start.saturating_sub(1), lines.end) > 0)
+    }
+
+    /// The first and last ordered pair among `lines`.
+    pub fn ordered(&self, lines: std::ops::Range<u32>) -> Option<[(u32, u32); 2]> {
+        let [from, to] = [lines.start, lines.end].map(|n| self.pairs.partition_point(|p| p.0 < n));
+        (from < to).then(|| [self.pairs[from], self.pairs[to - 1]])
     }
 
     /// The gap an unpaired base number lies in: the pair before it
@@ -747,6 +822,16 @@ pub struct SheetMap {
 }
 
 impl SheetMap {
+    /// What Excel makes of a reference to these cells for the inserted,
+    /// deleted, and moved rows and columns the alignment describes; `None`
+    /// when nothing is left of them.
+    pub fn adjust(&self, start: &Point, end: Option<&Point>) -> Option<Target> {
+        let [rows, cols] = spans(start, end);
+        let rows = rows.map(|s| self.rows.adjust(s).ok_or(())).transpose().ok()?;
+        let cols = cols.map(|s| self.cols.adjust(s).ok_or(())).transpose().ok()?;
+        Some(Target::over(start, end, [rows, cols]))
+    }
+
     /// The top left cell of what is left of a range, by its base numbers;
     /// `None` when nothing is.
     pub fn first_kept(&self, r: Range) -> Option<(u32, u32)> {
@@ -754,90 +839,20 @@ impl SheetMap {
     }
 }
 
-/// A cell range carried through an alignment the way Excel moves a range:
-/// its corners follow their rows and columns, a deleted corner moves inward,
-/// a range that moved whole goes along, and one with nothing left is `None`.
-pub fn map_range(r: Range, map: &SheetMap) -> Option<Range> {
-    let (first_row, last_row) = remap_span(r.first_row, r.last_row, &map.rows)?;
-    let (first_col, last_col) = remap_span(r.first_col, r.last_col, &map.cols)?;
-    Some(Range { first_row, first_col, last_row, last_col })
-}
-
-fn remap_point(p: &Point, rows: &AxisMap, cols: &AxisMap) -> Option<Point> {
-    Some(match *p {
-        Point::Cell { row, col, row_abs, col_abs } => {
-            Point::Cell { row: rows.map(row)?, col: cols.map(col)?, row_abs, col_abs }
-        }
-        Point::Row { row, abs } => Point::Row { row: rows.map(row)?, abs },
-        Point::Col { col, abs } => Point::Col { col: cols.map(col)?, abs },
-    })
-}
-
-/// The ends of a range's rows or columns after the alignment, the lower
-/// first: a deleted end moves inward to the nearest surviving row or column,
-/// as Excel shrinks a range when rows at its edge are deleted, a range whose
-/// rows moved together goes with them, and every row is still every row.
-/// `None` when nothing is left.
-fn remap_span(a: u32, b: u32, axis: &AxisMap) -> Option<(u32, u32)> {
-    let (lo, hi) = (a.min(b), a.max(b));
-    if (lo, hi) == (1, axis.max) {
-        return Some((lo, hi));
-    }
-    let (first, last) = axis.left(lo, hi)?;
-    Some((axis.map(first)?, axis.map(last)?))
-}
-
-/// A range's corners after the alignment.
-fn remap_range(start: &Point, end: &Point, rows: &AxisMap, cols: &AxisMap) -> Option<(Point, Point)> {
-    match (*start, *end) {
-        (
-            Point::Cell { row: r1, col: c1, row_abs: ra1, col_abs: ca1 },
-            Point::Cell { row: r2, col: c2, row_abs: ra2, col_abs: ca2 },
-        ) => {
-            let (r1, r2) = remap_span(r1, r2, rows)?;
-            let (c1, c2) = remap_span(c1, c2, cols)?;
-            Some((
-                Point::Cell { row: r1, col: c1, row_abs: ra1, col_abs: ca1 },
-                Point::Cell { row: r2, col: c2, row_abs: ra2, col_abs: ca2 },
-            ))
-        }
-        (Point::Row { row: a, abs: x }, Point::Row { row: b, abs: y }) => {
-            let (a, b) = remap_span(a, b, rows)?;
-            Some((Point::Row { row: a, abs: x }, Point::Row { row: b, abs: y }))
-        }
-        (Point::Col { col: a, abs: x }, Point::Col { col: b, abs: y }) => {
-            let (a, b) = remap_span(a, b, cols)?;
-            Some((Point::Col { col: a, abs: x }, Point::Col { col: b, abs: y }))
-        }
-        _ => None,
-    }
-}
-
-/// The formula as Excel would have adjusted it for the inserted, deleted,
-/// and moved rows and columns an alignment describes. `this` is how
-/// references without a sheet carry over; `sheet` looks up other sheets by
-/// name. References to sheets it does not know stay as they are: those of
-/// other workbooks, deleted ones, and 3-D spans.
-pub fn remap<'a>(tokens: &[Token], this: &'a SheetMap, sheet: impl Fn(&str) -> Option<&'a SheetMap>) -> Vec<Token> {
-    map_cells(tokens, |name, start, end| {
-        let Some(map) = name.map_or(Some(this), &sheet) else {
-            return Some(Target::Cells { start: *start, end: end.copied() });
-        };
-        Some(match end {
-            None => Target::Cells { start: remap_point(start, &map.rows, &map.cols)?, end: None },
-            Some(end) => {
-                let (start, end) = remap_range(start, end, &map.rows, &map.cols)?;
-                Target::Cells { start, end: Some(end) }
-            }
-        })
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{AxisMap, Point, Reference, SheetMap, Target, Token, remap, render, same, shift, tokenize};
+    use super::{AxisMap, Point, Reference, SheetMap, Target, Token, map_cells, render, same, shift, tokenize};
     use crate::carry::{Carry, Ways};
     use crate::links::Naming;
+
+    /// The formula as Excel would have adjusted it, given the maps of its own
+    /// sheet and of others.
+    fn remap<'a>(tokens: &[Token], this: &'a SheetMap, sheet: impl Fn(&str) -> Option<&'a SheetMap>) -> Vec<Token> {
+        map_cells(tokens, |name, start, end| match name.map_or(Some(this), &sheet) {
+            Some(map) => map.adjust(start, end),
+            None => Some(Target::Cells { start: *start, end: end.copied() }),
+        })
+    }
 
     /// The characters the tokenizer branches on.
     const ALPHABET: [char; 13] = ['[', ']', '\'', '"', '!', '#', ':', '$', 'A', '1', '(', ' ', 'é'];

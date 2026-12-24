@@ -64,11 +64,6 @@ Numbers are never reused; a missing one has landed.
     and no document says so.
 18. **`-o DIR`** on a folder says it exists and to pass `--force`; with
     `--force` it says it is a folder. Check for a folder first.
-21. **A total that ends on a row typed over, below an inserted row**, is
-    listed: `SUM(B6:B10)` became `SUM(B7:B11)` and `SUM(B7:B10)` was
-    expected. `carry.rs` accepts such a reference only as written. It could
-    also accept the place the replaced row had between its neighbours. Count
-    how often it happens on real workbooks first.
 22. **Rules that read the row above** are listed with the same text on both
     sides when the first row they cover is deleted (`B3<>B2` on `B3:B10`),
     and when any row is, for a whole column (`B1<>B1048576`: Excel wraps

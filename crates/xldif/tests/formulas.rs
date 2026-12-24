@@ -318,6 +318,34 @@ fn unchanged_range_over_rows_reordered_inside_it_is_not_a_change() {
 }
 
 #[test]
+fn a_reference_to_a_row_typed_over_follows_its_place() {
+    // A line was added at the top and the last line typed over: Excel moved
+    // the total and the reference down a row, and the total still ends on
+    // that line.
+    let sheet = |lines: &[[&'static str; 2]], total: &'static str, last: &'static str| -> Vec<[&'static str; 2]> {
+        [&[["Item", "Amount"]], lines, &[["Total", total], ["Last", last]]].concat()
+    };
+    let grids = |rows: &[[&'static str; 2]]| -> Vec<Vec<&'static str>> { rows.iter().map(|r| r.to_vec()).collect() };
+    let compare = |base: Vec<[&'static str; 2]>, other: Vec<[&'static str; 2]>| {
+        let (base, other) = (grids(&base), grids(&other));
+        let (base, other): (Vec<&[&str]>, Vec<&[&str]>) =
+            (base.iter().map(Vec::as_slice).collect(), other.iter().map(Vec::as_slice).collect());
+        run(&[("S", &base)], &[("S", &other)])
+    };
+    let lines = [["Rent", "10"], ["Wages", "20"], ["Fuel", "30"]];
+    let base = sheet(&lines, "=SUM(B2:B4)|60", "=B4|30");
+    let new = ["Audit", "5"];
+    let edited = [new, lines[0], lines[1], ["Unrelated", "777"]];
+    let c = compare(base.clone(), sheet(&edited, "=SUM(B3:B5)|807", "=B5|777"));
+    assert_eq!((c.summary.rows_only_base, c.summary.rows_only_other), (1, 2));
+    assert!(formulas(&c).is_empty(), "{:?}", formulas(&c));
+    // One that takes in the line added above is a change.
+    let c = compare(base, sheet(&edited, "=SUM(B2:B5)|812", "=B5|777"));
+    let f = formulas(&c);
+    assert_eq!(f.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["s0:formula:B5:B6"], "{f:?}");
+}
+
+#[test]
 fn a_range_on_rows_that_moved_together_goes_with_them() {
     // Loans, with a line of its own total, moved above the assets, and one
     // loan was repaid. What reads only those rows reads them there.

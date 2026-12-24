@@ -467,10 +467,12 @@ fn carried<'a>(
     // When the anchor's row or column was deleted, Excel writes the formula
     // for the first cell that is left. So the formula is filled there first,
     // and then carried over with that cell. With no cell left (every row of
-    // its ranges was typed over), it stays where it was written.
+    // its ranges was typed over), it goes where the ranges are.
     let to = &carry.this.to;
-    let kept = anchor(as_written.iter().filter_map(|&r| to.first_kept(r))).unwrap_or(written);
-    let at = to.rows.map(kept.0).zip(to.cols.map(kept.1)).unwrap_or(kept);
+    let kept = anchor(as_written.iter().filter_map(|&r| to.first_kept(r)));
+    let (kept, at) = kept
+        .and_then(|cell| Some((cell, (to.rows.map(cell.0)?, to.cols.map(cell.1)?))))
+        .unwrap_or_else(|| (written, written_for(&ranges).unwrap_or(written)));
     let fill = (i64::from(kept.0) - i64::from(written.0), i64::from(kept.1) - i64::from(written.1));
     numbers.place(rules, ranges, at, carry.naming, |tokens| {
         let filled = formula::shift(&carry.naming.read(tokens), fill.0, fill.1);
