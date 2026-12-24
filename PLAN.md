@@ -152,6 +152,12 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   removed and added. Of 67 kinds of invented schedules, 55 pair every column
   that way, also with one deleted, and 22 did before. 276 pairs of real
   workbooks and 2,400 random ones compare as before, in the same time.
+  A review then found tables where such numbers got in the way of the words
+  beside them, such as columns numbered 1 to 8 over their headings. Where words
+  tell the columns apart too, they are aligned with and without the numbers, and
+  the reading that more of the figures agree with is taken. Of 1,500 random
+  layouts with every figure new, 68 have a column that is paired wrongly or not
+  at all, 189 before that and 491 before numbers were read as headings.
 - Rules that newer Excel keeps elsewhere, and what a warning says. A drop-down
   that takes its entries from another sheet, a data bar's border and axis, an
   icon set of one's own, and a drop-down whose items hold commas are compared
@@ -164,15 +170,27 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
   a warning: iterative calculation, and precision as displayed. Values,
   formulas, and formats compare as before in 276 pairs of real workbooks and
   2,400 random ones.
+- Tables, the figures of pivot tables, and thresholds. A table's name, range,
+  columns, their formulas, totals, and style are compared
+  ([tables.rs](crates/xldif/src/tables.rs)). One that was renamed is known by its
+  cells, and the formulas that Excel wrote its new name into are no longer
+  listed. A column's formula that should have followed is listed with
+  `expected`, and so is the range of a table that leaves out a row it had. The
+  figures a pivot table fills count as computed, unless they were pasted as
+  values or typed over. A threshold of a color scale, data bar, or icon set that
+  reads a cell follows it like any formula. Of 36 real workbooks only 3 have
+  tables and 1 has pivot tables, so this rests on invented ones, among them 635
+  random pairs of tables, each compared both ways.
 
 **Next action:** the items of [TODO.md](TODO.md#audit-2026-12-24) in this
-order. 1 to 5 have landed, and 6 is begun.
+order. 1 to 5 and 8, the tables, have landed, and 6 and 7 are being worked on.
+The run ends with them: 56 to 60 and what stands under
+[Features](TODO.md#features) wait for the next one.
 
 6. The report: 27, 41, a bound on what it lists and writes (42), 46, 49, 51,
    its content security policy, runs over 20,000 rows; clean-ups and stale
    documents.
 7. Weak tests, by a sample of mutations (`cargo-mutants`).
-8. Tables, and row labels from dates ([Features](TODO.md#features)); 50, 56.
 
 **Assumed for the owner** (tell the next run to change any of these):
 
@@ -225,6 +243,15 @@ order. 1 to 5 have landed, and 6 is begun.
 - A date or time in the computer's own format (`[$-F800]`, `[$-F400]`) shows in
   ISO form, because the file doesn't say how Excel shows it. Alternative: as a
   Korean Windows does.
+- A figure where a pivot table stood in one workbook and none does in the other
+  counts as typed, since nothing else says that the pivot table is gone. So all
+  figures that differ are listed when one was refreshed and then pasted as
+  values. Alternative: count them as computed, and say that a pivot table went
+  away.
+- A table that leaves out a row at its end that was typed over is listed, as a
+  total is. Alternative: list only the row.
+- A table without a name or a range is left out with a warning. Alternative:
+  refuse the workbook, as for a part that is cut off.
 - Whether a sheet's protection has a password is not said, because the file
   keeps only a hash that is another one each time. Alternative: say that there
   is one, or that there is none.
@@ -257,7 +284,9 @@ order. 1 to 5 have landed, and 6 is begun.
   that it follows its rows when all of them are moved, even without a blank
   row at its edge, and that it gets longer when rows are inserted between them
   where they went;
-- that a reference to a deleted sheet reads `#REF!B2`.
+- that a reference to a deleted sheet reads `#REF!B2`;
+- whether Excel allows a name that belongs to a sheet and is also a table's. A
+  formula on that sheet that uses it is listed when the table is renamed.
 
 **For the owner to look at:** Excel for Mac is installed on this Mac, and
 some of these questions need Excel but not Windows: what a range does under
@@ -576,7 +605,10 @@ Implemented in M1 (`align.rs`, `diff.rs`); tuned on the private corpus.
      text in the sheet's top ten content rows, or a date there, or a number
      that is a year, a month, or a day. Which numbers are, the row decides
      (`heads` in `grid.rs`): a heading that changes with the figures would
-     keep its column from pairing.
+     keep its column from pairing. Where words tell the columns of that row
+     apart too, the columns are aligned with and without those numbers, and
+     the alignment that pairs more of the values that occur once on each side
+     is taken (`align_columns` in `axis.rs`).
    - Keys drop whitespace (Korean statements space out characters), case,
      and one leading outline marker ("Ⅰ.", "(1)", "1.", "가."), so a
      renumbered section still matches.

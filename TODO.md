@@ -51,8 +51,15 @@ Numbers are never reused; a missing one has landed.
     figure new, none pairs in a table without headings, or under dates that
     show only their weekday. With one deleted, none does either for 당기 and
     전기 over two columns each, three months under one word, or four quarters
-    under a year, and sometimes not for years beside a number that is no year.
-    To tell would take the headings of both workbooks at once.
+    under a year. A word over the closed months of a year (over 5, then 6 of 12)
+    moves the months under it, and records that look like years mislead where
+    their column's heading was put in or deleted.
+60. **A line that the other workbook has twice** can pair with the farther one
+    though the lines above it pair beside the nearer one. Which of the two is
+    taken depends on the order the two sheets are aligned in (`align_grids` in
+    `axis.rs`), and that is by a digest, so any edit can change it. Seen only
+    between unrelated workbooks: turning the order round changes 18 of 276 real
+    pairs, all of that kind.
 
 ### Reproduced: the report
 
