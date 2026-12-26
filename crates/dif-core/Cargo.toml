@@ -1,6 +1,6 @@
 [package]
 name = "dif-core"
-description = "What xldif, pptdif, and docdif share: Office packages, XML, sequence alignment, and text differences"
+description = "Office packages, XML, sequence alignment and text differences for xldif and pptdif"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -209,8 +209,8 @@ files still to read are in [TODO.md](TODO.md#audit-2026-12-24).
 
 **Assumed for the owner** (tell the next run to change any of these):
 
-- The two shared crates live in this repository, and pptdif and docdif pin
-  them to a commit. Alternative: a repository of their own.
+- The two shared crates live here. pptdif pins them to a commit. docdif
+  still has local copies and plans to migrate.
 - The `LICENSE.md` in a release archive has the notices of everything in the
   executable, because the versions released so far refuse an archive with a
   fourth file. Alternative: a file of its own, once nobody runs v0.4.1 or
@@ -329,24 +329,22 @@ on this Mac, and the version now on main upgraded itself to what they packed. Th
 build for Windows with the C++ runtime linked in has not run anywhere yet, so
 watch the `build` job.
 
-**When pptdif and docdif take the shared crates** (both still have copies of
-what is in them):
+**When docdif takes the shared crates** (pptdif already pins both):
 
-- `Alignment::moves` holds items whose content changed too. pptdif reports a
-  moved paragraph without comparing it (`Status::Moved` in its `diff.rs`), so
-  an edit in one would go unreported: compare every moved pair first.
+- `Alignment::moves` holds items whose content changed too. Compare every
+  moved pair so edits in a moved paragraph are reported.
 - An item whose label or content occurs once on each side pairs with that one
   or with none, no longer with what took its place, unless the rest of it says
   that the label was put on another item.
 - Large inputs in another order reach `alignment_fallback` less often.
-- With `dif-cli`, each states its `App`, implements `Tool`, and deletes its
+- With `dif-cli`, docdif states its `App`, implements `Tool`, and deletes its
   `envelope`, `http`, `release_check`, and `upgrade`. What `version` prints
   stays its own, with the key for the check (`release` in xldif,
   `releaseCheck` in docdif). docdif's commands need their 16 MB stack: start
   that thread inside its `Tool::run`.
 - xldif's `tests/release_check.rs` and `tests/upgrade.rs` cover what the crate
-  does. The other two need only what is their own: their names, their
-  workflow's list of files, and one upgrade.
+  does. Keep docdif's tests for its names, its workflow's list of files
+  and one upgrade.
 - The new executable is staged as `.dnew.exe` in docdif, where its releases so
   far say `.ddnew.exe`. One that an interrupted upgrade left stays.
 
@@ -368,7 +366,7 @@ output it is asked for (`-Fo…`, `-out:…`). Linting links nothing.
 |---|---|---|
 | Build or reuse | Build. Borrow ideas, and permissively licensed code with attribution | The GitHub survey (2026-11-10) found no tool that combines formatting diffs, row and column alignment, and an HTML report. workbooklens (Apache-2.0) compares by position; xlsx-review (MIT) aligns but skips formatting |
 | Language and layout | Rust workspace: `crates/xldif` (library, no process I/O) and `crates/xldif-cli` (clap, process contract) | Same boundaries, lints, and release tooling as dsdai |
-| Shared crates | `crates/dif-core` holds what the libraries of xldif, pptdif, and docdif had copied from one another: the package reader, the XML parser, sequence alignment, text differences, and the error codes. `crates/dif-cli` holds what their command lines had: one document per run, the JSON envelope, requests to GitHub, the release check, and `upgrade`. Both live here; the other two take them as Git dependencies pinned to a commit (`dif-core = { git = "https://github.com/cpaikr/xldif", rev = "…" }`) (2026-12-24) | pptdif's plan was to extract a crate once a fix had to land in both copies, and docdif's audit then fixed seven faults that the other two copies still had. A pinned commit keeps each tool's build and release its own, which a path to `../xldif` would not, and all three repositories are public, so CI needs no credentials. A repository of its own is the alternative if a fourth tool comes; until then it would only be one more to keep |
+| Shared crates | `crates/dif-core` holds what the libraries of xldif, pptdif, and docdif had copied from one another: the package reader, the XML parser, sequence alignment, text differences, and the error codes. `crates/dif-cli` holds what their command lines had: one document per run, the JSON envelope, requests to GitHub, the release check, and `upgrade`. Both live here. docdif still uses copies. pptdif takes the crates as Git dependencies pinned to one commit (`dif-core = { git = "https://github.com/cpaikr/xldif", rev = "…" }`) (2026-12-24) | pptdif's plan was to extract a crate once a fix had to land in both copies, and docdif's audit then fixed seven faults that the other two copies still had. A pinned commit keeps each tool's build and release its own, which a path to `../xldif` would not, and all three repositories are public, so CI needs no credentials. A repository of its own is the alternative if a fourth tool comes; until then it would only be one more to keep |
 | Workbook reader | Own read-only OOXML reader on `zip` + `quick-xml` | `calamine` cannot read styles, comments, or validation. `umya-spreadsheet` is a read/write object model that doesn't resolve effective formatting and isn't built around input bounds. A diff needs exact control over style inheritance, formulas, and hostile-input bounds |
 | File types | `.xlsx` and `.xlsm` (macros not diffed), read as saved. `.xls`, `.xlsb`, and password-protected workbooks are read through a copy Excel saves as `.xlsx`, where Excel is installed; elsewhere they fail with `unsupported_format` | A second reader for a binary format would double the format knowledge to keep right; Excel already has it, on every machine that runs xldif |
 | Values | Stored (cached) values; no recalculation, no Excel needed | Deterministic and portable. Warn on manual calculation, `fullCalcOnLoad`, formulas with no cached value, and date-system mismatches |

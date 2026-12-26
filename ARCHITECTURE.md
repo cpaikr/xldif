@@ -16,11 +16,9 @@ skills/xldif ──(xldif …; JSON on stdout)──► crates/xldif-cli ──�
 ```
 
 - [`crates/dif-core`](crates/dif-core/src/lib.rs) and
-  [`crates/dif-cli`](crates/dif-cli/src/lib.rs) are what `xldif`, `pptdif`,
-  and `docdif` share. Nothing in them knows a workbook from a presentation:
-  a tool passes its own words for messages (`package::Format`, `App`). The
-  other two take them as Git dependencies pinned to a commit of this
-  repository, so a change here reaches them only when they move that pin
+  [`crates/dif-cli`](crates/dif-cli/src/lib.rs) are format-neutral. Each tool
+  supplies its own words for messages (`package::Format`, `App`). `pptdif`
+  pins both crates to a commit here. `docdif` still carries its own copies
   ([PLAN.md](PLAN.md#decisions), "Shared crates"). `dif-core` holds:
   - [package.rs](crates/dif-core/src/package.rs): the bounded ZIP archive,
     member lookup, content types, and relationships;

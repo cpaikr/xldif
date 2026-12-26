@@ -6,8 +6,10 @@
   (values, formulas, formatting, workbook objects) with content-aligned rows
   and columns, and the `xldif` agent skill that drives it.
 - `crates/dif-core` and `crates/dif-cli` (the process contract, the release
-  check, and `upgrade`) are shared with `../pptdif` and `../docdif`, which
-  pin them to a commit of this repository. They know nothing about workbooks.
+  check, and `upgrade`) are format-neutral. `../pptdif` pins both to one
+  commit here. `../docdif` still has local copies. For a common fix, check
+  the Word implementation separately. When affected, port the fix and add a
+  synthetic Word regression in docdif.
 - `crates/xldif` owns every workbook rule and has no process I/O.
   `crates/xldif-cli` adapts it to the process contract.
   `crates/xldif-fixtures` writes synthetic test workbooks and is used only by

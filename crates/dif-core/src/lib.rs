@@ -1,5 +1,4 @@
-//! What `xldif`, `pptdif`, and `docdif` share: nothing here knows a
-//! workbook from a presentation.
+//! Format-neutral Office comparison primitives for `xldif` and `pptdif`.
 //!
 //! - [`package`]: the bounded ZIP container and its relationships.
 //! - [`xml`]: a pull parser over one part.
@@ -7,10 +6,8 @@
 //! - [`textdiff`]: which words of two texts differ.
 //! - [`Error`] and its codes, which the tools' JSON carries.
 //!
-//! The crate lives in xldif's repository; the other two take it as a Git
-//! dependency pinned to a revision (PLAN.md, "Shared crates"). A change here
-//! reaches them when they move that revision, so it must not depend on
-//! which of the three asks.
+//! `pptdif` pins this crate to a revision of xldif. `docdif` still uses
+//! its own modules (PLAN.md, "Shared crates").
 
 pub mod align;
 mod error;

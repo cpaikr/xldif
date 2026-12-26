@@ -1,5 +1,4 @@
-//! What the command lines of `xldif`, `pptdif`, and `docdif` share: nothing
-//! here knows a workbook from a presentation.
+//! Format-neutral command-line support for `xldif` and `pptdif`.
 //!
 //! - [`main`]: the process boundary: arguments in, one document and an exit
 //!   status out. A tool says what its command line does ([`Tool`]) and what
@@ -9,9 +8,8 @@
 //! - [`release_check`]: whether a newer release is published.
 //! - [`upgrade`]: replacing a release archive's executable with it.
 //!
-//! The crate lives in xldif's repository, and the other two take it as a Git
-//! dependency pinned to a revision, as they do `dif-core` (PLAN.md, "Shared
-//! crates").
+//! `pptdif` pins this crate and `dif-core` to the same revision of xldif.
+//! `docdif` still uses its own modules (PLAN.md, "Shared crates").
 
 mod envelope;
 mod http;
