@@ -1,0 +1,522 @@
+<!doctype html>
+<html lang="en" data-snapshot="9e3e26723521d82768459b4914c64e3fb7571f78">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Follow one new item through xldif’s Rust workbook reader, row alignment, formula comparison, JSON, HTML report and version history.">
+<title>Why does a new row count only once? · xldif architecture</title>
+<style>
+:root{
+  color-scheme: light;
+  --paper:#fbfaf7; --surface:#fff; --ink:#242a39; --muted:#535d72; --line:#d5d7df;
+  --leaf:#514391; --dark:#403379; --wash:#eeeafa; --blue:#00624d; --water:#dcf4e8;
+  --amber:#88440e; --grain:#fbedd8; --radius:12px;
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-size:100%; font-variant-numeric:tabular-nums; color:var(--ink);
+  background:var(--paper); scroll-padding-top:2rem;
+}
+*{box-sizing:border-box}
+body,figure,h1,h2,h3,p,dl,dd,ol,ul{margin:0}
+html,body{min-width:0}
+body{line-height:1.64;font-size:1.095rem;overflow-wrap:anywhere}
+a{color:var(--leaf);text-underline-offset:.18em;text-decoration-thickness:1px}
+a:hover{color:var(--ink);text-decoration-thickness:2px}
+strong,b{font-weight:680}
+input,button,code,kbd,samp,pre,output,summary,th,td,svg,text{font:inherit;color:inherit}
+code,kbd,samp{font-weight:580;font-size:.94em}
+code{color:#3f357a}
+button,summary,input[type=range]{cursor:pointer}
+:focus-visible{outline:3px solid #135497;outline-offset:4px}
+[hidden]{display:none!important}
+.skip{position:absolute;top:-10rem;left:1rem;background:white;padding:1rem;z-index:10}
+.skip:focus{top:1rem}
+.frame{width:min(calc(100% - 5rem),67rem);margin-inline:auto}
+.mast{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding-block:1.34rem;border-bottom:1px solid var(--line);font-size:.9rem;color:var(--muted)}
+.brand{display:flex;align-items:center;gap:.65rem;font-size:1.1rem;letter-spacing:-.02em;color:var(--ink);text-decoration:none;font-weight:730}
+.brand svg{flex-shrink:0}
+.mast time{font-weight:560;white-space:nowrap}
+.layout{display:grid;grid-template-columns:13rem minmax(0,47.5rem);gap:clamp(2.1rem,5vw,5rem);justify-content:space-between;align-items:start}
+.rail{position:sticky;top:2rem;padding-top:3.35rem;font-size:.89rem;line-height:1.38}
+.overline,.index,.tag,.eyebrow{font-size:.74rem;letter-spacing:.105em;text-transform:uppercase;font-weight:710;line-height:1.35}
+.overline,.eyebrow{color:var(--leaf)}
+.rail ol{list-style:none;padding:0;margin:1rem 0 1.4rem}
+.rail a{display:grid;grid-template-columns:1.55rem 1fr;gap:.18rem;text-decoration:none;align-items:baseline;color:var(--muted);padding:.58rem .3rem .58rem .72rem;border-left:2px solid var(--line)}
+.rail .num{font-size:.77rem;font-weight:600}
+.rail a:hover,.rail a[aria-current]{background:var(--wash);border-color:var(--leaf);color:var(--dark);font-weight:650}
+.rail p{font-size:.8rem;line-height:1.55;color:var(--muted);max-width:21ch}
+main{min-width:0}
+.opening{padding-top:3.25rem}
+h1,h2,h3{line-height:1.12;letter-spacing:-.034em;text-wrap:balance}
+h1{font-size:clamp(2.4rem,4.7vw,3.8rem);font-weight:735;line-height:1.065;margin:.78rem 0 1.2rem}
+h2{font-size:clamp(1.85rem,3.1vw,2.45rem);font-weight:710;margin:.66rem 0 1.12rem}
+h3{font-size:1.34rem;font-weight:680;letter-spacing:-.018em;line-height:1.3;margin:1.9rem 0 .65rem}
+.lead{font-size:clamp(1.14rem,1.65vw,1.31rem);line-height:1.56;letter-spacing:-.012em}
+main p,main li{max-width:68ch;text-wrap:pretty}
+main p+p{margin-top:1rem}
+.meta{margin:1.2rem 0 1.85rem;font-size:.82rem;line-height:1.6;color:var(--muted)}
+.meta span{display:block}
+.meta a{font-weight:550}
+section{padding-block:3.4rem .1rem;margin-top:3.4rem;border-top:1px solid var(--line);scroll-margin-top:.5rem}
+figure{margin:1.7rem 0}
+.figbody{border:1px solid #c6cad8;border-radius:var(--radius);background:var(--surface);overflow:clip;font-size:.965rem;line-height:1.48}
+figcaption{margin-top:.78rem;font-size:.89rem;color:var(--muted);line-height:1.55}
+figcaption b{color:var(--ink);margin-right:.42rem}
+.bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.7rem;padding:.93rem 1.16rem;border-bottom:1px solid var(--line);background:#f4f4f8}
+.actions{display:flex;flex-wrap:wrap;gap:.36rem}
+.actions button{border:1px solid #a4acc1;background:white;border-radius:6px;padding:.52rem .73rem;min-height:2.5rem;color:var(--muted);font-size:.86rem;line-height:1.2;font-weight:620}
+.actions button[aria-pressed=true]{background:var(--dark);border-color:var(--dark);color:white;text-decoration:underline;text-underline-offset:.23em}
+.actions button:hover{box-shadow:0 0 0 1px var(--leaf)}
+.example .bar{background:var(--dark);color:white;border:none}
+.example .bar .actions button{background:transparent;border-color:#b7b2e8;color:white}
+.example .bar .actions button[aria-pressed=true]{background:var(--surface);color:var(--dark);border-color:var(--surface)}
+.example .bar .actions button:hover{box-shadow:0 0 0 1px white}
+.example button:focus-visible{outline-color:#f8c06d}
+.example .bar strong{display:block;font-size:.98rem}
+.example .bar small{color:#e2e1f8;font-size:.78rem}
+.exhibit{display:grid;grid-template-columns:1.1fr 1fr;gap:2rem;padding:1.55rem 1.4rem 1.2rem;align-items:start}
+table{border-spacing:0;width:100%;border-collapse:collapse;table-layout:fixed;text-align:left;font-size:.94rem}
+th{font-weight:650}
+td,th{vertical-align:top;padding:.68rem .7rem;border-bottom:1px solid var(--line)}
+thead th{font-size:.81rem;color:var(--muted);font-weight:610}
+tbody tr:last-child>*{border-bottom:0}
+.labnote{padding:1rem 1.3rem;color:var(--muted);font-size:.93rem}
+.labnote b{color:var(--ink)}
+details{margin:1.25rem 0;border-radius:8px;background:#f0f0f7;font-size:.93rem;line-height:1.55}
+summary{padding:.85rem 1rem;color:var(--dark);font-weight:640}
+summary::marker{color:var(--leaf)}
+details>ul{padding:0 1.25rem 1rem 2.12rem}
+details li+li{margin-top:.55rem}
+details a{font-weight:640}
+details p{padding:0 1.05rem 1rem}
+details p+p{margin-top:0}
+details.challenge{font-size:1.02rem;background:#faf1df;border-left:3px solid #a96119}
+.challenge summary{color:#713d10}
+.flow{padding:1.05rem 1.4rem}
+.flow .node,.flow .edge{display:grid;grid-template-columns:minmax(10rem,37%) 1fr;gap:1.15rem;align-items:center}
+.flow .node>div{border:1px solid #aaa6d5;border-radius:8px;padding:.75rem .86rem;background:var(--wash)}
+.flow .node strong{display:block;font-size:1.02rem;color:var(--dark)}
+.flow .node small{display:block;font-size:.8rem;color:var(--muted)}
+.flow .node p{font-size:.93rem;line-height:1.5}
+.flow .node.term>div{background:var(--surface);border-style:dashed}
+.flow .node.owner>div{background:var(--water);border-color:#74bba4}
+.flow .node.owner strong{color:var(--blue)}
+.flow .edge{min-height:2.56rem;color:var(--muted);font-size:.82rem;font-weight:560}
+.flow .edge::before{content:"";justify-self:center;height:100%;width:12px;background:var(--leaf);clip-path:polygon(44% 0,56% 0,56% 74%,100% 74%,50% 100%,0 74%,44% 74%)}
+.ending{padding:2.5rem 0 2.8rem;margin-top:3rem;border-top:1px solid var(--line)}
+.ending p{font-size:.95rem;color:var(--muted);margin-bottom:1rem}
+.ending a{font-size:.94rem}
+@media(max-width:63rem){
+ .frame{width:min(100% - 3rem,47.5rem)}
+ .layout{display:flex;flex-direction:column;gap:0}
+ .rail{padding-top:1.45rem;position:static;width:100%}
+ .rail ol{display:flex;gap:.28rem 1.1rem;flex-wrap:wrap;margin:.55rem 0 0}
+ .rail li{margin:0}
+ .rail a{border:0;display:flex;gap:.4rem;padding:.26rem 0;align-items:baseline;text-decoration:underline;text-underline-offset:.23em}
+ .rail a[aria-current]{background:transparent;font-weight:inherit}
+ .rail p{display:none}
+ main{width:100%}
+ .opening{padding-top:2.05rem}
+ h1{font-size:clamp(2.25rem,6.5vw,3.6rem)}
+}
+@media(max-width:39rem){
+ .frame{width:calc(100% - 2rem)}
+ .mast{font-size:.76rem;padding-block:.95rem}
+ .brand{font-size:1rem;gap:.42rem}
+ .rail{padding-top:1.15rem;font-size:.8rem}
+ .rail .overline,.rail .num{display:none}
+ .rail ol{gap:.16rem .87rem;margin:0}
+ .rail a{padding:.23rem 0}
+ .opening{padding-top:1.6rem}
+ body{font-size:1.035rem}
+ .lead{font-size:1.12rem}
+ section{margin-top:2.25rem;padding-top:2.3rem}
+ h1{font-size:clamp(2.15rem,8vw,2.75rem)}
+ h2{font-size:1.74rem}
+ .bar{padding:.85rem .95rem}
+ .actions{gap:.38rem}
+ .actions button{padding:.58rem .55rem;min-height:2.65rem;font-size:.84rem}
+ .example .bar strong,.example .bar small{display:block}
+ .labnote,.result{padding:.86rem .95rem;font-size:.9rem}
+ .flow{padding:.9rem}
+ .flow .node{display:block;background:#f7faf6;padding:.81rem;border:1px solid #d0ded4;border-radius:7px}
+ .flow .node>div{background:none!important;border:none!important;padding:0;margin-bottom:.26rem}
+ .flow .node p{font-size:.89rem}
+ .flow .edge{grid-template-columns:1.2rem 1fr;margin-left:.7rem;gap:.4rem;font-size:.8rem}
+}
+.twins{padding:.7rem 1.22rem 1.18rem}
+.twins table{font-size:.95rem}
+.twins th,.twins td{padding:.48rem .72rem;vertical-align:middle}
+.twins thead th{font-weight:670;font-size:.93rem;padding-block:.65rem}
+.twins td:first-child,.twins td:nth-child(5){text-align:center;color:var(--muted);font-size:.83rem;font-weight:580;background:#f3f4f8}
+.twins col.r{width:7%}
+.twins col.gap{width:9%}
+.twins col.units{width:15%}
+.twins td:nth-child(3),.twins td:last-child{text-align:right}
+.twins td:nth-child(4){text-align:center;color:var(--leaf);font-size:1.08rem;font-weight:700;border-bottom:0}
+.twins td.add,.twins td.fill{background:var(--water);color:var(--blue);font-weight:690}
+.twins td.fill{background:var(--grain);color:var(--amber)}
+.twins td.miss{background:repeating-linear-gradient(135deg,#faf9fc 0 4px,#e9eaf0 4px 5px);color:var(--muted);text-align:center;font-size:.83rem}
+.twins td.miss+td{color:var(--leaf);font-weight:700;text-align:center;font-size:1.08rem;border-bottom:0;padding-inline:0}
+.twins td.miss+td+td{color:var(--muted);background:#f3f4f8;border-bottom:1px solid var(--line);font-size:.83rem;font-weight:580;text-align:center}
+.twins td.miss+td+td+td{text-align:left}
+.twins td.cache{background:var(--wash);color:var(--dark);font-weight:680;text-decoration:underline;text-underline-offset:.2em}
+.twins tr:first-child{font-weight:650}
+.labnote{background:#f5f4fa;border-top:1px solid var(--line)}
+.command{display:block;border:1px solid #d7d8e2;background:white;border-radius:7px;font-weight:570;padding:.85rem 1rem;margin:1rem 0;font-size:.93rem}
+.tapes{padding:1rem 1.25rem 1.4rem;display:grid;gap:.62rem}
+.tapes .strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;text-align:center}
+.tapes .strip span,.tapes .strip b{border-radius:5px;background:var(--wash);padding:.68rem .1rem}
+.tapes .strip b{background:var(--dark);color:white;font-size:.91rem}
+.tapes .strip .hole{border:1px dashed #969aae;background:none}
+.tapes .strip .solo{background:var(--water);color:var(--blue);font-weight:730;font-size:.89rem}
+.tapes .strip .pair{grid-column:span 2}
+.tapes .eyebrow{margin-top:.4rem}
+.coverage{padding:1rem 1.25rem}
+.includes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.58rem}
+.includes>div{padding:.65rem .5rem;text-align:center;border:1px solid #84bba4;border-radius:7px;background:var(--water);color:var(--blue);display:grid;gap:.15rem}
+.includes small{font-size:.81rem;line-height:1.4}
+.includes strong{font-size:1.04rem}
+.includes .excluded{background:#fffbf7;border:1px dashed var(--amber);color:var(--amber)}
+.calc{display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;margin-top:1rem;font-size:.97rem;align-items:baseline}
+.calc strong{font-size:1.08rem;color:var(--dark)}
+.saves{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:var(--line)}
+.saves>div{padding:1rem .9rem;display:flex;flex-direction:column;gap:.42rem;background:white}
+.saves .stamp{font-size:1.25rem;color:var(--dark);font-weight:720}
+.saves b{font-size:.92rem}
+.saves small{font-size:.82rem;color:var(--muted)}
+.saves .skip-save{background:#fff7e9}
+.saves .skip-save b{color:var(--amber)}
+.stats tr>th:first-child{width:30%}
+.stats tr>*:nth-child(2){width:18%;text-align:center}
+.stats td,.stats th{padding:.6rem .85rem}
+.stats tbody tr:nth-child(2){background:var(--wash)}
+@media(max-width:39rem){
+ .twins{padding:.3rem .55rem .85rem}
+ .twins td,.twins th{padding:.56rem .22rem;font-size:.87rem}
+ .twins td:nth-child(4){padding-inline:0}
+ .twins col.units{width:17%}
+ .twins td.miss+td+td{padding-inline:0}
+ .twins td:first-child,.twins td:nth-child(5){padding-inline:.1rem}
+ .twins thead th{font-size:.85rem}
+ .twins td:nth-child(3),.twins td:last-child{padding-right:.33rem}
+ .twins td:first-child,.twins td:nth-child(5){font-size:.78rem}
+ .tapes,.coverage{padding:.9rem}
+ .tapes .strip b,.tapes .strip span,.tapes .strip .solo{font-size:.8rem}
+ .includes{gap:.3rem}
+ .includes>div{padding-inline:.1rem}
+ .includes strong{font-size:.9rem}
+ .includes small{font-size:.76rem}
+ .calc,.calc strong{font-size:.91rem}
+ .saves{grid-template-columns:1fr 1fr}
+ .saves>div{padding:.85rem}
+ .stats td,.stats th{padding:.55rem .42rem;font-size:.82rem}
+ .stats tr>th:first-child{width:36%}
+ .stats th{padding-inline:.3rem}
+ .stats tr>*:nth-child(2){width:18%}
+ .command{font-size:.86rem;padding:.85rem}
+}
+@media print{
+ :root{background:white;color:black}
+ .rail,.actions,.skip,.ending>a,.hint{display:none!important}
+ .layout,.frame{display:block;width:100%}
+ body{font-size:11pt}
+ h1{font-size:26pt}
+ h2{font-size:19pt}
+ section{margin-top:1.25rem;padding-top:1rem}
+ .opening{padding-top:1rem}
+ h1,h2,h3,summary{break-after:avoid}
+ figure,details{break-inside:avoid}
+ .figbody{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#read">Skip to the lesson</a>
+<header class="mast frame">
+  <a class="brand" href="#top">
+    <svg viewBox="0 0 32 32" width="29" height="29" fill="none" aria-hidden="true">
+      <rect width="32" height="32" rx="6" fill="#403379"/>
+      <path d="M6 8h7M6 16h7M6 24h7M19 8h7M19 24h7" stroke="white" stroke-width="2"/>
+      <path d="M19 16h7M22.5 12.5v7" stroke="#93ebc5" stroke-width="2"/>
+    </svg>
+    xldif
+  </a>
+  <span>Architecture &nbsp; / &nbsp; <time datetime="2026-12-24">24 Dec 2026</time></span>
+</header>
+<div class="layout frame">
+  <nav class="rail" aria-label="Chapters">
+    <div class="overline">In this lesson</div>
+    <ol>
+      <li><a href="#read"><span class="num">00</span>One insertion</a></li>
+      <li><a href="#reader"><span class="num">01</span>Two saved files</a></li>
+      <li><a href="#align"><span class="num">02</span>Matching rows</a></li>
+      <li><a href="#carry"><span class="num">03</span>Following a total</a></li>
+      <li><a href="#outputs"><span class="num">04</span>Counts and reports</a></li>
+      <li><a href="#series"><span class="num">05</span>Saved versions</a></li>
+    </ol>
+    <p>Read offline. The source notes link to the pinned code and tests on GitHub.</p>
+  </nav>
+  <main id="read">
+    <header class="opening">
+      <div class="eyebrow">Inside the Excel comparison tool</div>
+      <h1>Why does a new row count only once?</h1>
+      <p class="lead">Adding tea shifts Jam down, moves a total and changes a number on a second sheet. Yet xldif lists just one change. Where did the others go?</p>
+      <div class="meta">
+        <span>This snapshot covers reading, comparison, reports and version selection. Later changes are outside the lesson.</span>
+        <a href="https://github.com/cpaikr/xldif/commit/9e3e26723521d82768459b4914c64e3fb7571f78">9e3e26723521d82768459b4914c64e3fb7571f78</a>
+      </div>
+    </header>
+
+    <figure class="example">
+      <div class="figbody">
+        <div class="bar">
+          <div><strong>Market</strong><small>Worksheet · A and B</small></div>
+          <div class="actions" id="mode" role="group" aria-label="Comparison method" hidden>
+            <button type="button" aria-pressed="true" data-mode="content">By content</button>
+            <button type="button" aria-pressed="false" data-mode="position">By position</button>
+          </div>
+        </div>
+        <div class="twins">
+          <table aria-label="Matching rows between the two Market sheets">
+            <colgroup><col class="r"><col><col class="units"></colgroup><colgroup><col class="gap"></colgroup><colgroup><col class="r"><col><col class="units"></colgroup>
+            <thead><tr><th colspan="3" scope="colgroup">base.xlsx</th><th></th><th colspan="3" scope="colgroup">other.xlsx</th></tr></thead>
+            <tbody id="matching">
+              <tr><td>1</td><td>Item</td><td>Units</td><td>↔</td><td>1</td><td>Item</td><td>Units</td></tr>
+              <tr><td>2</td><td>Bread</td><td>12</td><td>↔</td><td>2</td><td>Bread</td><td>12</td></tr>
+              <tr><td>–</td><td class="miss" colspan="2">No row</td><td>+</td><td>3</td><td class="add">Tea</td><td class="add">5</td></tr>
+              <tr><td>3</td><td>Jam</td><td>8</td><td>↔</td><td>4</td><td>Jam</td><td>8</td></tr>
+              <tr><td>4</td><td>Total</td><td class="cache">20</td><td>↔</td><td>5</td><td>Total</td><td class="cache">25</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="labnote" role="status" id="match-note"><b>Content · 1 listed change.</b> Jam pairs with Jam. The new row belongs only to the later file. The underlined totals are stored formula results.</div>
+      </div>
+      <figcaption><b>1 / Read across each pair.</b> Numbers at the left of each grid are original row numbers. The listing count covers both sheets. <span class="hint" hidden>Switch to position to see what comparing the same addresses does.</span></figcaption>
+    </figure>
+    <p>With the default content alignment, <code>Market!B3</code> pairs with <code>Market!B4</code>. Both contain 8. The new Tea row accounts for its own cells, and xldif counts the two changed formula results separately. With <code>--align position</code>, the same files yield seven listed changes because B3 now compares 8 with 5 and the shift continues below it.</p>
+
+    <section id="reader">
+      <div class="index">01 / The system</div>
+      <h2>What reaches the comparison?</h2>
+      <code class="command">xldif compare base.xlsx other.xlsx</code>
+      <p>One Rust process reads both saved files. Each has two sheets. <strong>Market</strong> holds the rows above. <strong>Order</strong> has a single formula in B1 that points to the Market total.</p>
+      <figure>
+        <div class="figbody flow">
+          <div class="node"><div><strong>xldif-cli + dif-cli</strong><small>Command boundary</small></div><p>Clap parses the request. The workbook command selects the inputs and comparison options. The shared CLI code owns stdout and exit status.</p></div>
+          <div class="edge">Two local workbook paths</div>
+          <div class="node term"><div><strong>dif-core + reader</strong><small>ZIP and XML → Rust values</small></div><p>The shared package reader follows relationships to document parts. The workbook reader interprets sheets, shared text, styles, formulas and saved results.</p></div>
+          <div class="edge">Two Workbook models + warnings</div>
+          <div class="node"><div><strong>xldif · diff::compare</strong><small>Workbook rules</small></div><p>Pairs sheets, asks the generic aligner for sequences of matching columns and rows, then compares cells and objects through those pairings.</p></div>
+          <div class="edge">One Comparison with changes and axes</div>
+          <div class="node owner"><div><strong>Choose a view</strong><small>Serialization or rendering</small></div><p>Serde produces a JSON view for an agent. A text listing serves the terminal. An optional HTML file carries both grids into a local browser.</p></div>
+        </div>
+        <figcaption><b>2 / One comparison, several views.</b> The agent skill guides command choice and interpretation. The executable performs the comparison.</figcaption>
+      </figure>
+      <p>The reader uses <code>zip</code> and <code>quick-xml</code> for saved .xlsx and .xlsm files. On Windows, Excel can supply a temporary copy for a binary workbook or an open workbook requested with <code>--unsaved</code>. The copy passes through the same reader. The fixture writer <code>rust_xlsxwriter</code> only creates test inputs.</p>
+      <h3>One cell carries two facts</h3>
+      <p>From the base file, <code>&lt;f&gt;SUM(B2:B3)&lt;/f&gt;</code> becomes a <code>Formula</code> whose text excludes the leading equals sign. The separate <code>&lt;v&gt;20&lt;/v&gt;</code> becomes <code>Value::Number(20)</code>. The cell stores both alongside its column number and style index.</p>
+      <p>A <code>Sheet</code> stores written rows in order. Each <code>Row</code> stores its cells sorted by column. A lookup for B4 searches for row index 4, then column 2. Empty space between distant entries costs no cell records. The comparison visits populated cells on paired axes, avoiding a scan of every possible row and column combination.</p>
+      <p>xldif never recalculates the formula. Our synthetic files include explicit cached values and still trigger <code>full_calc_on_load</code> because they request recalculation on open. Treat a cache as evidence of what was saved. <code>inspect</code> shows workbook structure, while <code>cells</code> exposes both the value and the formula for a specific address.</p>
+      <details><summary>Source notes · Process and model</summary><ul>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-cli/src/main.rs#L17-L56">Cli implements Tool</a> for <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-cli/src/process.rs#L41-L93">the shared command runner</a>. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-cli/src/commands.rs#L39-L108">The command adapter</a> reads the inputs. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/Cargo.toml#L12-L31">Workspace dependencies</a> include the readers and test writer.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-cli/src/excel.rs#L381-L470">Input selection</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/reader.rs#L210-L233">package relationships</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/reader.rs#L862-L888">formula and value parsing</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/model.rs#L101-L164">Cell, Row and Sheet</a> connect the file to memory.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/grid.rs#L445-L449">Grid::cell</a> uses two binary searches. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/views.rs#L141-L163">Calculation warnings</a> qualify what the numbers mean. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-fixtures/src/lib.rs#L70-L98">grid_book</a> produced the invented examples.</li>
+      </ul></details>
+    </section>
+
+    <section id="align">
+      <div class="index">02 / Alignment</div>
+      <h2>Why does Jam find Jam?</h2>
+      <p>Sheets pair by name, ignoring case, before a content search for possible renames. Each pair becomes two <code>Grid</code> views. A row with only formatting supplies no matching evidence.</p>
+      <p><strong>Columns come first.</strong> The aligner uses headings and content. Here the two Item columns share ID 0 and the two Units columns share ID 1. A row’s tokens combine each cell’s content with its shared column ID. This is how a quantity still lines up if a new column pushes Units from B to C.</p>
+      <p>Each <code>Item</code> carries an optional normalized label, sorted token hashes and a shape describing occupied positions. The Jam row has key <code>jam</code> and evidence from both <code>(0, “Jam”)</code> and <code>(1, 8)</code>. Its address can change without losing either token.</p>
+      <figure>
+        <div class="figbody">
+          <div class="bar"><strong>Market · row alignment</strong><span>No moves</span></div>
+          <div class="tapes">
+            <span class="eyebrow">Base row</span>
+            <div class="strip"><span>1</span><span>2</span><span class="hole">–</span><span>3</span><span>4</span></div>
+            <div class="strip"><b class="pair">[1, 1, 2]</b><b class="solo">+ Tea</b><b class="pair">[3, 4, 2]</b></div>
+            <div class="strip"><span>1</span><span>2</span><span class="solo">3</span><span>4</span><span>5</span></div>
+            <span class="eyebrow">Other row</span>
+          </div>
+          <div class="labnote"><b>Each run is [base start, other start, length].</b> The second run maps 3 to 4 and 4 to 5. Other row 3 stands alone in <code>Axis.lone_other</code>.</div>
+        </div>
+        <figcaption><b>3 / Two runs and one gap.</b> The JSON field <code>alignment.rows</code> holds only the two paired runs. The change with ID <code>s0:row:-:3</code> reports Tea as <code>onlyOther</code>.</figcaption>
+      </figure>
+      <h3>Where the matches come from</h3>
+      <p>The shared aligner pairs equal ends and looks for content or labels unique on both sides. It takes a longest in-order sequence of these candidates as anchors. Bread and Jam keep their order, so Jam shifting by one is an ordinary pair. It takes a break in order to become a separate move.</p>
+      <p>Inside remaining gaps, a weighted longest common subsequence favors the highest total similarity without crossing pairs. Token overlap uses the size of the intersection divided by the size of the union, counting repetitions. Where both labels exist, label similarity supplies half the score.</p>
+      <p>Change Jam from 8 to 9. One of three distinct tokens in the combined rows agrees. The labels still match exactly, giving <code>(1 + ⅓) / 2 = ⅔</code>. The unique label can already anchor the pair. The score explains what would support it inside a gap. Running this variant reports a typed change <code>s0:value:B3:B4</code> with delta +1 alongside the insertion.</p>
+      <p>Pairs that fall outside the ordered match may still be recognized as moves. Very large ambiguous gaps can exceed the work budget. A restricted search can miss a better pairing, so inspect <code>fellBack</code> and the <code>alignment_fallback</code> warning. Explicit position mode instead pairs each row number with itself from the outset.</p>
+      <details><summary>Source notes · Tokens, gaps and row numbers</summary><ul>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff.rs#L848-L894">Sheet matching</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/grid.rs#L367-L378">the content grid</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/grid.rs#L451-L515">row and column items</a> supply evidence to <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/axis.rs#L125-L187">align_grids</a>.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-core/src/align.rs#L113-L174">Item, Alignment and align</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-core/src/align.rs#L351-L403">anchors</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-core/src/align.rs#L692-L719">similarity</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-core/src/align.rs#L735-L774">bounded gap search</a> separate ordered matching from move detection.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/axis.rs#L35-L96">Axis and view_runs</a> convert indexes to sheet numbers. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/cells.rs#L162-L218">sheet_changes</a> emits inserted rows before scanning paired cells. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/tests/compare.rs#L59-L120">Tests</a> cover insertions, moves and actual edits.</li>
+      </ul></details>
+    </section>
+
+    <section id="carry">
+      <div class="index">03 / References</div>
+      <h2>Can identical formulas mean different things?</h2>
+      <p>The base total reads B2 through B3. Its endpoint Jam has become B4, so a range following those endpoints now runs through B4. <code>Carry</code> maps references into the later workbook and <code>diff_formulas</code> compares the resulting tokens with the saved formula.</p>
+      <figure>
+        <div class="figbody">
+          <div class="bar">
+            <strong>Market!B5</strong>
+            <div class="actions" id="situations" role="group" aria-label="Insertion and formula variants" hidden>
+              <button type="button" aria-pressed="true" data-case="add">Expanded</button>
+              <button type="button" aria-pressed="false" data-case="miss">Old range</button>
+              <button type="button" aria-pressed="false" data-case="edge">Tea last</button>
+            </div>
+          </div>
+          <div class="coverage">
+            <div class="includes">
+              <div><small>B2</small><strong>Bread 12</strong><small>Included</small></div>
+              <div><small>B3</small><strong id="second">Tea 5</strong><small>Included</small></div>
+              <div id="third-cell"><small>B4</small><strong id="third">Jam 8</strong><small id="included">Included</small></div>
+            </div>
+            <div class="calc"><strong id="formula">SUM(B2:B4) = 25</strong><span id="expected">Expected SUM(B2:B4)</span></div>
+          </div>
+          <div class="labnote" role="status" id="decision"><b>Adjusted formula · 25.</b> The wider range still covers Bread and Jam. Tea is between them, so the stored result rises by 5.</div>
+        </div>
+        <figcaption><b>4 / Follow the old endpoints.</b> The base formula is always <code>SUM(B2:B3)</code>. <span class="hint" hidden>Compare the two ways the old range can survive.</span> “Expected” shows the model’s prediction here. The JSON includes that field only when relevant to a reported change.</figcaption>
+      </figure>
+      <p>The second sheet explains an important ordering rule. <code>Order!B1</code> changes from <code>Market!B4</code> to <code>Market!B5</code>. The cell itself stays put. Its target moves on another sheet. xldif aligns every sheet pair first, then looks up the appropriate row and column maps for each reference.</p>
+      <details class="challenge"><summary>Predict what happens if B5 still says SUM(B2:B3).</summary>
+        <p>With Tea in row 3 the saved sum is 17. Jam has dropped out. The text matches the base, yet xldif reports <code>s0:formula:B4:B5</code> with <code>expected = SUM(B2:B4)</code>. The saved result on each sheet falls by 3.</p>
+        <p>Put Tea after Jam in row 4 instead. The original range still includes both old items, so 20 survives and the comparison finds no formula edit. A reviewer must decide whether the new item belongs in that total.</p>
+      </details>
+      <p>The same address maps help compare comments and ranges. Formula checks have an extra exception. A deleted target that turns a valid reference into <code>#REF!</code> is reported even when the broken formula exactly matches the predicted adjustment.</p>
+      <details><summary>Source notes · Adjusted versus changed</summary><ul>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff.rs#L597-L649">compare</a> aligns the workbook before comparing cells and objects. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/carry.rs#L185-L231">Carry::follow</a> maps references using each sheet’s own pair of maps.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/cells.rs#L83-L121">diff_formulas</a> classifies the expression. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/cells.rs#L254-L314">Stored value comparison</a> classifies the number independently.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/tests/formulas.rs#L29-L41">Insertion with adjustments</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/tests/formulas.rs#L120-L141">a cross-sheet target</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/tests/formulas.rs#L169-L189">a lost reference</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/tests/formulas.rs#L221-L260">inside versus beside a range</a> test these distinctions.</li>
+      </ul></details>
+    </section>
+
+    <section id="outputs">
+      <div class="index">04 / Output</div>
+      <h2>Why do the counts exceed the list?</h2>
+      <p>In the expanded example the summary records <code>rowsOnlyOther = 1</code>, <code>formulasAdjusted = 2</code> and <code>formula = 0</code>. Two cached values rose from 20 to 25. Neither is a typed edit, so <code>valueComputed = 2</code> and <code>valueInput = 0</code>.</p>
+      <figure>
+        <div class="figbody">
+          <table class="stats" aria-label="Views of the original inserted row comparison">
+            <thead><tr><th scope="col">Option</th><th scope="col">Listed</th><th scope="col">What the caller sees</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">--summary</th><td>None</td><td>Counts for both sheets</td></tr>
+              <tr><th scope="row">Default</th><td>1</td><td>Tea on Market</td></tr>
+              <tr><th scope="row">--computed</th><td>3</td><td>Tea and both +5 results</td></tr>
+              <tr><th scope="row">--computed<br>--limit 1</th><td>1</td><td>Tea, with both results omitted</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <figcaption><b>5 / The same two effects can disappear for different reasons.</b> Both one-entry listings record one omitted <code>valueComputed</code> on Market and one on Order.</figcaption>
+      </figure>
+      <p>The default listing skips a sheet whose only changes are computed values. The overview still counts it. A limit is shared among groups by sheet and kind. Unused shares are redistributed, then a fixed priority order breaks ties. In the missed-Jam variant, the single slot goes to the formula change before the row.</p>
+      <h3>The browser reuses the pairing</h3>
+      <code class="command">xldif compare base.xlsx other.xlsx --format html -o review.html</code>
+      <p>Each <code>SheetComparison</code> carries compact runs for JSON and full <code>SheetAxes</code> for Rust’s renderer. The renderer places a blank slot opposite Tea using those axes. It embeds the grids and script in one file. The browser handles filters and navigation locally. The report has its own 20,000-change ceiling and always includes formatting in its comparison.</p>
+      <p>In this pair the only changed <em>cells</em> are computed. The report turns that filter on automatically. Press <kbd>C</kbd> to hide them and only the inserted row remains. Pressing <kbd>J</kbd> steps through the visible changes.</p>
+      <p>The CLI still emits one JSON document when it writes the report. Its result includes the output path and counts. Success exits 0. Combining <code>--summary</code> and <code>--kind formula</code> reaches the command but fails with <code>invalid_argument</code> and exit 1. Leaving out the second file fails earlier in argument parsing with <code>invalid_invocation</code> and exit 2.</p>
+      <details><summary>Source notes · Listing, report and process</summary><ul>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/listing.rs#L27-L74">Count keys and allocation priority</a> feed <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff/listing.rs#L297-L373">the listing filter</a>. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-cli/tests/cli.rs#L1101-L1141">Computed value tests</a> check the default.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/diff.rs#L425-L478">SheetComparison and SheetAxes</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/html.rs#L332-L359">slots</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/html.rs#L527-L550">render_sheet</a> share the alignment. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/html.rs#L1391-L1438">Initial filter selection</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/html/report.js#L827-L864">keyboard handling</a> govern visibility.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-cli/src/commands.rs#L63-L86">Option validation</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-cli/src/commands.rs#L130-L175">output selection</a> define the command behavior. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-cli/tests/cli.rs#L687-L757">Report tests</a> cover creation and refusal to overwrite inputs.</li>
+      </ul></details>
+    </section>
+
+    <section id="series">
+      <div class="index">05 / Across saves</div>
+      <h2>Which comparison should the next save use?</h2>
+      <p><code>xldif series saves --min-edits 2</code> groups names such as <code>Market_301010_1000.xlsx</code> by stem and extension, then orders the saves by their timestamps. In this four-save experiment the threshold is two edits.</p>
+      <figure>
+        <div class="figbody">
+          <div class="saves">
+            <div><span class="stamp">10:00</span><b>Keep · first</b><small>Bread and Jam</small></div>
+            <div class="skip-save"><span class="stamp">11:00</span><b>Skip · 1 edit</b><small>Tea added since 10:00</small></div>
+            <div><span class="stamp">12:00</span><b>Keep · 2 edits</b><small>Tea added and Jam 8 → 9 since 10:00</small></div>
+            <div><span class="stamp">13:00</span><b>Keep · latest</b><small>Unchanged since 12:00</small></div>
+          </div>
+          <div class="labnote"><b>11:00 never becomes the baseline.</b> Comparing noon with the previous file would find only one edit. Comparing it with the last kept file finds two.</div>
+        </div>
+        <figcaption><b>6 / A rolling baseline.</b> The two changed caches and the automatic reference adjustments add zero to the edit count. The command recommends which files to keep and deletes nothing.</figcaption>
+      </figure>
+      <p>That baseline lives only for the walk. A later invocation reads the directory again. The saved workbooks and any report you wrote persist independently. A release build can separately check GitHub for an update advisory and cache that result. Workbook matching uses the local inputs.</p>
+      <details><summary>Source notes · Reusing the comparison</summary><ul>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/series.rs#L62-L114">Name grouping</a>, <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/series.rs#L132-L150">edit counting</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif/src/series.rs#L205-L262">walk</a> implement the recommendations. <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/xldif-cli/tests/cli.rs#L1019-L1075">A CLI test</a> checks the last kept baseline.</li>
+        <li><a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-cli/src/release_check.rs#L1-L20">The release check</a> and <a href="https://github.com/cpaikr/xldif/blob/9e3e26723521d82768459b4914c64e3fb7571f78/crates/dif-cli/src/release_check.rs#L212-L230">advisory selection</a> sit outside the workbook comparison.</li>
+      </ul></details>
+    </section>
+    <footer class="ending">
+      <p>All examples use invented workbooks. The figures reproduce the pinned CLI’s results. When reviewing a surprising total, trace the paired rows first, then the carried reference, then the saved value.</p>
+      <a href="#read">Back to the paired rows ↑</a>
+    </footer>
+  </main>
+</div>
+<script>
+(() => {
+  'use strict';
+  const id = key => document.getElementById(key);
+  const all = selector => [...document.querySelectorAll(selector)];
+  function group(key,attribute,select) {
+    const buttons = all('#'+key+' button');
+    buttons.forEach(button=>button.addEventListener('click',()=>{
+      buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+      select(button.dataset[attribute]);
+    }));
+    id(key).hidden=false;
+  }
+  const content=id('matching').innerHTML;
+  const position=[
+    '<tr><td>3</td><td class="fill">Jam</td><td class="fill">8</td><td>≠</td><td>3</td><td class="fill">Tea</td><td class="fill">5</td></tr>',
+    '<tr><td>4</td><td class="fill">Total</td><td class="fill">20</td><td>≠</td><td>4</td><td class="fill">Jam</td><td class="fill">8</td></tr>',
+    '<tr><td>5</td><td colspan="2" class="miss">Empty</td><td>≠</td><td>5</td><td class="fill">Total</td><td class="fill">25</td></tr>'
+  ].join('');
+  const first=Array.from(id('matching').rows).slice(0,2).map(row=>row.outerHTML).join('');
+  const note=id('match-note').innerHTML;
+  group('mode','mode',mode=>{
+    const byContent=mode==='content';
+    id('matching').innerHTML=byContent?content:first+position;
+    id('match-note').innerHTML=byContent?note:'<b>Position · 7 listed changes.</b> The same row numbers face each other. Across both sheets, four input and three formula changes appear. Three computed values are omitted.';
+  });
+  const variants={
+    add:['Tea 5','Jam 8',true,25,'SUM(B2:B4)','Adjusted formula','The wider range still covers Bread and Jam. Tea is between them, so the stored result rises by 5.'],
+    miss:['Tea 5','Jam 8',false,17,'SUM(B2:B4)','Formula change','Jam is outside the saved range. The new result drops by 3 even though the formula text is identical.'],
+    edge:['Jam 8','Tea 5',false,20,'SUM(B2:B3)','Same formula','Tea sits below the old range. Bread and Jam still contribute 20. Check whether Tea should count.']
+  };
+  group('situations','case',key=>{
+    const [second,third,include,sum,expected,title,why]=variants[key];
+    id('second').textContent=second;id('third').textContent=third;
+    id('third-cell').classList.toggle('excluded',!include);
+    id('included').textContent=include?'Included':'Excluded';
+    id('formula').textContent=(include?'SUM(B2:B4)':'SUM(B2:B3)')+' = '+sum;
+    id('expected').textContent='Expected '+expected;
+    const lead=document.createElement('b');lead.textContent=title+' · '+sum+'.';
+    id('decision').replaceChildren(lead,document.createTextNode(' '+why));
+  });
+  all('.hint').forEach(el=>el.hidden=false);
+  const nav = all('.rail a');
+  const targets = nav.map(link => id(link.hash.slice(1)));
+  let current;
+  function chapter() {
+    const bottom = innerHeight + scrollY >= document.documentElement.scrollHeight - 3;
+    let active = 0;
+    targets.forEach((target, i) => {
+      if (target.getBoundingClientRect().top < innerHeight * 0.28) active = i;
+    });
+    if (bottom) active = targets.length - 1;
+    if (current === active) return;
+    current = active;
+    nav.forEach((link, i) => {
+      if (i === active) link.setAttribute('aria-current','location');
+      else link.removeAttribute('aria-current');
+    });
+  }
+  addEventListener('scroll', chapter, {passive:true});
+  addEventListener('resize', chapter);
+  chapter();
+})();
+</script>
+</body>
+</html>
